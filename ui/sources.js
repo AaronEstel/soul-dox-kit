@@ -358,26 +358,6 @@ adapters.push({
 });
 
 // Messenger's encrypted chats from secure storage: _raw/facebook-e2ee/extracted/<Name>_<n>.json.
-// Instagram threads (and Messenger, before the plugin takes them): message_N.json with participants and messages[].
-adapters.push({
-  name: 'meta-thread',
-  test: (i) => /\/messages\/[^/]+\/[^/]+\/message_\d+\.json$/.test(i.rel),
-  run(i, { date }) {
-    const j = cached(i.abs, readJson);
-    const names = (j.participants || []).map((p) => fixMojibake(p.name)).join(', ');
-    const records = [];
-    for (const m of j.messages || []) {
-      const d = fromEpoch(m.timestamp_ms || m.timestamp || 0);
-      if (!onDate(d, date)) continue;
-      let text = fixMojibake(m.content || '');
-      if (!text) text = m.photos ? `[${m.photos.length} photo${m.photos.length > 1 ? 's' : ''}]` : m.videos ? '[video]' : m.sticker ? '[sticker]' : m.share ? `[shared] ${m.share.link || ''}` : m.audio_files ? '[audio]' : m.gifs ? '[gif]' : '[no text]';
-      records.push({ d, time: tl(d, date), who: fixMojibake(m.sender_name), text, meta: { reactions: (m.reactions || []).map((r) => `${fixMojibake(r.reaction)} ${fixMojibake(r.actor)}`).join(', ') || undefined, share: m.share?.share_text ? fixMojibake(m.share.share_text) : undefined } });
-    }
-    records.sort((a, b) => a.d - b.d).forEach((r) => delete r.d);
-    return { title: fixMojibake(j.title || names), note: `thread with ${names}`, records };
-  },
-});
-
 // Discord export: Messages/c<id>/messages.json (only your own messages) with channel.json beside it.
 adapters.push({
   name: 'discord',

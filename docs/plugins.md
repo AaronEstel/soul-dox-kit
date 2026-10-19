@@ -10,8 +10,9 @@ Plugins live in `sources/` in the kit, or in `sources/` in your own data repo, f
 plugin in your data repo with the same `id` as one in the kit replaces it.
 
 Run one with `node <kit>/scripts/run-source.js <id>`; `run-source.js` with no arguments lists the plugins and
-whether their exports are in `_raw/`. See `sources/telegram.js` (a messenger) and `sources/steam.js` (activity
-rolled up per day) for complete examples.
+whether their exports are in `_raw/`. See `sources/telegram.js` (a messenger), `sources/steam.js` (activity
+rolled up per day), `sources/twitter.js` (posts and conversations in one export) and `sources/discord.js` (two
+exports of the same messages, one fuller) for complete examples.
 
 ## The plugin
 
@@ -21,6 +22,7 @@ module.exports = {
   id: 'example',                       // short, lowercase; also the --only name in source-dump.js
   name: 'Example',
   describe: 'Settings → Privacy → Download your data; unzip into _raw/example/',
+  folder: 'example',                   // where under _raw/ its files are: the viewer reads it only for those
   detect: (ctx) => fs.existsSync(path.join(ctx.RAW, 'example', 'data.json')),
 
   // Every record in the export. An array or a generator; synchronous.
@@ -32,7 +34,9 @@ module.exports = {
 
   dedupe: 'label',                     // how a line already in a day file is recognized: 'label' or 'line'
   dump: 'thread',                      // source-dump.js: 'thread' prints records as conversations, 'posts' as
-                                       // entries that stand alone (posts, notes, reviews); false prints nothing
+                                       // entries that stand alone (posts, notes, reviews); false prints nothing;
+                                       // or by kind: { message: 'thread', post: 'posts' }
+  family: 'example',                   // optional: another --only name that includes it (messenger-e2ee: 'messenger')
 };
 ```
 
@@ -56,6 +60,8 @@ name for a handle or `null`.
   links: ['https://example.com/a'],   // links the record points to that its text may not show
   data: { },                   // anything else the plugin's lines() needs
   ref: { file: '_raw/example/data.json', locator: 'chat 42, message 1871' },   // required: where it came from
+  // ref.also: ['_raw/…']   other cited files it belongs with (the viewer shows it for those too)
+  // shadowed: true         another record holds this one more fully: lines count it, readers skip it
 }
 ```
 
@@ -75,12 +81,15 @@ The timeline has one Markdown line per thing worth a glance:
 - **Telegram: Sam Lee**: 7 messages — *Source: _raw/telegram/result.json*
 ```
 
-`lines(records)` gets one day's records (days are UTC) and returns `{ label, text, ref, time? }` objects: the bold
-label, what follows it, the source to cite, and an optional time shown as `[HH:MM]`. Conversations usually get one
+`lines(records)` gets one day's records (days are UTC) and returns `{ label, text, ref, time?, aside?, after? }`
+objects: the bold label, what follows it, the source to cite, an optional time shown as `[HH:MM]`, and text placed
+right after the label, in parentheses (`aside`: `**Twitter DM @me** (with Sam): 3 messages`) or as is (`after`). Conversations usually get one
 line per thread per day; activity (searches, achievements, plays) usually gets one line per kind per day.
 
 **Keep labels stable.** Rollups add a summary after a line's label, and later runs recognize the line by its label
-(`dedupe: 'label'`) or by its whole text (`dedupe: 'line'`, for sources with several same-labeled lines a day).
+(`dedupe: 'label'`) or by its whole text (`dedupe: 'line'`, for sources with several same-labeled lines a day; a
+label that comes twice in one day is matched by its whole line either way). Whole-line matching tolerates the
+bracketed pronoun corrections rollups make (`[they]`).
 Changing a label's wording after a source has been written makes duplicates.
 
 ## In the viewer

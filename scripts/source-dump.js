@@ -216,31 +216,7 @@ if (want('keep')) {
   }
 }
 
-// ── Instagram DMs (same JSON shape as Messenger) ──
-if (want('instagram')) {
-  const igDir = path.join(RAW, 'Instagram/extracted/your_instagram_activity/messages/inbox');
-  for (const t of fs.existsSync(igDir) ? fs.readdirSync(igDir) : []) {
-    const dir = path.join(igDir, t);
-    if (!fs.statSync(dir).isDirectory()) continue;
-    let msgs = [], title = t;
-    for (const f of fs.readdirSync(dir).filter(f => /^message_\d+\.json$/.test(f))) {
-      const j = readJson(path.join(dir, f));
-      title = fixFb(j.title) || title;
-      msgs = msgs.concat(j.messages || []);
-    }
-    msgs = msgs.filter(m => inRange(m.timestamp_ms));
-    if (!msgs.length) continue;
-    threads.push({
-      title: `Instagram DM: ${title} (${t})`,
-      msgs: msgs.map(m => {
-        const { day, time } = stamp(m.timestamp_ms);
-        let text = fixFb(m.content);
-        if (!text) text = m.photos ? '[photo]' : m.videos ? '[video]' : m.share ? `[link ${m.share.link || ''}]` : m.audio_files ? '[audio]' : '';
-        return { ms: m.timestamp_ms, line: `${day} ${time} ${fixFb(m.sender_name)}: ${text}` };
-      }),
-    });
-  }
-}
+// ── Instagram: sources/instagram.js (printed with the plugins below) ──
 
 // ── Discord: sources/discord.js (printed with the plugins below) ──
 
