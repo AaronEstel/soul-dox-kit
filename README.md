@@ -1,0 +1,53 @@
+# Soul Dox kit
+
+Tools for turning your own data exports (Facebook, Google, Twitter, Discord, Spotify, old phones, and dozens more)
+into a private, day-by-day archive of your life that you and an AI agent can read: daily timeline files, monthly
+and yearly narrative summaries, dossiers on the people in it, and "memory" documents that give an LLM real
+context about you. A small web viewer browses all of it.
+
+The kit holds no personal data. Your archive lives in a separate **data repo** that you keep private; the kit's
+scripts find it and read everything personal (your names, handles, time zone, identifier-masking rules) from the
+`soul-dox.config.js` at its root.
+
+```
+soul-dox-kit/            ← this repo: parsers, agent instructions, viewer (shareable)
+my-archive/              ← your data repo (private)
+  soul-dox.config.js     ← your personal settings
+  _raw/                  ← the exports you download (never committed)
+  timeline/daily/        ← one file per day, filled by the parsers
+  timeline/monthly/, timeline/yearly/   ← written by the agent
+  people/, memory/, meta/
+```
+
+## Quick start
+
+1. **Create your archive.** `node scripts/init-data-repo.js ../my-archive --owner "Jane" --git`
+2. **Fill in `soul-dox.config.js`** (your display names, handles, time zone). Every option is documented in
+   `templates/soul-dox.config.example.js`.
+3. **Request your exports.** [docs/sources.md](docs/sources.md) lists every supported source, how to request
+   it, and where to unpack it under `_raw/`. Some take weeks, so request them all now.
+4. **Parse.** From your data repo: `node ../soul-dox-kit/scripts/parse-facebook-posts.js` and so on; then
+   `redact-deadname.js` and `redact-pii.js`.
+5. **Roll up.** Open Claude Code (or another agent) in your data repo. Its `CLAUDE.md` and the `/rollup` and
+   `/ingest` commands tell it how to read each month's full sources, update the dossiers and memory files, and
+   write the monthly and yearly summaries. `node ../soul-dox-kit/scripts/rollup-status.js` shows what's missing
+   or stale as new sources arrive.
+6. **Browse.** `node ../soul-dox-kit/ui/server.js` from your data repo (see [ui/README.md](ui/README.md)).
+
+Node 22+ (some parsers use `node:sqlite` with `--experimental-sqlite`). `npm install` adds the two packages the
+Bluesky parser needs.
+
+## How it fits together
+
+See [docs/architecture.md](docs/architecture.md): the parsers' line format and dedupe, identifier masking,
+former-name redaction, alias resolution, staleness tracking, and how the agent's rollups work.
+
+## Privacy
+
+- Your data repo should be private. `_raw/` and `.env` are gitignored.
+- Parsers mask identifiers on write (emails, phone numbers, street numbers, codes, order and tracking numbers,
+  card endings, app usernames), with your own rules from the config added.
+- Former names (deadnames) are replaced everywhere, from patterns that live only in your config.
+- Contributing back to the kit: keep personal details out. New personal knobs go in `scripts/lib/config.js`
+  with a default and an example in `templates/soul-dox.config.example.js`, and `scripts/check-kit-leaks.js`
+  (run from your data repo) searches the kit for your archive's names, handles and places before you commit.

@@ -1,0 +1,13 @@
+# Raw source data — typically large and/or sensitive
+_raw/
+
+# Local secrets
+.env
+
+# Agent scratch files and local settings
+.claude/*
+!.claude/commands/
+
+# OS noise
+.DS_Store
+Thumbs.db

@@ -1,0 +1,21 @@
+// Sanity check for the data layer: build the index and print what it found. Run from repo root or ui/.
+const path = require('path');
+const { build, familyOf } = require('../index');
+const { DATA } = require('../../scripts/lib/paths');
+const root = path.resolve(process.env.SOULDOX_ROOT || DATA);
+const S = build(root);
+console.log('timings', S.timings);
+console.log(`built in ${S.buildMs}ms:${S.dates.length} days, ${S.months.size} months, ${S.years.size} years, ${S.people.length} people, ${S.docs.length} docs`);
+console.log('families:', S.families.map((f) => `${f.name}=${f.total}`).join(' | '));
+const topPeople = [...S.people].sort((a, b) => b.total - a.total).slice(0, 25);
+console.log('people:', topPeople.map((p) => `${p.name} [${p.patterns.join(', ')}]=${p.total}`).join('\n  '));
+const d = S.days.get('2019-06-09') || S.days.get(S.dates[S.dates.length - 1]);
+console.log('sample day', d.date, 'events', d.events.length, 'people', d.people);
+console.log(JSON.stringify(d.events.slice(0, 3), null, 1));
+console.log('month 2019-06 notable:', S.months.get('2019-06')?.notable.length, 'title:', S.months.get('2019-06')?.title);
+console.log('year 2019 title:', S.years.get('2019')?.title, 'stamp:', S.years.get('2019')?.stamp?.date);
+console.log('mem MB', Math.round(process.memoryUsage().heapUsed / 1e6));
+const S2 = build(root);
+console.log(`warm rebuild in ${S2.buildMs}ms`, S2.timings);
+const S3 = build(root, { changed: new Set([S.dates[S.dates.length - 1] + '.md']) });
+console.log(`incremental rebuild (1 changed file) in ${S3.buildMs}ms`, S3.timings);

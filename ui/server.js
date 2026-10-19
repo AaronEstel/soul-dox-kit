@@ -1,0 +1,283 @@
+// Soul Dox viewer — HTTP server.
+// Serves the single-page app in public/ and a JSON API over the archive. The archive itself is
+// read-only here; the only writes are per-user reading state (ui/data/) and reader comments
+// (meta/comments.md). No dependencies. Listens on every interface so phones on the LAN and the
+// tailnet can reach it; only answers to local, private-network and Tailscale hostnames.
+//
+// Users: SOULDOX_USERS="alex:passcode1,sam:passcode2" (env or the data repo's .env). With users set,
+// everything is behind a login and reading state and comments are per user. SOULDOX_PASSCODE
+// alone still works and defines a single user called "me". With neither, the app is open.
+'use strict';
+const http = require('http');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const { execFileSync } = require('child_process');
+const { createStore, diffLines } = require('./index');
+const state = require('./state');
+const { createSources } = require('./sources');
+const { DATA } = require('../scripts/lib/paths');
+
+const ROOT = path.resolve(process.env.SOULDOX_ROOT || DATA);
+loadDotEnv(path.join(ROOT, '.env'));
+// Raw exports live in _raw/ (gitignored, so a worktree checkout can point at the main one).
+const RAW = process.env.SOULDOX_ROOT ? path.resolve(process.env.SOULDOX_RAW || path.join(ROOT, '_raw')) : require('../scripts/lib/paths').RAW;
+const PORT = Number(process.env.SOULDOX_PORT) || 7778;
+// '::' answers on both IPv6 and IPv4 ("localhost" resolves to ::1 first in browsers and curl,
+// and a v4-only bind costs a 200 ms timeout per request). Falls back to v4 if v6 is off.
+const BIND = process.env.SOULDOX_BIND || '::';
+const USERS = parseUsers();
+const LOCKED = USERS.size > 0;
+const EXTRA_HOSTS = (process.env.SOULDOX_HOSTS || '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
+const PUBLIC = path.join(__dirname, 'public');
+const COOKIE = 'souldox';
+const COOKIE_DAYS = 30;
+const OPEN_USER = 'me'; // the implicit user when no passcodes are configured
+
+const log = (msg) => console.log(`${new Date().toISOString().slice(0, 19).replace('T', ' ')} ${msg}`);
+
+// KEY=VALUE lines; only fills variables that aren't already set in the environment.
+function loadDotEnv(file) {
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch { return; }
+  for (const line of text.split('\n')) {
+    const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
+    if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2].replace(/^(['"])(.*)\1$/, '$2');
+  }
+}
+
+function parseUsers() {
+  const users = new Map();
+  for (const part of (process.env.SOULDOX_USERS || '').split(',')) {
+    const i = part.indexOf(':');
+    if (i <= 0) continue;
+    const name = part.slice(0, i).trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    const pass = part.slice(i + 1).trim();
+    if (name && pass) users.set(name, pass);
+  }
+  if (!users.size && process.env.SOULDOX_PASSCODE) users.set(OPEN_USER, process.env.SOULDOX_PASSCODE);
+  return users;
+}
+
+// ---- host allowlist: localhost, private LAN ranges, Tailscale, this machine's name ----
+const HOSTNAME = os.hostname().toLowerCase();
+function hostAllowed(host = '') {
+  const h = host.replace(/:\d+$/, '').replace(/^\[|\]$/g, '').toLowerCase();
+  if (!h) return false;
+  if (h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === HOSTNAME || EXTRA_HOSTS.includes(h)) return true;
+  if (h.endsWith('.ts.net') || h.endsWith('.local') || h.endsWith('.lan') || h.endsWith('.home')) return true;
+  if (/^10\.\d+\.\d+\.\d+$/.test(h) || /^192\.168\.\d+\.\d+$/.test(h)) return true;
+  if (/^172\.(1[6-9]|2\d|3[01])\.\d+\.\d+$/.test(h)) return true;
+  if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+$/.test(h)) return true; // Tailscale CGNAT range
+  return h === HOSTNAME.split('.')[0];
+}
+
+// ---- sessions: one HttpOnly cookie "user.hmac", the HMAC keyed by that user's passcode ----
+const loginAttempts = new Map(); // ip -> { n, at }
+
+function tokenFor(user) { return `${user}.${crypto.createHmac('sha256', USERS.get(user)).update(`souldox-session-v1:${user}`).digest('hex')}`; }
+function cookieValue(req) {
+  const m = (req.headers.cookie || '').match(new RegExp(`(?:^|;\\s*)${COOKIE}=([^;]+)`));
+  return m ? m[1] : null;
+}
+function safeEqual(a, b) {
+  const x = Buffer.from(String(a)); const y = Buffer.from(String(b));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+// The signed-in user name, or null when locked and not signed in.
+function currentUser(req) {
+  if (!LOCKED) return OPEN_USER;
+  const c = cookieValue(req);
+  if (!c) return null;
+  const user = c.slice(0, c.indexOf('.'));
+  return USERS.has(user) && safeEqual(c, tokenFor(user)) ? user : null;
+}
+function tooManyAttempts(ip) {
+  const now = Date.now();
+  const e = loginAttempts.get(ip) || { n: 0, at: now };
+  if (now - e.at > 60_000) { e.n = 0; e.at = now; }
+  e.n++;
+  loginAttempts.set(ip, e);
+  return e.n > 10;
+}
+
+// ---- http helpers ----
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json',
+  '.md': 'text/markdown; charset=utf-8' };
+
+function httpError(status, message) { const e = new Error(message); e.status = status; return e; }
+function send(res, status, body, headers = {}) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers });
+  res.end(JSON.stringify(body));
+}
+function readJson(req) {
+  return new Promise((resolve, reject) => {
+    if (!(req.headers['content-type'] || '').startsWith('application/json')) return reject(httpError(415, 'Expected JSON'));
+    let data = '';
+    req.on('data', (c) => { data += c; if (data.length > 2e5) req.destroy(); });
+    req.on('end', () => { try { resolve(JSON.parse(data || '{}')); } catch { reject(httpError(400, 'Bad JSON')); } });
+  });
+}
+
+const store = createStore(ROOT, { log });
+const sources = createSources(RAW, { dataDir: path.join(__dirname, 'data'), log, aliases: () => store.state.aliases });
+
+async function api(req, res, url) {
+  const p = url.pathname;
+  const q = url.searchParams;
+  if (req.method === 'POST' && p === '/api/login') {
+    if (!LOCKED) return send(res, 200, { ok: true, locked: false });
+    if (tooManyAttempts(req.socket.remoteAddress)) throw httpError(429, 'Too many attempts; wait a minute');
+    const body = await readJson(req);
+    const user = String(body.user || (USERS.size === 1 ? [...USERS.keys()][0] : '')).toLowerCase();
+    const pass = USERS.get(user);
+    if (!pass || typeof body.passcode !== 'string' || !safeEqual(body.passcode, pass)) throw httpError(401, 'Wrong name or passcode');
+    const cookie = `${COOKIE}=${tokenFor(user)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${COOKIE_DAYS * 86400}`;
+    return send(res, 200, { ok: true, user }, { 'Set-Cookie': cookie });
+  }
+  if (req.method === 'POST' && p === '/api/logout') {
+    return send(res, 200, { ok: true }, { 'Set-Cookie': `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0` });
+  }
+  const user = currentUser(req);
+  if (p === '/api/me') return send(res, 200, { locked: LOCKED, unlocked: Boolean(user), user, users: LOCKED ? [...USERS.keys()] : [], host: HOSTNAME });
+  if (!user) throw httpError(401, 'locked');
+  const reads = state.loadReads(user);
+
+  if (req.method === 'POST') {
+    if (p === '/api/reindex') { const S = store.reindex(); return send(res, 200, { ok: true, days: S.dates.length, buildMs: S.buildMs }); }
+    if (p === '/api/read') {
+      const { id } = await readJson(req);
+      const page = typeof id === 'string' ? store.page(id) : null;
+      if (!page) throw httpError(404, 'No such page');
+      return send(res, 200, { ok: true, id, read: state.markRead(user, page) });
+    }
+    if (p === '/api/read-all') return send(res, 200, { ok: true, marked: state.markAllRead(user, store.pages()) });
+    if (p === '/api/comments') {
+      const { page: id, text } = await readJson(req);
+      const page = typeof id === 'string' ? store.page(id) : null;
+      if (!page) throw httpError(404, 'No such page');
+      if (typeof text !== 'string' || !text.trim()) throw httpError(400, 'Empty comment');
+      if (text.length > 20000) throw httpError(413, 'Comment too long');
+      return send(res, 200, { ok: true, comment: state.addComment(ROOT, { user, pageInfo: page, text }) });
+    }
+    if (p === '/api/comments/status') {
+      const { id, status, reply } = await readJson(req);
+      const c = state.setCommentStatus(ROOT, String(id), String(status), reply ? `${reply} (${user})` : null);
+      if (!c) throw httpError(404, 'No such comment');
+      return send(res, 200, { ok: true, comment: c });
+    }
+    throw httpError(404, 'Not found');
+  }
+  if (req.method !== 'GET') throw httpError(405, 'Method not allowed');
+  let m;
+  if (p === '/api/overview') return send(res, 200, store.overview(reads));
+  if ((m = p.match(/^\/api\/year\/(\d{4})$/))) return found(res, store.year(m[1], reads));
+  if ((m = p.match(/^\/api\/month\/(\d{4}-\d{2})$/))) return found(res, store.month(m[1], reads));
+  if ((m = p.match(/^\/api\/day\/(\d{4}-\d{2}-\d{2})$/))) return found(res, store.day(m[1], reads));
+  if (p === '/api/people') return send(res, 200, store.people(reads));
+  if ((m = p.match(/^\/api\/person\/([a-z0-9-]+)$/))) {
+    const offset = Math.max(0, Number(q.get('offset')) || 0);
+    const limit = Math.min(1000, Math.max(1, Number(q.get('limit')) || 200));
+    return found(res, store.person(m[1], { offset, limit, reads }));
+  }
+  if (p === '/api/sources') return send(res, 200, store.familiesByMonth());
+  if (p === '/api/status') return send(res, 200, store.status());
+  if (p === '/api/docs') return send(res, 200, store.docs());
+  if (p === '/api/doc') {
+    const d = store.doc(q.get('path') || '');
+    if (!d) throw httpError(404, 'Not found');
+    const page = store.page(`doc/${d.path}`);
+    const r = reads[page.id];
+    return send(res, 200, { ...d, read: !r ? 'unread' : r.hash !== page.hash ? 'changed' : 'read', readAt: r ? r.at : null });
+  }
+  if (p === '/api/new') return send(res, 200, store.whatsNew(reads, { limit: Math.min(2000, Number(q.get('limit')) || 400) }));
+  if (p === '/api/next-unread') return send(res, 200, { next: store.nextUnread(reads, q.get('from') || '') });
+  if (p === '/api/diff') {
+    const id = q.get('id') || '';
+    const page = store.page(id);
+    if (!page) throw httpError(404, 'No such page');
+    const r = reads[id];
+    if (!r) return send(res, 200, { id, available: false, reason: "You haven't read this page yet, so there is nothing to compare with." });
+    let old = state.snapshot(r.hash), via = 'snapshot';
+    if (old === null) { old = gitVersionBefore(page.path, r.at); via = 'git'; }
+    if (old === null) return send(res, 200, { id, available: false, readAt: r.at, reason: 'No copy of the page as it was when you read it (reads before snapshots began, and no commit from then).' });
+    const hunks = diffLines(old, page.md);
+    const added = hunks.filter((h) => h.t === '+').length, removed = hunks.filter((h) => h.t === '-').length;
+    return send(res, 200, { id, title: page.title, available: true, readAt: r.at, via, same: old === page.md, added, removed, hunks });
+  }
+  if (p === '/api/source') {
+    const date = q.get('date') || '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw httpError(400, 'Bad date');
+    return send(res, 200, sources.lookup({ src: q.get('src') || '', date, label: q.get('label') || '', id: q.get('id') || null }));
+  }
+  if (p === '/api/source/mail') {
+    const m = sources.mail({ src: q.get('src') || '', offset: Number(q.get('offset')), length: Number(q.get('length')) });
+    if (!m) throw httpError(404, 'Not found');
+    return send(res, 200, m);
+  }
+  if (p === '/api/source/status') return send(res, 200, { raw: RAW, exists: fs.existsSync(RAW), mbox: sources.status() });
+  if (p === '/api/comments') return send(res, 200, { comments: state.listComments(ROOT, { page: q.get('page') || null }), file: state.COMMENTS_REL });
+  if (p === '/api/search') {
+    const kinds = (q.get('in') || '').split(',').filter(Boolean);
+    const limit = Math.min(500, Math.max(1, Number(q.get('limit')) || 100));
+    const offset = Math.max(0, Number(q.get('offset')) || 0);
+    return send(res, 200, store.search(q.get('q') || '', { kinds, limit, offset, from: q.get('from') || null, to: q.get('to') || null }));
+  }
+  throw httpError(404, 'Not found');
+}
+function found(res, data) { if (!data) throw httpError(404, 'Not found'); send(res, 200, data); }
+
+// The archive is a git repo: for reads older than the snapshot store, the last commit before the
+// read time is the closest record of what the page looked like then.
+function gitVersionBefore(rel, isoTime) {
+  try {
+    const opts = { cwd: ROOT, windowsHide: true, timeout: 15000, maxBuffer: 16e6, encoding: 'utf8' };
+    const sha = execFileSync('git', ['log', '-1', '--format=%H', `--before=${isoTime}`, '--', rel], opts).trim();
+    if (!sha) return null;
+    return execFileSync('git', ['show', `${sha}:${rel}`], opts);
+  } catch { return null; }
+}
+
+function serveStatic(res, pathname) {
+  const file = path.normalize(path.join(PUBLIC, pathname === '/' ? 'index.html' : pathname));
+  if (!file.startsWith(PUBLIC + path.sep)) { res.writeHead(403); return res.end(); }
+  fs.readFile(file, (err, buf) => {
+    if (err) {
+      // Unknown paths without an extension are app routes: hand them the shell.
+      if (!path.extname(pathname)) return serveStatic(res, '/');
+      res.writeHead(404); return res.end('Not found');
+    }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    res.end(buf);
+  });
+}
+
+const server = http.createServer(async (req, res) => {
+  if (!hostAllowed(req.headers.host)) { res.writeHead(403); return res.end('Forbidden host'); }
+  const url = new URL(req.url, 'http://localhost');
+  try {
+    if (url.pathname.startsWith('/api/')) return await api(req, res, url);
+    if (req.method !== 'GET' && req.method !== 'HEAD') throw httpError(405, 'Method not allowed');
+    serveStatic(res, url.pathname);
+  } catch (e) {
+    if (!e.status) log(`error ${req.method} ${url.pathname}: ${e.stack || e.message}`);
+    send(res, e.status || 500, { error: e.message });
+  }
+});
+
+function listen(bind) {
+  server.once('error', (e) => {
+    if (bind === '::' && !process.env.SOULDOX_BIND && /EAFNOSUPPORT|EADDRNOTAVAIL|EINVAL/.test(e.code || '')) { log('IPv6 unavailable, binding IPv4 only'); return listen('0.0.0.0'); }
+    log(`cannot listen on ${bind}:${PORT}: ${e.message}`); process.exit(1);
+  });
+  server.listen(PORT, bind, () => {
+    const everywhere = bind === '::' || bind === '0.0.0.0';
+    log(`Soul Dox viewer on http://${everywhere ? 'localhost' : bind}:${PORT} (archive: ${ROOT}; raw sources: ${RAW}${fs.existsSync(RAW) ? '' : ' — missing'})`);
+    const ips = Object.values(os.networkInterfaces()).flat().filter((i) => i && i.family === 'IPv4' && !i.internal).map((i) => i.address);
+    if (everywhere && ips.length) log(`also reachable at ${ips.map((ip) => `http://${ip}:${PORT}`).join('  ')}`);
+    log(LOCKED ? `login required; users: ${[...USERS.keys()].join(', ')}` : 'no passcode set (SOULDOX_USERS or SOULDOX_PASSCODE) — anyone on your LAN or tailnet can read the archive');
+  });
+}
+listen(BIND);

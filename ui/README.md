@@ -1,0 +1,121 @@
+# Soul Dox viewer
+
+A local web app for reading the archive: the life timeline at year, month and day zoom, the people dossiers, the memory and life docs, and full-text search across all of it. It tracks what each reader has seen and flags what changed, and takes comments that land in `meta/comments.md` for agents to act on. It never edits the archive itself.
+
+No dependencies. From your data repo (the folder with `soul-dox.config.js`):
+
+```
+node ../soul-dox-kit/ui/server.js
+```
+
+or from anywhere with `SOULDOX_DATA` set to the data repo.
+
+Then open <http://localhost:7778>. It indexes the markdown files at startup (a few seconds the first time) and re-indexes itself within a couple of seconds whenever a file under `timeline/`, `people/`, `memory/`, `life/` or `meta/` changes, so it stays current while ingest and rollup agents are writing.
+
+## What's in it
+
+| Page | What it shows |
+|---|---|
+| **Timeline** (`#/`) | The whole record as a year × month grid colored by how much was recorded, with a dot on months that have been rolled up. Stat tiles, "on this day", most-mentioned people, where the data comes from. |
+| **Year** (`#/y/2019`) | A day-by-day heatmap for the year (color by all events, or by one source), month chips with summary status, the yearly summary with every date and dossier name linked, notable days collected from the monthlies, people and sources for the year. |
+| **Month** (`#/m/2019-06`) | A calendar colored by events per day, ★ on the notable days named in the monthly summary, the summary itself, people and sources for the month. |
+| **Day** (`#/d/2019-06-09`) | Events grouped by source with a consistent color per source. Hide noisy sources (Gmail, Spotify…) with the chips; the choice sticks across days. Toggle source-file citations and the raw markdown. Shows the monthly summary's note for that day, the people named, and the same date in other years. `←` `→` move between recorded days. |
+| **People** (`#/people`) | Every dossier with mention counts, first and last mention, and a per-year sparkline. Mentions are counted by matching the dossier's name, unique first name, nicknames and handles from `meta/aliases.json` against the daily entries. |
+| **Person** (`#/p/jane-doe`) | The dossier, mentions per month, related dossiers, and every day that names them with a one-line preview. |
+| **Sources** (`#/sources`) | Events by source per year or per month (the eight largest sources keep fixed colors everywhere; the rest fold into Other), a table view, and the rollup status of every month and year using the same staleness rules as `scripts/rollup-status.js`. |
+| **Search** | Full-text across days, summaries, dossiers and docs. Several words must all appear; quote a phrase for an exact match. A histogram shows which years the matching days fall in. `/` focuses the search box. |
+| **Docs** | `memory/`, `life/`, `meta/` and the README, with cross-links resolved. |
+
+Markdown links in the archive (`people/x.md`, `timeline/daily/…`) are rewritten into app links, and dates and dossier names in any rendered text become links.
+
+## Reaching it from a phone
+
+The server listens on every interface, so on the same LAN use `http://<pc-ip>:7778` (the startup log prints the addresses), and over Tailscale use the PC's tailnet IP or MagicDNS name on port 7778. Windows Firewall may ask the first time; to allow it without the prompt:
+
+```
+New-NetFirewallRule -DisplayName "Soul Dox viewer" -Direction Inbound -Protocol TCP -LocalPort 7778 -Action Allow -Profile Private
+```
+
+For HTTPS and a stable name on the tailnet only (if port 443 is taken, pick another):
+
+```
+tailscale serve --bg --https=8443 http://127.0.0.1:7778
+```
+
+Then open `https://<pc-name>.<tailnet>.ts.net:8443`. Requests are only answered for localhost, private-LAN and Tailscale addresses, this machine's hostname, and `*.ts.net`, which blocks DNS-rebinding from random websites. Add other names with `SOULDOX_HOSTS=name1,name2`.
+
+## Installing it as an app
+
+The viewer is a progressive web app: it has a manifest, icons and a service worker, so browsers offer to install it with its own icon and window. Browsers only allow that over HTTPS (or on localhost), so install from the Tailscale address above, not the plain LAN one:
+
+- **Android Chrome:** open the `ts.net` address, then ⋮ → **Install app** (or **Add to Home screen**).
+- **iPhone Safari:** Share → **Add to Home Screen**.
+- **Desktop Chrome/Edge:** the install icon at the right end of the address bar.
+
+The installed app keeps its sign-in. If the PC is unreachable the shell still opens and shows the error rather than a browser page. To regenerate the icons, run `node tools/make-icons.js`.
+
+## Users and passcodes
+
+The archive is personal. Define users and the app shows a lock screen until a name and passcode are entered; a device then stays signed in for 30 days. Put them in the environment or in `.env` at the data repo's root (which is gitignored):
+
+```
+SOULDOX_USERS=alex:something-long,sam:something-else
+```
+
+A single `SOULDOX_PASSCODE=…` also works and defines one user called `me`. Without either, anyone who can reach the port can read everything, and reading state is kept under the name `me`. All users see the same archive; the name only drives reading state and comment attribution. To only listen locally (for use behind `tailscale serve`), set `SOULDOX_BIND=127.0.0.1`.
+
+## What you've read, and what changed
+
+The server remembers, per user, which pages were opened and a hash of their content at the time (`ui/data/reads-<user>.json`, gitignored). A page counts as read after about three seconds on screen. Everywhere a page is listed it carries a status:
+
+- **new to you** (blue dot): never opened
+- **changed since you read it** (orange triangle): the file differs from when you last opened it, because an ingest or rollup rewrote it
+- **read**: unchanged since you opened it
+
+The overview tiles count both, the life grid can be colored by either, year heatmaps have a "Reading status" option, month calendars and the people table carry dots, and **New** (`#/new`) lists every changed page plus everything not yet read, newest first. On first use click **Mark everything as read** there to set a baseline, after which only real changes and new pages are flagged.
+
+**Reading order.** prev/next on day, month and year pages follow one sequence: a month's days, then that month's summary, then the next month, with the year's summary after December. So "next" on the last recorded day of June opens the June summary, and "next" on the December summary opens the year's. The buttons say where they go. **Next unread** (or `n`) jumps to the next page in that order that is new to you or changed since you read it, wrapping around at the end.
+
+**What changed.** On a page marked changed, the chip opens a comparison with the page as you last saw it: added lines green with `+`, removed lines struck through with `−`, long unchanged stretches folded. Each read keeps a copy of the page content under `ui/data/snap/` (one file per content hash, shared by all readers); for reads older than that, the last git commit before the read time stands in.
+
+## Raw sources
+
+Every event on a day page has a small **raw** button that opens the records behind it: the raw file the event cites, filtered to that day. No line numbers are needed because every export is structured and every record carries its own timestamp, so the viewer reads the cited file and keeps what falls on the date (matching either local or UTC day, since the parsers used both). The record that best matches the event's wording is marked ★. Adapters exist for:
+
+- Twitter archives (tweets and direct messages), Messenger and Instagram threads, Discord exports
+- Gmail mbox: indexed once by byte offset per message (a few minutes for a multi-gigabyte file, cached in `ui/data/`), then the day's messages list and open on click with their text decoded
+- Google Calendar (including recurring events), YouTube history pages, Spotify streaming history, Google Fit sessions and daily metrics
+- ChatGPT, Claude and Grok exports: the day's conversations, click one to read it
+- Bluesky repositories (needs the repo's `node_modules`)
+- Generic CSV, JSON, HTML, Markdown and folders for everything else, matching rows, objects, lines or files to the day
+
+Citations with masked digits or renamed calendars are resolved back to the real file. The raw folder defaults to `_raw/` beside the archive; `SOULDOX_RAW` points elsewhere (a worktree checkout has no raw folder of its own). Raw sources are the unmasked originals, visible to every signed-in user.
+
+## Comments
+
+Every day, month, year, person and doc page has a comments box for corrections or context. Comments are appended to `meta/comments.md` in the archive as plain markdown, so agents can read them in the main checkout: one `## ` heading per comment naming the time, the reader and the page, a `Status: open` line, and the text. `CLAUDE.md` tells agents to check for open comments before working on a page, then change the status to `resolved` and add a `Reply:` line. **Comments** (`#/comments`) in the nav lists them all, filtered by status, and readers can resolve or reopen from there too.
+
+## Settings
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SOULDOX_PORT` | `7778` | Port to listen on |
+| `SOULDOX_BIND` | `0.0.0.0` | Interface to bind; `127.0.0.1` for local only |
+| `SOULDOX_ROOT` | the data repo | Archive folder to read (so the viewer can point at a different checkout or worktree); the data repo is `SOULDOX_DATA`, else the folder with `soul-dox.config.js` at or above the current one |
+| `SOULDOX_USERS` | none | `name:passcode,name:passcode` — require sign-in |
+| `SOULDOX_PASSCODE` | none | Single passcode for one user called `me` (ignored when `SOULDOX_USERS` is set) |
+| `SOULDOX_HOSTS` | none | Extra hostnames to answer to, comma-separated |
+
+All of these can also go in `.env` at the data repo's root.
+
+## Start at login
+
+`start-souldox.vbs` runs the server with no console window and logs to `souldox.log`. Run `powershell -ExecutionPolicy Bypass -File install-startup.ps1 -Data <path to your data repo>` once to add it to your Startup folder (`-Data` sets `SOULDOX_DATA` for your user).
+
+## Files
+
+- `server.js` — HTTP server, host allowlist, passcode, static files, JSON API
+- `index.js` — reads and parses the archive, watches for changes, answers queries
+- `state.js` — the only writes: per-user reading state in `data/`, and comments in `meta/comments.md`
+- `public/` — the single-page app (`app.js`, `style.css`, `index.html`) and the vendored `marked` markdown renderer
+- `tools/check-index.js` — builds the index from the command line and prints what it found (useful after changing the parser)

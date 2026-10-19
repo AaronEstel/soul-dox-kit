@@ -1,0 +1,66 @@
+// Personal settings for the archive, read from soul-dox.config.js in the data repo (found by lib/paths.js).
+// Everything that names the archive's owner, the people around them, their devices, handles, streets or
+// former names lives there, so the kit itself holds nothing personal. The defaults below make every option
+// optional; templates/soul-dox.config.example.js documents each one.
+const fs = require('fs');
+const path = require('path');
+const { DATA, CONFIG_FILE } = require('./paths');
+
+const DEFAULTS = {
+  owner: {
+    name: 'Me',          // how the owner appears in timeline lines ("Texts to Me", "Me replied")
+    displayNames: [],    // how platforms print the owner's name (Facebook, Messenger, Instagram): ['Jane Doe']
+    emails: [],          // the owner's own addresses (Google Chat, calendars)
+    handles: {},         // usernames per platform, e.g. { discord: ['janedoe'], deviantart: 'JaneDoe', twitter: ['JaneDoe'], twitterAlts: ['jane_alt'] }
+  },
+  // Wall-clock zone for exports that give local times without an offset, and for source-dump's display.
+  timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  // Extra rules for lib/pii.js (see the template for each field).
+  pii: {
+    knownEmails: {},          // address -> label, e.g. { 'jane@example.com': "[Jane's email]" }
+    knownHandles: {},         // app username -> the person's name
+    parenHandles: {},         // "(handle)" -> "(Name)" where the bare word is too common to mask everywhere
+    personalMailDomains: [],  // extra domains whose addresses belong to people (a university's mail host)
+    localPlaces: [],          // nearby city names: "123 elm springfield" in searches loses its house number
+    streetNames: [],          // the owner's and family's streets, which turn up without a suffix
+    replacements: [],         // [regex, replacement] pairs applied first (a landlord that mails as its address)
+  },
+  // Former names (deadnames) to replace everywhere; see scripts/redact-deadname.js.
+  formerNames: {
+    keep: [],       // regexes for other people who share the name, left untouched
+    variants: [],   // [regex, replacement] pairs for the owner's partner/friend's former name
+    others: [],     // { now, full: [[regex, replacement]], bare: regex, context: regex }
+  },
+  // Phones and their exports under _raw/ (see the device scripts).
+  devices: {
+    smsExports: [],     // SMS Import/Export folders: [{ rel: 'old-devices/pixel-6', since?: msUTC }]
+    appLists: {},       // folder -> label for parse-phone-apps.js: { 'pixel-6': 'the Pixel' }
+    appNames: {},       // package -> display name, added to parse-phone-apps.js's common ones
+    downloads: [],      // parse-phone-downloads.js: [{ dir, label, sub }]
+    lgSms: null,        // LG feature-phone text export folder, e.g. 'old-devices/lg-phone'
+    adbBackup: null,    // parse-adb-backup.js: { dir, short, contactDirs: [...] }
+  },
+  journals: null,       // lib/old-journals.js settings (files, dateFixes, undated entries)
+  blogs: [],            // lib/old-blogs.js: [{ name, dir, base }] for blogs saved from the Wayback Machine
+  reddit: { accounts: [] },        // [{ dir, handle }]
+  claude: { skipBefore: null },    // ISO date: Claude conversations before it are skipped (ingested by hand)
+  steam: { shortNames: {} },       // dossier slug -> the short name used in gift lines
+  patreon: { creatorsByDate: {} }, // 'YYYY-MM-DD' -> { name, work } for pledges the export leaves unnamed
+  spotify: { musicCutoff: null },  // last day the extended streaming history covers
+  calendar: { quietNames: [] },    // calendar names not shown in brackets on calendar lines
+  viewer: { notNames: [] },        // first names that are also common words or shared by public figures
+  captionHost: 'localhost',
+};
+
+function isPlain(v) { return v && typeof v === 'object' && !Array.isArray(v) && !(v instanceof RegExp) && Object.getPrototypeOf(v) === Object.prototype; }
+function merge(base, over) {
+  if (!isPlain(base) || !isPlain(over)) return over === undefined ? base : over;
+  const out = { ...base };
+  for (const [k, v] of Object.entries(over)) out[k] = k in base ? merge(base[k], v) : v;
+  return out;
+}
+
+const file = path.join(DATA, CONFIG_FILE);
+const user = fs.existsSync(file) ? require(file) : {};
+module.exports = merge(DEFAULTS, user);
+module.exports.FILE = fs.existsSync(file) ? file : null;

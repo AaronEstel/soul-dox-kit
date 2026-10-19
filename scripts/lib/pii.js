@@ -1,0 +1,155 @@
+// Masks personal identifiers in archive text. Used by redact-pii.js and by the parsers' append step,
+// so re-running a parser produces lines that match the already-masked ones.
+//
+// Masked: email addresses (organizational senders keep their domain), street numbers and unit numbers,
+// phone numbers, Amazon order numbers, one-time/verification/confirmation codes, card endings,
+// shipping tracking numbers, Zoom meeting links, Skype usernames, Facebook Ads account IDs, the
+// profile IDs in Facebook mention tags, senders named after a street address (config.pii.replacements),
+// Nintendo friend codes, user IDs in links, and the app usernames (Discord, TikTok, Instagram) of people in the archive,
+// which become their names. meta/aliases.json keeps the handle-to-person mapping for tracing.
+// Twitter handles are kept: the archive is organized around them.
+//
+// The personal parts (the owner's addresses, people's handles, home streets, nearby towns) come from
+// config.pii in the data repo's soul-dox.config.js.
+
+const config = require('./config');
+
+const KNOWN_EMAILS = config.pii.knownEmails;
+// App usernames of people in the archive -> who they are. Matched case-sensitively as a whole handle,
+// with or without "@". Online-only acquaintances known by their handle are not listed.
+const KNOWN_HANDLES = config.pii.knownHandles;
+const HANDLE_KEYS = Object.keys(KNOWN_HANDLES);
+const HANDLE_RE = HANDLE_KEYS.length ? new RegExp(`(^|[^A-Za-z0-9_.])@?(${HANDLE_KEYS.map(h => h.replace(/[.]/g, '\\.')).join('|')})(?![A-Za-z0-9_])`, 'g') : null;
+// "(handle)" labels whose bare word is too common to mask everywhere: { '(handle)': '(Name)' }.
+const PAREN_HANDLES = config.pii.parenHandles;
+const PAREN_KEYS = Object.keys(PAREN_HANDLES);
+const PAREN_RE = PAREN_KEYS.length ? new RegExp(PAREN_KEYS.map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g') : null;
+const NEVER = /(?!)/g;
+
+// Mail providers whose addresses identify a person rather than an organization.
+// config.pii.personalMailDomains adds more (regex source strings, e.g. a university's mail host).
+const PERSONAL_DOMAINS = new RegExp(`^(${['gmail', 'googlemail', 'yahoo', 'ymail', 'hotmail', 'live', 'msn', 'outlook', 'aol', 'icloud', 'me', 'mac', 'comcast', 'sbcglobal', 'att', 'verizon', 'protonmail', 'proton', 'gmx', 'mail', ...config.pii.personalMailDomains].join('|')})\\.[a-z.]+$`, 'i');
+
+const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
+function maskEmail(addr) {
+  const lower = addr.toLowerCase();
+  for (const [k, label] of Object.entries(KNOWN_EMAILS)) if (lower === k || lower.startsWith(k + '.')) return label + addr.slice(k.length);
+  const at = addr.indexOf('@');
+  const local = addr.slice(0, at);
+  let domain = addr.slice(at + 1);
+  // "x.ics" style file names: keep the extension outside the mask
+  let ext = '';
+  const m = domain.match(/^(.*\.(?:com|net|org|edu|io|gov|co|us))(\.[a-z]{2,4})$/i);
+  if (m) { domain = m[1]; ext = m[2]; }
+  if (PERSONAL_DOMAINS.test(domain)) return '[email]' + ext;
+  if (/^googlegroups\.com$/i.test(domain)) return `${local.replace(/\+.*$/, '')} (Google Group)` + ext;
+  return domain + ext;
+}
+
+const STREET_SUFFIX = '(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Blvd|Boulevard|Ln|Lane|Way|Ct|Court|Trl|Trail|Pl|Place|Plaza|Pkwy|Parkway|Cir|Circle|Hwy|Highway|Ter|Terrace|Pike)';
+const STREET = new RegExp(`\\b\\d{2,6}(?:-\\d{2,6})? ((?:[NSEW]\\.? )?(?:[A-Z][A-Za-z]+|\\d{1,3}(?:st|nd|rd|th))(?: [A-Z][A-Za-z]+| \\d{1,3}(?= [A-Z]))* ${STREET_SUFFIX}\\b\\.?)(?:,? (?:#\\s?|(?:[Aa]pt|[Uu]nit|[Ss]uite|[Ss]te)\\.? ?#?)[A-Z0-9]{1,5}\\b)?`, 'g');
+// The same in lowercase or all caps ("4821 MAPLE HWY", "1207 cedar trl", "310 east hill road"). Words that
+// make "500 in court" or "300 mile trail" read as a quantity rather than an address stop the match.
+const NOT_STREET_WORD = '(?:in|on|the|a|an|to|of|for|per|at|by|from|my|our|your|his|her|their|its|this|that|and|or|is|was|are|were|more|other|each|every|new|old|big|mile|miles|km|feet|ft|hour|hours|minute|minutes|min|mph|people|person|dollars?|times|days|years|words|lbs|external|hard|flash|thumb|usb|disk|test|best|correct|right|wrong|easy|easiest|fastest|better|good|simple|there|only|any|no)';
+const LOOSE_STREET = new RegExp(`\\b\\d{3,6} ((?:(?:[NSEW]|north|south|east|west)\\.? )?(?!${NOT_STREET_WORD}\\b)(?:[A-Za-z]+|\\d{1,3}(?:st|nd|rd|th))(?: (?!${NOT_STREET_WORD}\\b)[A-Za-z]+)? (st|street|ave|avenue|rd|road|dr|drive|ln|lane|blvd|boulevard|ct|court|trl|trail|pkwy|parkway|hwy|highway|cir|circle|ter|terrace|pike|way|pl|place|plaza)\\b\\.?)((?:,? (?:apt|unit|suite|ste)\\.? ?#?[a-z0-9]{1,5}| #?\\d{1,4})\\b)?`, 'gi');
+
+// A calendar is named after its owner's address: "[Jane's calendar]", "Sam's calendar.ics".
+function calendarName(addr) {
+  const label = maskEmail(addr);
+  const who = label.match(/^\[(\w+)'s email\]$/);
+  return who ? `${who[1]}'s calendar` : label.replace(/^\[|\]$/g, '');
+}
+
+// Nearby towns and the family's suffix-less streets, as regex alternations (config.pii.localPlaces, streetNames).
+const LOCAL_PLACES = config.pii.localPlaces.join('|');
+const STREET_NAMES = config.pii.streetNames.join('|');
+
+function maskPII(text) {
+  if (typeof text !== 'string') return text;
+  return text
+    .replace(/(\*\*Google Calendar\*\* )\[([^\]\s]+@[^\]\s]+)\]/g, (m, p, addr) => `${p}[${calendarName(addr)}]`)
+    .replace(/([A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})\.ics\b/g, (m, addr) => `${calendarName(addr)}.ics`)
+    .replace(/https?:\/\/[\w.-]*zoom\.us\/j\/[^\s)\]>"']+/g, '[Zoom link]')
+    .replace(/[\w.-]*zoom\.us\/j\/\d+(?:\?pwd=[A-Za-z0-9]+)?/g, '[Zoom link]')
+    .replace(EMAIL, maskEmail)
+    // addresses cut off or broken by subject-line truncation ("x@gmail", "x@gmail .com")
+    .replace(/\b[A-Za-z0-9._%+-]+@\s?(?:gmail|yahoo|hotmail|outlook|aol|icloud)\b(?:\s?\.\s?com\b)?/gi, a => maskEmail(a.replace(/\s/g, '').replace(/@(\w+)$/, '@$1.com')))
+    .replace(/\b(order)\s*#?\s?[0-9D]\d{2}-\d{7}-\d{7}\b/gi, '$1')
+    .replace(/#?\s?\b[0-9D]\d{2}-\d{7}-\d{7}\b/g, '[order]')
+    .replace(/(?<![\d-])(?:\+?1[ .-]?)?\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}(?![\d-])/g, '[phone]')
+    .replace(/(?<![\w/=])\+\d{10,14}\b/g, '[phone]')
+    .replace(/(Etsy Purchase from [^()]{1,60}\()\d{8,12}\)/g, '$1[order])')
+    // ten digits run together and standing alone, as texted or searched ("his number is 5555550123",
+    // "Keep: 5555550124 —"); IDs inside page titles and links ("zillow.com: 5555550125 zpid") are left alone
+    .replace(/(^|["“(]|: |\bis |\bnumber:? |\bcall |\btext |\bcraigslist |— )1?[2-9]\d{2}[2-9]\d{6}(?=$|["”)]| —|[.,;!?](?:\s|$))/gm, '$1[phone]')
+    .replace(/\b(Skype(?: ID| name)?:\s*)[\w.-]+/gi, '$1[username]')
+    // the data repo's own literal fixes (config.pii.replacements), e.g. a landlord that mails as its street address
+    .replace(/^[\s\S]*$/, all => config.pii.replacements.reduce((t, [re, to]) => t.replace(re, to), all))
+    // El Camino Real has no street suffix: "1500 W El Camino Real, Suite 100" -> "W El Camino Real"
+    .replace(/\b\d{2,6} ((?:[NSEW]\.? )?El Camino Real)\b(?:,? (?:Suite|Ste|#)\.? ?[A-Z0-9]{1,5}\b)?/gi, '$1')
+    .replace(STREET, (m, street) => (/^- \*\*Spotify/.test(text) ? m : street)) // band names like "11 Acorn Lane"
+    // a number after a highway is its route ("US HWY 31"); after any other street it's a unit ("ELM BLVD 218")
+    .replace(LOOSE_STREET, (m, street, suffix, unit) => (/^- \*\*Spotify/.test(text) ? m : street + (unit && /^h/i.test(suffix) ? unit : '')))
+    // Google My Activity search and Maps lines only: addresses typed without a street suffix ("1200 maple
+    // springfield", "455 Main, Springfield"): drop the house number when a street word is followed by a comma or a nearby city
+    .replace(new RegExp(`\\b\\d{2,6}\\s+(?=(?:[NSEWnsew]\\.?\\s+)?(?!(?:best|top|hour|hours|cheap|internet|things|ways|art|day|days|year|years|minute|minutes|mile|miles|steps)\\b)[A-Za-z]+(?:\\s+[A-Za-z]+)?(?:\\s*,${LOCAL_PLACES ? `|\\s+(?:${LOCAL_PLACES})\\b` : ''}))`, 'gi'), (m, off, s) => (/^- \*\*(Google (searches|Images searches|Maps|AI Mode|Shopping|Travel|Flights)|Opened from Google|Gmail searches)\b/.test(s) && s.includes('Takeout/My Activity/') ? '' : m))
+    // The owner's and family's streets (config.pii.streetNames) turn up with no suffix ("5207 maple
+    // springfield"): drop the house number
+    .replace(STREET_NAMES ? new RegExp(`\\b\\d{2,6}\\s+(?=(?:[NSEWnsew]\\.?\\s+)?(?:${STREET_NAMES})\\b)`, 'gi') : NEVER, '')
+    // keypad door codes texted on their own ("12345*"): a run of digits ending in * or #, at the end of a line
+    .replace(/(^|[\s:])\d{4,8}[*#][ \t]*$/gm, '$1[code]')
+    // mailing addresses written without a street suffix: "103 W. Main Springfield, OK 73000" -> "Springfield, OK"
+    .replace(/\b\d{1,6}\s+(?:[NSEWnsew]\.?\s+)?[A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+)?\s+([A-Z][a-z]+,?\s+[A-Z]{2})\s+\d{5}(?:-\d{4})?\b/g, '$1')
+    .replace(/\b((?:verification|security|one-time|login|access|confirmation|booking|reservation)(?: code| number| no\.?| id)?(?: is)?\s*[:(#]*\s*#?\s*)([A-Z0-9]*\d[A-Z0-9]{3,11})\b/gi, '$1[code]')
+    .replace(/\b(code: ?)[A-Z0-9]*\d[A-Z0-9]{2,9}(?:[ -][A-Z0-9]{3,6}){0,4}\b/gi, '$1[code]')
+    // texted one-time codes: "Your Uber code is 1234", "purchase code 123456", "code for Earnin is 4321",
+    // "SMS passcodes: 1111111 2222222 ...", "654321 is your security code"
+    .replace(/\b((?:code|passcode|pin|otp)s?(?: for [\w.' -]{1,30}?)? is\s*|(?:passcode|pin|otp)s?:\s*|purchase code\s+)\d{4,8}\b/gi, '$1[code]')
+    .replace(/\b\d{4,8}(?= is your (?:[\w-]+ )?(?:code|passcode|pin)\b)/gi, '[code]')
+    .replace(/(\[code\])(?:\s+\d{4,8}\b)+/g, '$1')
+    .replace(/(\[code\])(?:[ -][A-Z0-9]{3,6})+\b/g, '$1')
+    .replace(/(\btracking (?:number|no\.?|#)\s*:?\s*)[A-Z0-9]{8,30}\b/gi, '$1[tracking number]')
+    .replace(/([?&]user_id=)\d+/g, '$1[id]')
+    // unit numbers and gate dial codes given out on their own: "Apt 12, at the complex", "Dial #123 at the gate"
+    .replace(/\b(Apt|Apartment)\.?\s*#?\s*\d{1,5}[A-Za-z]?\b/g, '$1 [unit]')
+    .replace(/\b(dial\s+)#?\d{2,6}\b/gi, '$1[code]')
+    // bank details texted to family: "Routing number: 123456789", "account # 1234567890"
+    .replace(/(\b(?:routing|account|acct)\s*(?:number|num|no\.?|#)?\s*:?\s*)\d{4,17}\b/gi, '$1[number]')
+    .replace(/(\border\s*\[?#?)[A-Za-z]?\d{6,}\b/gi, '$1[order]')
+    .replace(/(?<=\border\b[^"·]{0,40})#\d{6,}\b/gi, '#[order]')
+    .replace(/(\[order\])(?:[ -]\d{3,})+\b/g, '$1')
+    // Stripe-style receipt numbers: "Your receipt from Acme #1234-5678", "receipt [#1234-5678-9012]"
+    .replace(/(\breceipt\b[^#·"]{0,40}\[?#)[A-Z0-9]{3,}(?:\s?-[A-Z0-9]+)*/gi, '$1[receipt]')
+    .replace(/(\(Order #)[A-Z0-9]{10,}\b/g, '$1[order]')
+    .replace(/\b((?:ending|ends) (?:in|with) )\d{4}\b/gi, '$1[last 4]')
+    // Chase alert subjects: "account ending in (...1234)"
+    .replace(/\b((?:ending|ends) (?:in|with) )\(\.\.\.\d{3,4}\)/gi, '$1[last 4]')
+    // Two-factor setup links carry the shared secret (and a %40-encoded email): drop the whole URL
+    .replace(/otpauth:\/\/[^\s"'<>)\]]+/gi, '[2FA setup link]')
+    // A code pasted ahead of its label, e.g. a search for "123456 is your Twitter verification code"
+    .replace(/\b\d{4,8}( is your [A-Za-z ]{0,30}?(?:code|PIN)\b)/gi, '[code]$1')
+    // Codes in email subjects: "654321 - Your Spotify login code"
+    .replace(/\b\d{4,8}( - Your [A-Za-z ]{0,30}?(?:code|PIN)\b)/gi, '[code]$1')
+    // Travel itinerary numbers: "(Itinerary # 12345678901234)"
+    .replace(/(Itinerary #\s?)\d{6,}/gi, '$1[itinerary]')
+    // Insurance claim numbers in email subjects, and e-signature document IDs in filenames
+    .replace(/(\bClaim #?\s?)\d{6,}/gi, '$1[claim number]')
+    .replace(/\b\d{6,}(-singleSigner\.pdf)/g, '[document]$1')
+    // Work equipment agreements name the laptop's asset tag: "Laptop User Agreement AB1234.pdf"
+    .replace(/(User Agreement[^;\n]*?)\b[A-Z]{2}\d{4}\b/g, '$1[asset tag]')
+    // Zoom's per-invite installer filenames carry the meeting token
+    .replace(/\bZoom_cm_[A-Za-z0-9_@.-]+/g, 'Zoom installer [meeting link]')
+    .replace(/\b(?:1Z[0-9A-Z]{16}|9[2345]\d{20,24})\b/g, '[tracking number]')
+    .replace(/Account ID: ?\d+/g, 'Account ID omitted')
+    // Public server addresses pasted into Claude Code; LAN and loopback addresses stay.
+    .replace(/(?<![\d.])(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}(?![\d.])/g, (m, a, b) =>
+      (a === '10' || a === '127' || a === '0' || (a === '192' && b === '168') || (a === '172' && b >= 16 && b <= 31)) ? m : '[IP address]')
+    // Facebook mention tags carry the profile ID: "@[100001234:2048:Name]" -> "@Name"
+    .replace(/@\[\d{5,}:\d+:([^\]]+)\]/g, '@$1')
+    .replace(/\bSW-\d{4}-\d{4}-\d{4}\b/g, '[code omitted]')
+    .replace(/\b(Itinerary: [A-Z]{3}-[A-Z]{3}, )[A-Z0-9]{6}\b/g, '$1[code]')
+    .replace(HANDLE_RE || NEVER, (m, pre, h) => pre + KNOWN_HANDLES[h])
+    .replace(PAREN_RE || NEVER, m => PAREN_HANDLES[m]);
+}
+
+module.exports = { maskPII };

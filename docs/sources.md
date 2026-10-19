@@ -1,0 +1,91 @@
+# Sources
+
+Every export the kit can read: how to get it, where to unpack it under your data repo's `_raw/`, and which script
+turns it into timeline lines. Run the scripts from your data repo (`node <kit>/scripts/<script>.js`). Most are
+idempotent, so re-running after a fresh export only adds what's new. Exports take anywhere from minutes to a few
+weeks to arrive, so request everything early, and keep a row per source in `meta/sources.md`.
+
+Platforms change their export formats. When a parser chokes on a new layout, the fix usually belongs in the parser
+(and it's worth upstreaming to the kit).
+
+## Social and messaging
+
+| Source | How to get it | Unpack to | Script | Notes |
+|---|---|---|---|---|
+| Facebook | Settings → Accounts Center → Your information and permissions → Download your information. Choose JSON, all time, high quality. | `_raw/facebook/extracted/` (the folder holding `your_facebook_activity/`) | `parse-facebook-posts.js`, `-comments`, `-events`, `-friends`, `-profile-updates`, `-messages` | Messenger threads become one stub per thread per day; the text is read later with `source-dump.js`. Facebook exports only your side of comment threads. |
+| Messenger end-to-end encrypted chats | Messenger → Settings → Privacy & safety → End-to-end encrypted chats → Message storage → Download secure storage data | `_raw/facebook-e2ee/extracted/` | `parse-messenger-e2ee.js` | The regular Facebook download leaves these chats out. |
+| Instagram | Accounts Center → Download your information → Instagram, JSON | `_raw/Instagram/extracted/` | `parse-instagram.js` | Posts, comments, likes, follows, DM stubs. |
+| Twitter / X | Settings → Your account → Download an archive of your data | `_raw/twitter/<one folder per archive>/` | `parse-twitter.js`, `parse-grok.js` | Each account's handle comes from its `data/account.js`; list alts in `owner.handles.twitterAlts`. `fetch-twitter-context.js` fetches the tweets you replied to, which the archive leaves out. |
+| Bluesky | Settings → Account → Export my data (a `repo.car`) | `_raw/bluesky/repo.car` | `parse-bluesky.js`, `resolve-bluesky-dids.js` | Needs `npm install` in the kit (`@ipld/car`, `cbor-x`). |
+| Discord | User Settings → Data & Privacy → Request all of my data | `_raw/discord/extracted/` | `parse-discord.js`, `parse-discord-games.js` | The package holds only your own messages. For both sides of DMs, export them with DiscordChatExporter (`export-discord-media.js` explains the layout). |
+| Telegram | Telegram Desktop → Settings → Advanced → Export Telegram data, "Machine-readable JSON" | `_raw/telegram/result.json` | `parse-telegram.js` | |
+| Reddit | reddit.com/settings/data-request | `_raw/reddit/<account>/` | `parse-reddit.js` | List each account in `reddit.accounts`. |
+| TikTok | Settings → Account → Download your data, JSON | `_raw/tiktok/extracted/user_data_tiktok.json` | `parse-tiktok.js` | |
+| Tumblr, Mastodon | Blog settings → Export / Preferences → Import and export | | | No parser yet. |
+
+## Google
+
+Request everything at takeout.google.com (choose .zip, 50 GB parts). Unzip all parts into
+`_raw/google/extracted/` so the folders sit under `_raw/google/extracted/Takeout/`.
+
+| Product | Script | Notes |
+|---|---|---|
+| My Activity (Search, Maps, YouTube likes, Play, Assistant…) | `parse-google-activity.js` | Choose the HTML format for My Activity. Times are your account's local time (`timezone` in the config). |
+| Mail | `parse-gmail.js` | Subject, sender and date per message from the mbox; spam and trash skipped. |
+| Calendar | `parse-google-calendar.js` | |
+| Chat / Hangouts | `parse-google-chat.js` | |
+| Keep | `parse-google-keep.js` | Long notes are copied to `memory/keep/`. |
+| Drive | `parse-google-drive.js` | Documents by last-modified date; photos belong in a photo library instead. |
+| Fit | `parse-google-fit.js` | Steps, activity and sleep sessions. |
+| Voice | `parse-google-voice.js` | Calls, named through Google Contacts. |
+| Maps (your places) | `parse-maps.js` | Saved places and reviews. |
+| Play Store, Play Games, Play Movies | `parse-google-play.js`, `parse-google-games.js` | |
+| YouTube | `parse-youtube.js` | Watch and search history. |
+| Chrome | `parse-chrome.js` | Only what Chrome Sync kept. Snapshot local history too (below). |
+| Photos | `extract-google-photos.js`, `build-google-photos-metadata.js`, `immich-*.js` | Photos go to a photo library (Immich), not the timeline. |
+
+## Media, shopping and games
+
+| Source | How to get it | Unpack to | Script |
+|---|---|---|---|
+| Spotify | spotify.com/account/privacy: request **Extended streaming history** (all plays) and **Account data** | `_raw/Spotify/extracted/Spotify Extended Streaming History/` and `_raw/Spotify/extracted_2/Spotify Account Data/` | `parse-spotify.js`, `parse-spotify-account.js` |
+| Netflix | Account → Profile → Viewing activity → Download all | `_raw/netflix/NetflixViewingHistory.csv` | `parse-netflix.js` |
+| Amazon (orders, Prime Video, Kindle, Audible, Alexa) | amazon.com/hz/privacy-central/data-requests/preview.html, "Request All Your Data" | `_raw/amazon/extracted/` | `parse-amazon.js`, `parse-kindle.js`, `parse-alexa.js` |
+| Patreon | Settings → Privacy → Download your data | `_raw/Patreon/extracted/` | `parse-patreon.js` |
+| Steam | No export: save store.steampowered.com/account/history, help.steampowered.com/en/accountdata and your community pages (see the script's header), or use `fetch-steam-api.js` | `_raw/steam/` | `parse-steam.js` |
+| Xbox | Microsoft's privacy export has no achievements; the script header describes pulling them from xbox.com. `fetch-openxbl.js` fills gaps. | `_raw/xbox/xbox-profile.json` | `parse-xbox.js` |
+| Microsoft (Xbox and Windows app usage, Edge) | account.microsoft.com/privacy → Download your data | `_raw/microsoft/extracted/` | `parse-microsoft.js` |
+| Meta Quest | Accounts Center → Download your information → Meta Quest | `_raw/meta/extracted/` | `parse-meta-quest.js` |
+| DeviantArt | The account data export, plus the API (`fetch-deviantart.js`) | `_raw/deviantart/` | `parse-deviantart.js` |
+
+## AI chats and notes
+
+| Source | How to get it | Unpack to | Script |
+|---|---|---|---|
+| ChatGPT | Settings → Data controls → Export data | `_raw/llm-chats/OpenAI/extracted/` | `parse-openai.js` |
+| Claude (claude.ai) | Settings → Privacy → Export data | `_raw/llm-chats/Claude/extracted/` | `parse-claude.js` (or `parse_claude_conversations.py`) |
+| Claude Code | The transcripts in `~/.claude/projects/` (raise `cleanupPeriodDays` so they aren't deleted) | copied to `_raw/claude-code/` by the script | `parse-claude-code.js` |
+| Grok | Twitter/X archive (Grok chats), and the xAI app's own export | `_raw/twitter/`, `_raw/Grok/extracted/` | `parse-grok.js`, `parse-grok-app.js` |
+| Roam Research | ⋯ → Export All → Markdown | `_raw/Roam Research/extracted/` | `parse-roam.js` |
+
+## Devices
+
+| Source | How to get it | Unpack to | Script |
+|---|---|---|---|
+| Android texts, calls and contacts | Install SMS Import/Export (F-Droid) and export, or over adb with `export-android-adb.js` (Android 11+). List each phone in `devices.smsExports`. | `_raw/old-devices/<phone>/` | `parse-android-sms.js`; `source-dump.js --only=texts` prints the messages |
+| An old Android phone (4.x) | `adb backup` (see `parse-adb-backup.js`'s header), unpacked | `_raw/old-devices/<phone>/extracted/apps/` | `parse-adb-backup.js` (calls, browser, Reddit is fun) |
+| GO SMS Pro backups | the app's local backup zip (`GOSMS/backup/localbr/`) | `_raw/old-devices/<phone>/` | `convert-gosms-backup.js`, then `parse-android-sms.js` |
+| LG feature phones | the phone's own text export (`Text message_*.txt`) | `_raw/old-devices/<phone>/` | `parse-lg-sms.js` |
+| Installed apps (install dates) | over adb: `pm list packages -3` and `dumpsys package` (see `parse-phone-apps.js`) | `_raw/old-devices/<phone>/apps-YYYY-MM-DD.json` | `parse-phone-apps.js` |
+| A phone's Download folder | copy it (adb pull, or MTP) keeping modified times | `_raw/old-devices/<phone>/Download/` | `parse-phone-downloads.js` |
+| Browser history | `snapshot-browser-history.ps1` copies every local browser's history; schedule it every few weeks, since browsers keep ~90 days | `_raw/browser-history/<device>-<date>/` | `parse-browser-history.js` |
+| Memory cards and USB disks | `image-sd-card.ps1` (a sector copy, read-only) or a plain file copy; `recover-fat32.js` for damaged cards | `_raw/old-devices/sd-cards/` | |
+| Old journals and blogs | text extracted from old drives; blogs saved from the Wayback Machine | as `journals` / `blogs` in the config say | `source-dump.js` (journals), `parse-old-blogs.js` |
+
+## After any parse
+
+```
+node <kit>/scripts/redact-deadname.js
+node <kit>/scripts/redact-pii.js
+node <kit>/scripts/rollup-status.js        # what's missing or stale
+```

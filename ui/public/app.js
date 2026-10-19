@@ -1,0 +1,1090 @@
+// Soul Dox viewer — single-page app. Hash routes:
+//   #/                overview (life grid)        #/people        dossier index
+//   #/y/2019          year (heatmap + summary)    #/p/<slug>      one person
+//   #/m/2019-06       month (calendar + summary)  #/sources       sources over time + rollup status
+//   #/d/2019-06-09    one day                     #/search?q=…    full-text search
+//   #/docs  #/doc/<path>                           memory / life / meta documents
+'use strict';
+
+const $ = (s, el = document) => el.querySelector(s);
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const MON = MONTHS.map((m) => m.slice(0, 3));
+const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const SLOTS = 8; // categorical palette slots; everything past them is "Other"
+const DATE_RE = /\b(\d{4}-\d{2}-\d{2})\b/g;
+const SVG = 'http://www.w3.org/2000/svg';
+
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('souldox.' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('souldox.' + k, JSON.stringify(v)); } catch {} },
+};
+
+const state = {
+  overview: null, dateSet: new Set(), famSlot: new Map(), peopleRe: null, peopleMap: new Map(),
+  hidden: new Set(store.get('hiddenFamilies', [])), showSources: store.get('showSources', false),
+  route: null, me: null, keys: null,
+};
+
+// ---- tiny DOM helpers ----------------------------------------------------------------
+
+function h(tag, attrs, ...children) {
+  const el = document.createElement(tag);
+  if (attrs) for (const [k, v] of Object.entries(attrs)) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'html') el.innerHTML = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'dataset') Object.assign(el.dataset, v);
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  append(el, children);
+  return el;
+}
+function append(el, children) {
+  for (const c of children.flat(Infinity)) {
+    if (c === null || c === undefined || c === false) continue;
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return el;
+}
+// replaceChildren() would render a null child as the text "null"; this drops them.
+function replace(el, ...children) { el.replaceChildren(); return append(el, children); }
+function svg(tag, attrs, ...children) {
+  const el = document.createElementNS(SVG, tag);
+  if (attrs) for (const [k, v] of Object.entries(attrs)) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'href') el.setAttributeNS('http://www.w3.org/1999/xlink', 'href', v), el.setAttribute('href', v);
+    else el.setAttribute(k, v);
+  }
+  for (const c of children.flat(Infinity)) if (c) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return el;
+}
+
+const fmtNum = (n) => (n >= 10000 ? (n / 1000).toFixed(n >= 100000 || n % 1000 === 0 ? 0 : 1) + 'K' : Number(n || 0).toLocaleString());
+const pad2 = (n) => String(n).padStart(2, '0');
+function parseDate(d) { const [y, m, dd] = d.split('-').map(Number); return new Date(y, m - 1, dd || 1); }
+function fmtDate(d) { const dt = parseDate(d); return `${DOW[dt.getDay()]}day, ${MONTHS[dt.getMonth()]} ${dt.getDate()}, ${dt.getFullYear()}`.replace('Sunday', 'Sunday').replace('Monday', 'Monday'); }
+function dayName(d) { const dt = parseDate(d); return ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][dt.getDay()]; }
+function longDate(d) { const dt = parseDate(d); return `${dayName(d)}, ${MONTHS[dt.getMonth()]} ${dt.getDate()}, ${dt.getFullYear()}`; }
+function shortDate(d) { const dt = parseDate(d); return `${MON[dt.getMonth()]} ${dt.getDate()}, ${dt.getFullYear()}`; }
+function monthName(ym) { const [y, m] = ym.split('-').map(Number); return `${MONTHS[m - 1]} ${y}`; }
+function todayStr() { const t = new Date(); return `${t.getFullYear()}-${pad2(t.getMonth() + 1)}-${pad2(t.getDate())}`; }
+const plural = (n, w) => `${fmtNum(n)} ${w}${n === 1 ? '' : 's'}`;
+
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.hidden = true; }, 2500);
+}
+
+// ---- API -------------------------------------------------------------------------------
+
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  if (r.status === 401) { showLogin(); throw new Error('locked'); }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || r.statusText);
+  return data;
+}
+const post = (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+
+// ---- tooltip ---------------------------------------------------------------------------
+
+const tip = {
+  el: null,
+  show(x, y, content) {
+    const el = this.el || (this.el = $('#tip'));
+    replace(el, content);
+    el.hidden = false;
+    const r = el.getBoundingClientRect();
+    let left = x + 14, top = y + 14;
+    if (left + r.width > innerWidth - 8) left = x - r.width - 10;
+    if (top + r.height > innerHeight - 8) top = y - r.height - 10;
+    el.style.left = Math.max(4, left) + 'px'; el.style.top = Math.max(4, top) + 'px';
+  },
+  hide() { if (this.el) this.el.hidden = true; },
+};
+// Hover and keyboard focus show the same readout.
+function onTip(el, build) {
+  const show = (e) => {
+    const c = build(); if (!c) return;
+    if (e.type === 'focus') { const r = el.getBoundingClientRect(); tip.show(r.left, r.bottom, c); } else tip.show(e.clientX, e.clientY, c);
+  };
+  el.addEventListener('pointerenter', show); el.addEventListener('pointermove', show); el.addEventListener('focus', show);
+  el.addEventListener('pointerleave', () => tip.hide()); el.addEventListener('blur', () => tip.hide());
+  return el;
+}
+const tipRow = (label, value, color) => h('div', { class: 'row' }, color ? h('span', { class: 'key', style: `background:${color}` }) : null, h('span', null, label), h('span', { class: 'v' }, value));
+
+// ---- reading state ------------------------------------------------------------------------
+// The server remembers which pages each user opened (and the content hash then); pages come
+// back with read = 'unread' | 'changed' | 'read'. A page counts as read after 3 s on screen.
+
+const READ_LABEL = { unread: 'new to you', changed: 'changed since you read it', read: 'read' };
+function readChip(read, at, pageId) {
+  if (!read) return null;
+  if (read === 'read') return at ? h('span', { class: 'status read', title: new Date(at).toLocaleString() }, h('span', { class: 'ic' }, '✓'), `read ${shortDate(at.slice(0, 10))}`) : null;
+  if (read === 'changed') return h('button', { type: 'button', class: 'status changed', title: 'Show what changed', onclick: () => openDiff(pageId) }, h('span', { class: 'ic' }, '▲'), `changed since you read it${at ? ' on ' + shortDate(at.slice(0, 10)) : ''} · show changes`);
+  return h('span', { class: 'status unread' }, h('span', { class: 'ic' }, '●'), 'new to you');
+}
+
+// Jump to the next page in reading order that is new or changed for this user.
+async function jumpUnread() {
+  const { next } = await api(`/api/next-unread?from=${encodeURIComponent(state.pageId || '')}`);
+  if (!next) return toast('Nothing left unread or changed. Nice.');
+  if (next.wrapped) toast('Reached the end; wrapped around to the start.');
+  location.hash = `#/${next.id}`;
+}
+
+// What changed on a page since this user last read it, shown in the drawer.
+async function openDiff(pageId) {
+  const head = (title, sub) => h('div', { class: 'dhead' }, h('div', { style: 'flex:1;min-width:0' }, h('h2', null, title), sub ? h('div', { class: 'small ink2', style: 'margin-top:2px' }, sub) : null), h('button', { type: 'button', onclick: () => drawer.close(), 'aria-label': 'Close' }, '✕'));
+  drawer.show(head('Comparing…'), h('div', { class: 'dbody muted' }, 'Loading the page as you last saw it…'));
+  let r;
+  try { r = await api(`/api/diff?id=${encodeURIComponent(pageId)}`); } catch (err) { return drawer.show(head('Could not compare'), h('div', { class: 'dbody muted' }, err.message)); }
+  if (!r.available) return drawer.show(head('No earlier copy'), h('div', { class: 'dbody muted' }, r.reason));
+  const when = r.readAt ? new Date(r.readAt).toLocaleString() : 'last time';
+  const sub = r.same ? `Identical to what you read on ${when}.` : `Since you read it on ${when}: ${r.added} line${r.added === 1 ? '' : 's'} added, ${r.removed} removed${r.via === 'git' ? ' (compared against the last commit before then)' : ''}.`;
+  const body = h('div', { class: 'dbody' });
+  const diff = h('div', { class: 'diff' });
+  // Collapse long unchanged runs; keep 3 lines of context either side of a change.
+  const CTX = 3;
+  let i = 0;
+  while (i < r.hunks.length) {
+    if (r.hunks[i].t !== ' ') { diff.append(line(r.hunks[i])); i++; continue; }
+    let j = i; while (j < r.hunks.length && r.hunks[j].t === ' ') j++;
+    const run = r.hunks.slice(i, j);
+    const lead = i === 0 ? 0 : CTX, trail = j === r.hunks.length ? 0 : CTX;
+    if (run.length <= lead + trail + 2) run.forEach((x) => diff.append(line(x)));
+    else {
+      run.slice(0, lead).forEach((x) => diff.append(line(x)));
+      const hidden = run.slice(lead, run.length - trail);
+      const fold = h('div', { class: 'fold' }, h('button', { type: 'button', onclick: () => { fold.replaceWith(...hidden.map(line)); } }, `… ${hidden.length} unchanged lines`));
+      diff.append(fold);
+      run.slice(run.length - trail).forEach((x) => diff.append(line(x)));
+    }
+    i = j;
+  }
+  body.append(diff);
+  drawer.show(head('What changed', sub), body);
+  function line(x) { return h('div', { class: `ln ${x.t === '+' ? 'add' : x.t === '-' ? 'del' : 'ctx'}` }, h('span', { class: 'g', 'aria-label': x.t === '+' ? 'added' : x.t === '-' ? 'removed' : '' }, x.t === ' ' ? '' : x.t === '-' ? '−' : '+'), h('span', null, x.s || ' ')); }
+}
+function readDot(read) { return read === 'unread' || read === 'changed' ? h('span', { class: `rdot ${read}`, title: READ_LABEL[read] }) : null; }
+let readTimer = null;
+function trackRead(id) {
+  clearTimeout(readTimer);
+  if (!state.me?.user) return;
+  readTimer = setTimeout(() => post('/api/read', { id }).catch(() => {}), 3000);
+}
+
+// ---- colors -----------------------------------------------------------------------------
+
+function famSlot(name) { return state.famSlot.get(name) || 0; }
+function famColor(name) { return `var(--s${famSlot(name)})`; }
+function swatch(name, round) { return h('span', { class: `swatch bg-s${famSlot(name)}${round ? ' round' : ''}`, 'aria-hidden': 'true' }); }
+
+// Sequential bins from the distribution of the non-zero values: 5 steps by quantile, 0 = none.
+function binner(values) {
+  const nz = values.filter((v) => v > 0).sort((a, b) => a - b);
+  if (!nz.length) return { bin: () => 0, cuts: [] };
+  const q = (p) => nz[Math.min(nz.length - 1, Math.floor(p * nz.length))];
+  const cuts = [q(0.2), q(0.4), q(0.6), q(0.8)];
+  return { bin: (v) => (v <= 0 ? 0 : 1 + cuts.filter((c) => v > c).length), cuts };
+}
+function binLegend(cuts, label = 'events') {
+  const parts = [h('span', null, 'fewer')];
+  for (let i = 0; i <= 5; i++) parts.push(h('span', { class: `sq bin-${i}`, title: i === 0 ? 'none' : i === 5 ? `> ${cuts[3]}` : `≤ ${cuts[i - 1]}` }));
+  parts.push(h('span', null, 'more ' + label));
+  return h('div', { class: 'legend' }, parts);
+}
+
+// ---- markdown ---------------------------------------------------------------------------
+
+function mdInline(text) { return typeof marked !== 'undefined' ? marked.parseInline(text) : text; }
+function mdBlock(text) { return typeof marked !== 'undefined' ? marked.parse(text) : `<pre>${text.replace(/</g, '&lt;')}</pre>`; }
+
+// Render markdown and turn dates, dossier names and relative links into app links.
+function renderMd(md, opts = {}) {
+  const el = h('div', { class: 'md', html: mdBlock(md || '') });
+  postprocess(el, opts);
+  return el;
+}
+
+function postprocess(el, { year = null, people = true, dates = true } = {}) {
+  // Relative links written in the archive (people/x.md, ../timeline/daily/… etc.)
+  for (const a of el.querySelectorAll('a[href]')) {
+    const href = a.getAttribute('href');
+    if (/^(https?:)?\/\//.test(href)) { a.target = '_blank'; a.rel = 'noopener'; continue; }
+    if (href.startsWith('#')) continue;
+    const clean = href.replace(/^(\.\.\/)+/, '').replace(/^\.\//, '');
+    let m;
+    if ((m = clean.match(/^(?:people\/)?([a-z0-9-]+)\.md$/)) && state.peopleMap.has(m[1])) a.href = `#/p/${m[1]}`;
+    else if ((m = clean.match(/timeline\/daily\/(\d{4}-\d{2}-\d{2})\.md/))) a.href = `#/d/${m[1]}`;
+    else if ((m = clean.match(/timeline\/monthly\/(\d{4}-\d{2})\.md/))) a.href = `#/m/${m[1]}`;
+    else if ((m = clean.match(/timeline\/yearly\/(\d{4})\.md/))) a.href = `#/y/${m[1]}`;
+    else if (/^(memory|life|meta)\/.*\.md$/.test(clean) || clean === 'README.md') a.href = `#/doc/${clean}`;
+  }
+  // Source citations: "*Source: path*"
+  for (const em of el.querySelectorAll('em')) if (/^Source:/.test(em.textContent)) em.classList.add('src');
+  // Month-by-month tables in yearly summaries: link the month cell.
+  if (year) for (const td of el.querySelectorAll('td:first-child')) {
+    const i = MONTHS.indexOf(td.textContent.trim());
+    if (i >= 0) td.replaceChildren(h('a', { href: `#/m/${year}-${pad2(i + 1)}`, style: 'white-space:nowrap' }, td.textContent.trim()));
+  }
+  if (dates || people) linkify(el, { dates, people });
+  return el;
+}
+
+// Walk text nodes, wrapping dates (that exist) and dossier names in links.
+function linkify(root, { dates, people }) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode: (n) => (n.parentElement.closest('a, code, pre, .src') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+  });
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  for (const node of nodes) {
+    const text = node.nodeValue;
+    const frag = document.createDocumentFragment();
+    let last = 0;
+    const matches = [];
+    if (dates) for (const m of text.matchAll(DATE_RE)) if (state.dateSet.has(m[1])) matches.push({ i: m.index, len: m[0].length, href: `#/d/${m[1]}`, cls: 'date' });
+    if (people && state.peopleRe) for (const m of text.matchAll(state.peopleRe)) {
+      const slug = state.peopleMap.get(m[0]); if (slug) matches.push({ i: m.index, len: m[0].length, href: `#/p/${slug}`, cls: 'person' });
+    }
+    if (!matches.length) continue;
+    matches.sort((a, b) => a.i - b.i);
+    for (const m of matches) {
+      if (m.i < last) continue;
+      frag.append(text.slice(last, m.i), h('a', { href: m.href, class: m.cls }, text.slice(m.i, m.i + m.len)));
+      last = m.i + m.len;
+    }
+    frag.append(text.slice(last));
+    node.replaceWith(frag);
+  }
+}
+
+// ---- charts -------------------------------------------------------------------------------
+
+// GitHub-style year heatmap: one column per week, one row per weekday. Each day is a link.
+function yearHeatmap(year, dayMap, { value = (d) => d.events, label = 'events', mode = 'value' } = {}) {
+  const CELL = 12, GAP = 3, STEP = CELL + GAP, LEFT = 28, TOP = 18;
+  const jan1 = new Date(year, 0, 1), dec31 = new Date(year, 11, 31);
+  const firstDow = jan1.getDay();
+  const nWeeks = Math.ceil((firstDow + (dec31 - jan1) / 864e5 + 1) / 7);
+  const W = LEFT + nWeeks * STEP, H = TOP + 7 * STEP;
+  const vals = [...dayMap.values()].map(value);
+  const { bin, cuts } = binner(vals);
+  const el = svg('svg', { class: 'chart heat', viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', 'aria-label': `Daily ${label} in ${year}` });
+  for (const [i, lbl] of [[1, 'Mon'], [3, 'Wed'], [5, 'Fri']]) el.append(svg('text', { x: 0, y: TOP + i * STEP + CELL - 2 }, lbl));
+  let lastMonth = -1;
+  const today = todayStr();
+  for (let d = new Date(jan1); d <= dec31; d.setDate(d.getDate() + 1)) {
+    const idx = Math.floor((firstDow + (d - jan1) / 864e5 + 0.5) / 7);
+    const x = LEFT + idx * STEP, y = TOP + d.getDay() * STEP;
+    if (d.getMonth() !== lastMonth) { lastMonth = d.getMonth(); el.append(svg('text', { x, y: TOP - 6 }, MON[lastMonth])); }
+    const key = `${year}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+    const rec = dayMap.get(key);
+    if (!rec) { el.append(svg('rect', { class: 'cell none', x, y, width: CELL, height: CELL })); continue; }
+    const v = value(rec);
+    const cls = mode === 'read' ? (rec.read === 'unread' ? 'fill-s1' : rec.read === 'changed' ? 'fill-s2' : 'fill-q0') : `fill-q${bin(v)}`;
+    const a = svg('a', { href: `#/d/${key}`, 'aria-label': `${key}: ${v} ${label}${rec.read ? ', ' + READ_LABEL[rec.read] : ''}` },
+      svg('rect', { class: `cell ${cls}`, x, y, width: CELL, height: CELL, stroke: key === today ? 'var(--s2)' : null, 'stroke-width': key === today ? 2 : null }));
+    onTip(a, () => [h('div', { class: 'big' }, longDate(key)), tipRow(label, fmtNum(v)), ...topFamilies(rec.families, 3).map(([f, n]) => tipRow(f, n, famColor(f))),
+      rec.read && rec.read !== 'read' ? h('div', { class: 'muted' }, READ_LABEL[rec.read]) : null]);
+    el.append(a);
+  }
+  const legend = mode === 'read'
+    ? h('div', { class: 'legend' }, h('span', { class: 'key' }, h('span', { class: 'sq fill-s1', style: 'background:var(--s1)' }), 'new to you'), h('span', { class: 'key' }, h('span', { class: 'sq', style: 'background:var(--s2)' }), 'changed since read'), h('span', { class: 'key' }, h('span', { class: 'sq bin-0' }), 'read'))
+    : binLegend(cuts, label);
+  return { el, legend };
+}
+function topFamilies(obj, n) { return Object.entries(obj || {}).sort((a, b) => b[1] - a[1]).slice(0, n); }
+
+// Vertical columns, one series. Rounded 4px data-end, square at the baseline, ≤24px thick.
+function columns(items, { height = 150, label = 'value', color = 'var(--s1)', tickEvery = null, href = null, onTipRows = null, yTicks = 3 } = {}) {
+  const n = items.length;
+  if (!n) return h('div', { class: 'empty' }, 'No data');
+  const LEFT = 34, BOTTOM = 20, TOP = 8;
+  // Drawn at a fixed logical width and scaled to the container, so a few bars still fill the card.
+  const W = Math.max(1000, Math.min(1400, n * 8 + LEFT)), H = height;
+  const plotW = W - LEFT - 6, plotH = H - TOP - BOTTOM;
+  const slot = plotW / n, bw = Math.max(2, Math.min(24, slot - 2));
+  const max = Math.max(1, ...items.map((i) => i.value));
+  const nice = niceMax(max);
+  const el = svg('svg', { class: 'chart', viewBox: `0 0 ${W} ${H}`, width: '100%', preserveAspectRatio: 'xMinYMid meet', role: 'img', 'aria-label': label });
+  for (let t = 1; t <= yTicks; t++) {
+    const v = (nice * t) / yTicks, y = TOP + plotH - (v / nice) * plotH;
+    el.append(svg('line', { class: 'grid', x1: LEFT, x2: W - 6, y1: y, y2: y }), svg('text', { x: LEFT - 5, y: y + 4, 'text-anchor': 'end' }, fmtNum(Math.round(v))));
+  }
+  el.append(svg('line', { class: 'axis', x1: LEFT, x2: W - 6, y1: TOP + plotH, y2: TOP + plotH }));
+  const every = tickEvery || Math.ceil(n / Math.max(1, Math.floor(plotW / 48)));
+  items.forEach((it, i) => {
+    const x = LEFT + i * slot + (slot - bw) / 2;
+    const bh = (it.value / nice) * plotH, y = TOP + plotH - bh;
+    const g = svg(it.href || href ? 'a' : 'g', { href: it.href || (href ? href(it) : null) });
+    g.append(svg('rect', { class: 'hit', x: LEFT + i * slot, y: TOP, width: slot, height: plotH }));
+    g.append(svg('path', { class: 'bar', d: roundTop(x, y, bw, bh), fill: it.color || color }));
+    onTip(g, () => [h('div', { class: 'big' }, it.title || it.label), tipRow(label, fmtNum(it.value)), ...(onTipRows ? onTipRows(it) : [])]);
+    el.append(g);
+    if (i % every === 0 || (it.tick && every <= 2)) el.append(svg('text', { x: LEFT + i * slot + slot / 2, y: H - 5, 'text-anchor': 'middle' }, it.tick || it.label));
+  });
+  return el;
+}
+function roundTop(x, y, w, hgt) {
+  const r = Math.min(4, w / 2, hgt);
+  if (hgt <= 0) return `M${x},${y}h${w}v0h-${w}z`;
+  return `M${x},${y + hgt} v-${hgt - r} q0,-${r} ${r},-${r} h${w - 2 * r} q${r},0 ${r},${r} v${hgt - r} z`;
+}
+function niceMax(v) {
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  const f = v / p;
+  const nf = f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10;
+  return nf * p;
+}
+
+// Stacked columns: categories × series. 2px surface gap between segments; legend always present.
+function stackedColumns(cats, series, { height = 220, href = null, tickEvery = null } = {}) {
+  const n = cats.length;
+  const LEFT = 38, BOTTOM = 20, TOP = 8, W = Math.max(1000, Math.min(1400, n * 8 + LEFT)), H = height;
+  const plotW = W - LEFT - 6, plotH = H - TOP - BOTTOM;
+  const slot = plotW / n, bw = Math.max(3, Math.min(24, slot - 3));
+  const totals = cats.map((_, i) => series.reduce((a, s) => a + (s.values[i] || 0), 0));
+  const nice = niceMax(Math.max(1, ...totals));
+  const el = svg('svg', { class: 'chart', viewBox: `0 0 ${W} ${H}`, width: '100%', preserveAspectRatio: 'xMinYMid meet', role: 'img', 'aria-label': 'Events by source' });
+  for (let t = 1; t <= 4; t++) {
+    const v = (nice * t) / 4, y = TOP + plotH - (v / nice) * plotH;
+    el.append(svg('line', { class: 'grid', x1: LEFT, x2: W - 6, y1: y, y2: y }), svg('text', { x: LEFT - 5, y: y + 4, 'text-anchor': 'end' }, fmtNum(Math.round(v))));
+  }
+  el.append(svg('line', { class: 'axis', x1: LEFT, x2: W - 6, y1: TOP + plotH, y2: TOP + plotH }));
+  const every = tickEvery || Math.ceil(n / Math.max(1, Math.floor(plotW / 44)));
+  cats.forEach((cat, i) => {
+    const x = LEFT + i * slot + (slot - bw) / 2;
+    const g = svg(href ? 'a' : 'g', { href: href ? href(cat) : null });
+    g.append(svg('rect', { class: 'hit', x: LEFT + i * slot, y: TOP, width: slot, height: plotH }));
+    let acc = 0;
+    for (const s of series) {
+      const v = s.values[i] || 0; if (!v) continue;
+      const y0 = TOP + plotH - ((acc + v) / nice) * plotH, hgt = (v / nice) * plotH;
+      g.append(svg('rect', { class: 'seg', x, y: y0, width: bw, height: Math.max(0, hgt - 2), fill: s.color }));
+      acc += v;
+    }
+    onTip(g, () => [h('div', { class: 'big' }, cat), tipRow('total', fmtNum(totals[i])),
+      ...series.map((s) => (s.values[i] ? tipRow(s.name, fmtNum(s.values[i]), s.color) : null)).filter(Boolean)]);
+    el.append(g);
+    if (i % every === 0) el.append(svg('text', { x: LEFT + i * slot + slot / 2, y: H - 5, 'text-anchor': 'middle' }, cat.length > 7 ? cat.slice(0, 7) : cat));
+  });
+  const legend = h('div', { class: 'legend' }, series.map((s) => h('span', { class: 'key' }, h('span', { class: 'sq', style: `background:${s.color}` }), s.name)));
+  return { el, legend };
+}
+
+// Small inline sparkline (per-year columns) for list rows.
+function sparkline(values, { width = 90, height = 18 } = {}) {
+  const n = values.length; if (!n) return svg('svg', { width, height });
+  const max = Math.max(1, ...values);
+  const bw = Math.max(1, width / n - 1);
+  const el = svg('svg', { class: 'spark', width, height, viewBox: `0 0 ${width} ${height}`, 'aria-hidden': 'true' });
+  values.forEach((v, i) => { const bh = (v / max) * (height - 2); el.append(svg('rect', { x: i * (width / n), y: height - bh, width: bw, height: bh, fill: v ? 'var(--s1)' : 'var(--q0)', rx: 1 })); });
+  return el;
+}
+
+// Horizontal bars in HTML: label · bar · value. One hue (these compare magnitudes of nominal items).
+function hbars(items, { href = null, max = null, color = null } = {}) {
+  const top = max || Math.max(1, ...items.map((i) => i.value));
+  const el = h('div', { class: 'hbars' });
+  for (const it of items) {
+    const lbl = it.href || href ? h('a', { href: it.href || href(it), class: 'lbl', title: it.label }, it.label) : h('span', { class: 'lbl', title: it.label }, it.label);
+    const fill = h('div', { class: 'fill', style: `width:${(100 * it.value) / top}%;${color || it.color ? `background:${it.color || color(it)}` : ''}` });
+    el.append(lbl, h('div', { class: 'track' }, fill), h('span', { class: 'val' }, fmtNum(it.value)));
+  }
+  return el;
+}
+
+// ---- views ----------------------------------------------------------------------------------
+
+function setView(...nodes) {
+  const v = $('#view');
+  replace(v, nodes);
+  v.classList.remove('loading');
+  window.scrollTo(0, 0);
+  tip.hide();
+}
+function setTitle(t) { document.title = t ? `${t} · Soul Dox` : 'Soul Dox'; }
+function setNav(route) { for (const a of document.querySelectorAll('#nav a')) a.classList.toggle('active', a.dataset.route === route); }
+// prev/next are { id, kind } in reading order: a month's days, then its summary, then the next
+// month; the year's summary after December. The label says where the step goes.
+function pageLabel(p) {
+  if (!p) return '';
+  const key = p.id.slice(2);
+  return p.kind === 'day' ? shortDate(key) : p.kind === 'month' ? `${monthName(key)} summary` : `${key} summary`;
+}
+function pnav(prev, next, title, sub, extra) {
+  const step = (p, dir) => h('a', { class: 'step', href: p ? `#/${p.id}` : '#', 'aria-disabled': !p, title: p ? `${dir === -1 ? 'Previous' : 'Next'}: ${pageLabel(p)} (${dir === -1 ? '←' : '→'})` : '' },
+    dir === -1 ? ['‹ ', h('span', { class: 'lbl' }, p ? pageLabel(p) : 'prev')] : [h('span', { class: 'lbl' }, p ? pageLabel(p) : 'next'), ' ›']);
+  const unread = state.me?.user ? h('button', { type: 'button', class: 'step', title: 'Next page that is new to you or changed since you read it (n)', onclick: jumpUnread }, h('span', { class: 'rdot unread' }), ' next unread') : null;
+  return h('div', { class: 'pnav' }, step(prev, -1), h('h1', null, title, sub ? h('span', { class: 'sub' }, sub) : null), extra, unread, step(next, 1));
+}
+function stateChip(st, kind) {
+  if (!st || !st.exists) return h('span', { class: 'status todo' }, h('span', { class: 'ic' }, '○'), `no ${kind} summary yet`);
+  if (st.stale) return h('span', { class: 'status stale', title: st.reasons.join('; ') }, h('span', { class: 'ic' }, '▲'), 'summary may be stale');
+  return h('span', { class: 'status current', title: st.date ? `rolled up ${st.date}` : '' }, h('span', { class: 'ic' }, '✓'), 'summary current');
+}
+function peopleBars(people, limit = 12) {
+  if (!people || !people.length) return h('div', { class: 'muted small' }, 'No dossier names found.');
+  return hbars(people.slice(0, limit).map((p) => ({ label: p.name, value: p.mentions, href: `#/p/${p.slug}` })));
+}
+function familyBars(families, limit = 10) {
+  const items = Object.entries(families || {}).sort((a, b) => b[1] - a[1]).slice(0, limit).map(([f, n]) => ({ label: f, value: n, color: famColor(f) }));
+  if (!items.length) return h('div', { class: 'muted small' }, 'No events.');
+  return hbars(items);
+}
+
+// Overview --------------------------------------------------------------------------------
+
+function viewOverview() {
+  setNav('home'); setTitle('');
+  const o = state.overview;
+  const grid = h('div', { class: 'lifegrid' });
+  const legendWrap = h('span', { class: 'legend' });
+  const modes = { events: 'events', unread: 'unread days', changed: 'changed days' };
+  let mode = o.reading ? store.get('gridMode', 'events') : 'events';
+  const drawGrid = () => {
+    const val = (m) => (mode === 'events' ? m.events : mode === 'unread' ? m.unread : m.changed);
+    const { bin, cuts } = binner(o.years.flatMap((y) => y.months.map(val)));
+    replace(grid, h('span'), MON.map((m) => h('span', { class: 'mh' }, m[0])), h('span', { class: 'mh yt' }));
+    for (const y of o.years) {
+      const byMonth = new Map(y.months.map((m) => [m.id, m]));
+      grid.append(h('a', { class: 'y', href: `#/y/${y.id}` }, y.id));
+      for (let m = 1; m <= 12; m++) {
+        const id = `${y.id}-${pad2(m)}`, rec = byMonth.get(id);
+        if (!rec) { grid.append(h('span', { class: 'cell none', title: `${monthName(id)}: no entries` })); continue; }
+        const a = h('a', { class: `cell bin-${bin(val(rec))}`, href: `#/m/${id}`, 'aria-label': `${monthName(id)}: ${rec.days} days, ${rec.events} events` },
+          rec.summary ? h('span', { class: `dot${rec.stale ? ' stale' : ''}` }) : null);
+        onTip(a, () => [h('div', { class: 'big' }, monthName(id)), tipRow('days', rec.days), tipRow('events', fmtNum(rec.events)),
+          o.reading ? tipRow('new to you', rec.unread) : null, o.reading && rec.changed ? tipRow('changed since read', rec.changed) : null,
+          h('div', { class: 'muted' }, rec.summary ? (rec.stale ? 'monthly summary (may be stale)' : 'monthly summary ✓') : 'no monthly summary')]);
+        grid.append(a);
+      }
+      grid.append(h('a', { class: 'yt', href: `#/y/${y.id}`, title: y.title || '' }, y.title ? h('b', null, y.title) : h('span', { class: 'muted' }, `${plural(y.days, 'day')}`), y.title ? h('span', { class: 'muted' }, ` · ${plural(y.days, 'day')}`) : null));
+    }
+    replace(legendWrap, binLegend(cuts, modes[mode]));
+  };
+  drawGrid();
+  const modeSel = o.reading ? h('select', { 'aria-label': 'Color the grid by', onchange: (e) => { mode = e.target.value; store.set('gridMode', mode); drawGrid(); } },
+    Object.entries(modes).map(([k, v]) => h('option', { value: k, selected: k === mode }, v))) : null;
+  const today = todayStr().slice(5);
+  const onThisDay = o.dates.filter((d) => d.slice(5) === today);
+  const r = o.reading;
+
+  setView(
+    h('div', { class: 'hero-row' },
+      h('div', null, h('div', { class: 'hero' }, fmtNum(o.totals.days), h('span', { class: 'muted', style: 'font-size:22px;font-weight:500' }, ' days')),
+        h('div', { class: 'ink2' }, `recorded between ${shortDate(o.first)} and ${shortDate(o.last)}`)),
+      h('div', { class: 'tiles' },
+        tile('Events', fmtNum(o.totals.events), `${o.families.length} sources`),
+        tile('People', o.totals.people, 'dossiers', '#/people'),
+        tile('Summaries', `${o.totals.months} + ${o.totals.yearSummaries}`, 'monthly + yearly', '#/sources'),
+        r ? tile('New to you', fmtNum(r.unreadDays), `days · ${fmtNum(r.unreadTotal - r.unreadDays)} other pages`, '#/new') : tile('Years', o.totals.years, `${o.years[0].id}–${o.years[o.years.length - 1].id}`),
+        r ? tile('Changed since read', fmtNum(r.changedDays), `days · ${fmtNum(r.changedTotal - r.changedDays)} other pages`, '#/new') : null)),
+    h('div', { class: 'card' },
+      h('div', { class: 'chart-title' }, 'Every month of the record', modeSel, h('span', { class: 'spacer' }), legendWrap,
+        h('span', { class: 'legend' }, h('span', { class: 'key' }, h('span', { class: 'sq bin-3', style: 'position:relative' }, h('span', { class: 'dot', style: 'position:absolute;left:50%;top:50%;width:5px;height:5px;margin:-2.5px 0 0 -2.5px;border-radius:50%;background:var(--surface)' })), 'has summary'))),
+      grid,
+      h('p', { class: 'muted small', style: 'margin:10px 0 0' }, 'Click a year or a month. A dot means the month has been rolled up into a summary.')),
+    h('div', { class: 'cols-even section' },
+      h('div', { class: 'card' }, h('h2', null, 'On this day'),
+        onThisDay.length ? h('div', { class: 'chips' }, onThisDay.map((d) => h('a', { class: 'chip', href: `#/d/${d}` }, d.slice(0, 4)))) : h('div', { class: 'muted' }, `Nothing recorded on ${MON[+today.slice(0, 2) - 1]} ${+today.slice(3)} in any year.`)),
+      h('div', { class: 'card' }, h('h2', null, 'Most mentioned'), peopleBars(o.people), h('p', { class: 'small', style: 'margin:8px 0 0' }, h('a', { href: '#/people' }, 'All people →'))),
+      h('div', { class: 'card' }, h('h2', null, 'Where the record comes from'),
+        hbars(o.families.slice(0, 10).map((f) => ({ label: f.name, value: f.total, color: famColor(f.name) }))),
+        h('p', { class: 'small', style: 'margin:8px 0 0' }, h('a', { href: '#/sources' }, 'Sources over time →')))),
+    h('p', { class: 'muted small', style: 'margin-top:16px' }, `Index built ${new Date(o.builtAt).toLocaleString()} in ${o.buildMs} ms; it refreshes itself when files change. `,
+      h('a', { href: '#', onclick: async (e) => { e.preventDefault(); const r = await post('/api/reindex'); toast(`Reindexed ${r.days} days in ${r.buildMs} ms`); await loadOverview(); router(); } }, 'Reindex now')));
+}
+function tile(label, value, sub, href) {
+  const t = h(href ? 'a' : 'div', { class: 'tile', href }, h('div', { class: 'label' }, label), h('div', { class: 'value' }, value), sub ? h('div', { class: 'sub' }, sub) : null);
+  if (href) t.style.color = 'inherit';
+  return t;
+}
+
+// Year ------------------------------------------------------------------------------------------
+
+async function viewYear(y) {
+  setNav('home');
+  const d = await api(`/api/year/${y}`);
+  setTitle(d.title ? `${y} — ${d.title}` : y);
+  const dayMap = new Map(d.days.map((x) => [x.date, x]));
+  const famNames = Object.entries(d.families).sort((a, b) => b[1] - a[1]).map(([f]) => f);
+  const hasReads = d.days.some((x) => x.read);
+  const sel = h('select', { 'aria-label': 'Color the heatmap by' }, h('option', { value: '' }, 'All events'),
+    hasReads ? h('option', { value: '__read' }, 'Reading status') : null, famNames.map((f) => h('option', { value: f }, f)));
+  const heatWrap = h('div', { class: 'scrollx' });
+  const legendWrap = h('span');
+  const drawHeat = () => {
+    const f = sel.value;
+    const { el, legend } = yearHeatmap(+y, dayMap, f === '__read' ? { mode: 'read' } : f ? { value: (r) => r.families[f] || 0, label: f } : {});
+    heatWrap.replaceChildren(el); legendWrap.replaceChildren(legend);
+  };
+  sel.addEventListener('change', drawHeat); drawHeat();
+  if (d.md) trackRead(`y/${y}`);
+
+  const months = h('div', { class: 'monthchips' }, d.months.map((m) => h('a', { class: `monthchip${m.days ? '' : ' none'}`, href: m.days || m.summary ? `#/m/${m.id}` : null },
+    h('div', { class: 'm' }, MONTHS[+m.id.slice(5) - 1], m.unread || m.changed ? h('span', { class: 'muted small', style: 'font-weight:400;margin-left:6px' }, m.changed ? h('span', { class: 'rdot changed' }) : h('span', { class: 'rdot unread' }), ` ${m.changed || m.unread}`) : null),
+    h('div', { class: 's' }, m.days ? `${m.days}d · ${fmtNum(m.events)}` : 'no entries', m.summary ? h('span', { class: m.stale ? 'star' : '', title: m.stale ? 'summary may be stale' : 'summary' }, m.stale ? '▲' : '✓') : null))));
+
+  setView(
+    h('div', { class: 'crumbs' }, h('a', { href: '#/' }, 'Timeline'), ' › ', y),
+    pnav(d.prev, d.next, y, d.title || `${plural(d.days.length, 'day')} recorded`),
+    h('div', { class: 'tiles', style: 'margin-bottom:14px' },
+      tile('Days with entries', d.days.length, `of ${isLeap(+y) ? 366 : 365}`),
+      tile('Events', fmtNum(d.events), `${famNames.length} sources`),
+      tile('Monthly summaries', d.months.filter((m) => m.summary).length, `${d.months.filter((m) => m.days).length} months with entries`),
+      tile('Yearly summary', d.md ? 'yes' : 'not yet', d.state.exists ? (d.state.stale ? 'may be stale' : 'current') : '')),
+    h('div', { class: 'card' },
+      h('div', { class: 'chart-title' }, 'Every day of the year', sel, h('span', { class: 'spacer' }), legendWrap),
+      heatWrap),
+    h('div', { class: 'section' }, months),
+    h('div', { class: 'cols section' },
+      h('div', null,
+        d.md ? h('div', { class: 'card' }, h('div', { class: 'row spread', style: 'margin-bottom:8px' }, h('span', { class: 'row' }, stateChip(d.state, 'yearly'), readChip(d.read, d.readAt, `y/${y}`)), h('span', { class: 'muted small' }, d.stamp ? `rolled up ${d.stamp.date}` : '')), renderMd(d.md, { year: y }))
+          : h('div', { class: 'card empty' }, 'No yearly summary yet. The year is summarized once its months are rolled up.'),
+        d.md ? commentsSection(`y/${y}`) : null,
+        d.notable.length ? h('details', { class: 'card section plain' }, h('summary', null, `Notable days (${d.notable.length})`),
+          h('div', { style: 'margin-top:8px' }, d.notable.map((n) => h('div', { class: 'mention' }, h('a', { class: 'd', href: `#/d/${n.date}` }, n.date), h('span', { class: 'p', html: mdInline(n.text) }))))) : null),
+      h('div', { class: 'rail' },
+        h('div', { class: 'card' }, h('h3', null, 'People this year'), peopleBars(d.people, 15)),
+        h('div', { class: 'card' }, h('h3', null, 'Sources this year'), familyBars(d.families, 12)))));
+  linkify($('#view'), { dates: false, people: true });
+  state.keys = { prev: d.prev && `#/${d.prev.id}`, next: d.next && `#/${d.next.id}` };
+  state.pageId = `y/${y}`;
+}
+const isLeap = (y) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+
+// Month -------------------------------------------------------------------------------------------
+
+async function viewMonth(ym) {
+  setNav('home');
+  const d = await api(`/api/month/${ym}`);
+  const y = ym.slice(0, 4), m = +ym.slice(5);
+  setTitle(monthName(ym));
+  const dayMap = new Map(d.days.map((x) => [x.date, x]));
+  const notable = new Map(d.notable.map((n) => [n.date, n.text]));
+  const { bin, cuts } = binner(d.days.map((x) => x.events));
+  const cal = h('div', { class: 'cal' }, DOW.map((x) => h('div', { class: 'dow' }, x)));
+  const first = new Date(+y, m - 1, 1), nDays = new Date(+y, m, 0).getDate(), today = todayStr();
+  for (let i = 0; i < first.getDay(); i++) cal.append(h('span'));
+  for (let dd = 1; dd <= nDays; dd++) {
+    const key = `${ym}-${pad2(dd)}`, rec = dayMap.get(key);
+    if (!rec) { cal.append(h('span', { class: `day none${key === today ? ' today' : ''}` }, h('span', { class: 'd' }, dd))); continue; }
+    const a = h('a', { class: `day bin-${bin(rec.events)}${key === today ? ' today' : ''}`, href: `#/d/${key}`, 'aria-label': `${longDate(key)}: ${rec.events} events${rec.read ? ', ' + READ_LABEL[rec.read] : ''}` },
+      h('span', { class: 'd' }, dd), h('span', { class: 'c' }, fmtNum(rec.events)), notable.has(key) ? h('span', { class: 'star', title: notable.get(key) }, '★') : null, readDot(rec.read));
+    onTip(a, () => [h('div', { class: 'big' }, longDate(key)), notable.has(key) ? h('div', { html: mdInline(notable.get(key)) }) : null, tipRow('events', fmtNum(rec.events)),
+      ...topFamilies(rec.families, 4).map(([f, n]) => tipRow(f, n, famColor(f))), rec.read && rec.read !== 'read' ? h('div', { class: 'muted' }, READ_LABEL[rec.read]) : null]);
+    cal.append(a);
+  }
+  if (d.md) trackRead(`m/${ym}`);
+  const hasReads = d.days.some((x) => x.read);
+  setView(
+    h('div', { class: 'crumbs' }, h('a', { href: '#/' }, 'Timeline'), ' › ', h('a', { href: `#/y/${y}` }, y), ' › ', MONTHS[m - 1]),
+    pnav(d.prev, d.next, monthName(ym), `${plural(d.days.length, 'day')} · ${plural(d.events, 'event')}`),
+    h('div', { class: 'card' }, h('div', { class: 'chart-title' }, 'Days', h('span', { class: 'spacer' }), binLegend(cuts), h('span', { class: 'legend' }, h('span', { class: 'key' }, h('span', { class: 'star' }, '★'), 'notable day'),
+      hasReads ? [h('span', { class: 'key' }, h('span', { class: 'rdot unread' }), 'new to you'), h('span', { class: 'key' }, h('span', { class: 'rdot changed' }), 'changed')] : null)), cal),
+    h('div', { class: 'cols section' },
+      h('div', null,
+        d.md ? h('div', { class: 'card' }, h('div', { class: 'row spread', style: 'margin-bottom:8px' }, h('span', { class: 'row' }, stateChip(d.state, 'monthly'), readChip(d.read, d.readAt, `m/${ym}`)), h('span', { class: 'muted small' }, d.stamp ? `rolled up ${d.stamp.date}` : '')), renderMd(d.md))
+          : h('div', { class: 'card empty' }, d.days.length < 5 ? 'Too few days this month for a monthly summary; see the yearly summary.' : 'No monthly summary yet.'),
+        d.md ? commentsSection(`m/${ym}`) : null),
+      h('div', { class: 'rail' },
+        h('div', { class: 'card' }, h('h3', null, 'People this month'), peopleBars(d.people, 15)),
+        h('div', { class: 'card' }, h('h3', null, 'Sources this month'), familyBars(d.families, 12)),
+        d.yearSummary ? h('div', { class: 'card small' }, h('a', { href: `#/y/${y}` }, `Read the ${y} summary →`)) : null)));
+  state.keys = { prev: d.prev && `#/${d.prev.id}`, next: d.next && `#/${d.next.id}` };
+  state.pageId = `m/${ym}`;
+}
+
+// Day -----------------------------------------------------------------------------------------------
+
+async function viewDay(date) {
+  setNav('home');
+  const d = await api(`/api/day/${date}`);
+  setTitle(date);
+  const famOrder = [...state.famSlot.keys()];
+  const groups = new Map();
+  for (const e of d.events) { if (!groups.has(e.family)) groups.set(e.family, []); groups.get(e.family).push(e); }
+  const fams = [...groups.keys()].sort((a, b) => (famOrder.indexOf(a) + 1 || 999) - (famOrder.indexOf(b) + 1 || 999) || groups.get(b).length - groups.get(a).length);
+
+  const body = h('div');
+  const filters = h('div', { class: 'chips', style: 'margin:10px 0' });
+  const draw = () => {
+    replace(filters,
+      fams.map((f) => h('button', { type: 'button', class: `chip ${state.hidden.has(f) ? 'off' : 'on'}`, 'aria-pressed': !state.hidden.has(f), title: state.hidden.has(f) ? `Show ${f}` : `Hide ${f} on every day`,
+        onclick: () => { state.hidden.has(f) ? state.hidden.delete(f) : state.hidden.add(f); store.set('hiddenFamilies', [...state.hidden]); draw(); } },
+        swatch(f), f, h('span', { class: 'n' }, groups.get(f).length))),
+      state.hidden.size ? h('button', { type: 'button', class: 'chip', onclick: () => { state.hidden.clear(); store.set('hiddenFamilies', []); draw(); } }, 'show all') : null,
+      h('span', { style: 'flex:1' }),
+      h('label', { class: 'chip', style: 'cursor:pointer' }, h('input', { type: 'checkbox', checked: state.showSources, onchange: (e) => { state.showSources = e.target.checked; store.set('showSources', state.showSources); draw(); } }), 'sources'),
+      h('button', { type: 'button', class: 'chip', onclick: () => { const r = $('#raw'); r.hidden = !r.hidden; } }, 'raw'));
+    replace(body, fams.filter((f) => !state.hidden.has(f)).map((f) => {
+      const list = h('ul', { class: 'events', style: `border-left-color:${famColor(f)}` }, groups.get(f).map((e) => renderEvent(e, date)));
+      return h('details', { class: 'fam', open: true }, h('summary', null, swatch(f, true), f, h('span', { class: 'n' }, groups.get(f).length), h('span', { class: 'caret' }, '›')), list);
+    }));
+    linkify(body, { dates: true, people: true });
+    const hiddenN = fams.filter((f) => state.hidden.has(f)).reduce((a, f) => a + groups.get(f).length, 0);
+    if (hiddenN) body.append(h('p', { class: 'muted small' }, `${hiddenN} events hidden by the filters above.`));
+    if (!d.events.length) body.append(h('div', { class: 'empty' }, 'No events recorded.'));
+  };
+  draw();
+
+  const y = date.slice(0, 4), ym = date.slice(0, 7);
+  trackRead(`d/${date}`);
+  setView(
+    h('div', { class: 'crumbs' }, h('a', { href: '#/' }, 'Timeline'), ' › ', h('a', { href: `#/y/${y}` }, y), ' › ', h('a', { href: `#/m/${ym}` }, MONTHS[+ym.slice(5) - 1]), ' › ', date.slice(8), ' ', readChip(d.read, d.readAt, `d/${date}`)),
+    pnav(d.prev, d.next, longDate(date), `${plural(d.events.length, 'event')}${d.people.length ? ` · ${d.people.length} people` : ''}`),
+    d.notable ? h('div', { class: 'notable' }, h('span', { class: 'star' }, '★'), h('div', null, h('span', { html: mdInline(d.notable) }), h('span', { class: 'muted small' }, ` — from the `, h('a', { href: `#/m/${ym}` }, 'monthly summary')))) : null,
+    h('div', { class: 'row', style: 'gap:6px 14px' },
+      d.people.length ? h('div', { class: 'chips' }, d.people.map((p) => h('a', { class: 'chip', href: `#/p/${p.slug}`, title: `${p.mentions} mention${p.mentions === 1 ? '' : 's'}` }, p.name, h('span', { class: 'n' }, p.mentions)))) : null,
+      d.sameDay.length ? h('div', { class: 'row small muted', style: 'gap:4px' }, 'Same day in', d.sameDay.map((x) => h('a', { href: `#/d/${x}` }, x.slice(0, 4)))) : null),
+    filters,
+    h('div', { class: 'card' }, body,
+      d.notes ? h('div', { class: 'section' }, renderMd(d.notes)) : null,
+      h('pre', { id: 'raw', hidden: true, style: 'margin-top:12px' }, d.md)),
+    commentsSection(`d/${date}`),
+    h('p', { class: 'muted small', style: 'margin-top:10px' }, h('span', { class: 'kbd' }, '←'), ' ', h('span', { class: 'kbd' }, '→'), ' previous / next recorded day'));
+  state.keys = { prev: d.prev && `#/${d.prev.id}`, next: d.next && `#/${d.next.id}` };
+  state.pageId = `d/${date}`;
+}
+
+function renderEvent(e, date) {
+  const multi = e.text.includes('\n');
+  const txt = h('div', { class: `txt${multi ? ' block' : ''}`, html: multi ? mdBlock(e.text) : mdInline(e.text) });
+  for (const a of txt.querySelectorAll('a[href^="http"]')) { a.target = '_blank'; a.rel = 'noopener'; }
+  const raw = e.source ? h('button', { type: 'button', class: 'rawbtn', title: `Show the raw records behind this event\n${e.source}`, onclick: () => openSource(e, date) }, 'raw') : null;
+  return h('li', null,
+    e.sub ? h('span', { class: 'sub' }, e.sub) : null, txt, raw,
+    state.showSources && e.source ? h('span', { class: 'srcline' }, h('span', { class: 'src', title: e.source }, e.source)) : null);
+}
+
+// ---- raw source drawer ---------------------------------------------------------------------------------------
+// Asks the server for the records in the cited raw file that fall on the day, and highlights the one
+// that best matches the event's text.
+
+const drawer = {
+  el: null, open: false,
+  show(...parts) {
+    this.el = this.el || $('#drawer');
+    replace(this.el, parts);
+    this.el.hidden = false; $('#drawer-backdrop').hidden = false; this.open = true;
+    document.body.style.overflow = 'hidden';
+  },
+  close() { if (!this.open) return; this.el.hidden = true; $('#drawer-backdrop').hidden = true; this.open = false; document.body.style.overflow = ''; },
+};
+function words(s) { return new Set((s || '').toLowerCase().match(/[a-z0-9']{4,}/g) || []); }
+
+async function openSource(e, date, id = null) {
+  const head = (title, sub, extra) => h('div', { class: 'dhead' }, h('div', { style: 'flex:1;min-width:0' }, h('h2', null, title), sub ? h('div', { class: 'path' }, sub) : null, extra), h('button', { type: 'button', onclick: () => drawer.close(), 'aria-label': 'Close' }, '✕'));
+  drawer.show(head('Loading…', e.source), h('div', { class: 'dbody muted' }, 'Reading the raw file…'));
+  let r;
+  try { r = await api(`/api/source?src=${encodeURIComponent(e.source)}&date=${date}&label=${encodeURIComponent(e.label || '')}${id ? `&id=${encodeURIComponent(id)}` : ''}`); }
+  catch (err) { return drawer.show(head('Could not read source', e.source), h('div', { class: 'dbody' }, h('p', { class: 'muted' }, err.message))); }
+  if (r.error) return drawer.show(head('Could not read source', e.source), h('div', { class: 'dbody' }, h('p', { class: 'muted' }, r.error)));
+  const body = h('div', { class: 'dbody' });
+  const sizeNote = r.size ? ` · ${r.size > 1e9 ? (r.size / 1e9).toFixed(1) + ' GB' : r.size > 1e6 ? (r.size / 1e6).toFixed(1) + ' MB' : Math.round(r.size / 1e3) + ' KB'}` : '';
+  const top = head(r.title || r.file, `${r.file}${sizeNote}`, r.note ? h('div', { class: 'small ink2', style: 'margin-top:4px' }, r.note) : null);
+  if (r.building) {
+    body.append(h('p', { class: 'muted' }, 'The index is being built; this page will refresh itself.'), h('div', { class: 'prog' }, h('div', { style: `width:${Math.round((r.progress || 0) * 100)}%` })));
+    drawer.show(top, body);
+    setTimeout(() => { if (drawer.open) openSource(e, date, id); }, 4000);
+    return;
+  }
+  if (!r.records.length) body.append(h('p', { class: 'muted' }, r.exists ? 'No records in this file fall on that day.' : 'The file is not on this machine.'));
+  // Best match: the record sharing the most words with the event text.
+  const ew = words(e.text);
+  let best = -1, bestN = 1;
+  r.records.forEach((rec, i) => { let n = 0; for (const w of words(rec.text)) if (ew.has(w)) n++; if (n > bestN) { bestN = n; best = i; } });
+  let section = null;
+  r.records.forEach((rec, i) => {
+    if (rec.section && rec.section !== section) { section = rec.section; body.append(h('div', { class: 'section' }, section)); }
+    body.append(renderRecord(rec, e, date, i === best, r));
+  });
+  if (r.truncated) body.append(h('p', { class: 'muted small' }, `Showing the first ${r.records.length} of ${r.total} records.`));
+  drawer.show(top, body);
+  if (best >= 0) body.querySelector('.rec.hit')?.scrollIntoView({ block: 'center' });
+}
+
+function renderRecord(rec, e, date, hit, r) {
+  const meta = Object.entries(rec.meta || {}).filter(([, v]) => v !== undefined && v !== null && v !== '');
+  const long = (rec.text || '').length > 600 && !r.whole;
+  const t = h('div', { class: `t${long ? ' clamp' : ''}`, onclick: long ? (ev) => ev.currentTarget.classList.remove('clamp') : null }, rec.text || '');
+  const el = h('div', { class: `rec${hit ? ' hit' : ''}${rec.drill ? ' drill' : ''}${rec.more ? ' mail' : ''}` },
+    h('div', { class: 'h' }, rec.time ? h('span', { class: 'num' }, rec.time) : null, rec.who ? h('b', null, rec.who) : null, hit ? h('span', { class: 'star' }, '★ closest match') : null,
+      rec.link ? h('a', { href: rec.link, target: '_blank', rel: 'noopener', onclick: (ev) => ev.stopPropagation() }, 'open ↗') : null),
+    t,
+    meta.length ? h('details', { class: 'plain' }, h('summary', null, `${meta.length} fields`), h('div', { class: 'meta' }, meta.map(([k, v]) => [h('span', null, k), h('span', null, String(v))]))) : null);
+  if (rec.drill) el.addEventListener('click', () => openSource(e, date, rec.drill.id));
+  if (rec.more) el.addEventListener('click', async () => {
+    if (el.querySelector('.mailbody')) { el.querySelector('.mailbody').remove(); return; }
+    const m = await api(`/api/source/mail?src=${encodeURIComponent(e.source)}&offset=${rec.more.offset}&length=${rec.more.length}`).catch((err) => ({ text: err.message }));
+    el.append(h('div', { class: 'mailbody', onclick: (ev) => ev.stopPropagation() }, m.from ? h('div', { class: 'muted small' }, `From ${m.from}`, m.to ? ` · to ${m.to}` : '', m.date ? ` · ${m.date}` : '') : null, h('div', { style: 'margin-top:6px' }, m.text)));
+  });
+  return el;
+}
+
+// People ---------------------------------------------------------------------------------------------
+
+async function viewPeople() {
+  setNav('people'); setTitle('People');
+  const people = await api('/api/people');
+  const years = state.overview.years.map((y) => y.id);
+  let sort = store.get('peopleSort', 'total');
+  let filter = '';
+  const tbody = h('tbody');
+  const draw = () => {
+    const q = filter.toLowerCase();
+    const rows = people.filter((p) => !q || p.name.toLowerCase().includes(q) || p.relationship.toLowerCase().includes(q) || p.slug.includes(q));
+    rows.sort((a, b) => sort === 'name' ? a.name.localeCompare(b.name) : sort === 'last' ? (b.last || '').localeCompare(a.last || '') : sort === 'first' ? (a.first || '9').localeCompare(b.first || '9') : b.total - a.total || a.name.localeCompare(b.name));
+    tbody.replaceChildren(...rows.map((p) => h('tr', null,
+      h('td', null, h('a', { href: `#/p/${p.slug}` }, p.name), ' ', readDot(p.read)),
+      postprocess(h('td', { class: 'rel', title: p.relationship.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1'), html: mdInline(p.relationship) }), { dates: false, people: false }),
+      h('td', { class: 'n' }, fmtNum(p.total)), h('td', { class: 'n' }, fmtNum(p.days)),
+      h('td', { class: 'n muted' }, p.first ? p.first.slice(0, 7) : '—'), h('td', { class: 'n muted' }, p.last ? p.last.slice(0, 7) : '—'),
+      h('td', null, sparkline(years.map((y) => p.byYear[y] || 0))))));
+    if (!rows.length) tbody.append(h('tr', null, h('td', { colspan: 7, class: 'empty' }, 'No one matches.')));
+  };
+  const th = (label, key, cls) => h('th', { class: cls }, key ? h('button', { type: 'button', onclick: () => { sort = key; store.set('peopleSort', key); draw(); } }, label, sort === key ? ' ▾' : '') : label);
+  draw();
+  setView(
+    h('div', { class: 'pnav' }, h('h1', null, 'People', h('span', { class: 'sub' }, `${people.length} dossiers · mentions are counted by name across daily entries`)),
+      h('input', { type: 'search', placeholder: 'Filter by name or relationship', oninput: (e) => { filter = e.target.value; draw(); }, 'aria-label': 'Filter people' })),
+    h('div', { class: 'card', style: 'padding:4px 8px;overflow-x:auto' },
+      h('table', { class: 'plain' }, h('thead', null, h('tr', null, th('Name', 'name'), th('Relationship'), th('Mentions', 'total', 'n'), th('Days', 'days', 'n'), th('First', 'first', 'n'), th('Last', 'last', 'n'), th(`By year ${years[0]}–${years[years.length - 1]}`))), tbody)));
+}
+
+async function viewPerson(slug) {
+  setNav('people');
+  const p = await api(`/api/person/${slug}`);
+  setTitle(p.name);
+  const months = Object.keys(p.byMonth).sort();
+  let series = [];
+  if (months.length) {
+    const [y0, y1] = [months[0].slice(0, 4), months[months.length - 1].slice(0, 4)].map(Number);
+    for (let y = y0; y <= y1; y++) for (let m = 1; m <= 12; m++) { const id = `${y}-${pad2(m)}`; series.push({ label: id, title: monthName(id), value: p.byMonth[id] || 0, tick: m === 1 ? String(y) : '', href: p.byMonth[id] ? `#/m/${id}` : null }); }
+  }
+  const list = h('div');
+  const mentionRow = (m) => h('div', { class: 'mention' }, h('a', { class: 'd', href: `#/d/${m.date}` }, m.date), h('span', { class: 'muted small' }, `×${m.n} `), h('span', { class: 'p', html: mdInline(m.preview) }));
+  let loaded = p.mentions.length;
+  const more = h('button', { type: 'button', onclick: async () => {
+    more.disabled = true;
+    const page = await api(`/api/person/${slug}?offset=${loaded}&limit=300`);
+    list.append(...page.mentions.map(mentionRow));
+    loaded += page.mentions.length;
+    more.disabled = false; more.hidden = loaded >= p.mentionTotal;
+    more.textContent = `Show more (${fmtNum(p.mentionTotal - loaded)} left)`;
+  } }, `Show more (${fmtNum(p.mentionTotal - loaded)} left)`);
+  more.hidden = loaded >= p.mentionTotal;
+  list.append(...p.mentions.map(mentionRow));
+  trackRead(`p/${slug}`);
+  setView(
+    h('div', { class: 'crumbs' }, h('a', { href: '#/people' }, 'People'), ' › ', p.name, ' ', readChip(p.read, p.readAt, `p/${slug}`)),
+    h('div', { class: 'pnav' }, h('h1', null, p.name, h('span', { class: 'sub' }, p.relationship || ''))),
+    h('div', { class: 'row', style: 'margin-bottom:12px;gap:6px 14px' },
+      h('div', { class: 'chips' }, p.handles.map((a) => h('span', { class: 'chip', title: a.platform }, a.platform ? `${a.platform}: ` : '', a.name))),
+      p.links.length ? h('div', { class: 'row small muted', style: 'gap:4px' }, 'Related:', p.links.map((l) => h('a', { href: `#/p/${l.slug}` }, l.name))) : null),
+    h('div', { class: 'tiles', style: 'margin-bottom:14px' },
+      tile('Mentions', fmtNum(p.total), `on ${plural(p.days, 'day')}`), tile('First mention', p.first || '—', p.first ? dayName(p.first) : ''), tile('Last mention', p.last || '—', p.last ? dayName(p.last) : ''),
+      tile('Matched as', p.patterns.slice(0, 3).join(', ') || '—', p.patterns.length > 3 ? `+${p.patterns.length - 3} more` : 'name patterns')),
+    series.length ? h('div', { class: 'card' }, h('div', { class: 'chart-title' }, 'Mentions per month'), h('div', { class: 'scrollx' }, columns(series, { height: 140, label: 'mentions', tickEvery: 12 }))) : null,
+    h('div', { class: 'cols section' },
+      h('div', null, h('div', { class: 'card' }, renderMd(p.md)), commentsSection(`p/${slug}`)),
+      h('div', { class: 'rail' }, h('div', { class: 'card' }, h('h3', null, `Days mentioning ${p.name.split(' ')[0]}`), list, h('div', { style: 'margin-top:8px' }, more)))));
+}
+
+// Sources ----------------------------------------------------------------------------------------------
+
+async function viewSources() {
+  setNav('sources'); setTitle('Sources');
+  const [src, status] = await Promise.all([api('/api/sources'), api('/api/status')]);
+  const top = src.families.slice(0, SLOTS);
+  const years = [...new Set(src.months.map((m) => m.slice(0, 4)))];
+  let gran = store.get('sourcesGran', 'year');
+  const chartWrap = h('div', { class: 'scrollx' }), legendWrap = h('div'), tableWrap = h('div', { hidden: true, style: 'margin-top:10px;overflow-x:auto' });
+  const build = () => {
+    const cats = gran === 'year' ? years : src.months;
+    const agg = (vals) => gran === 'year' ? years.map((y) => src.months.reduce((a, m, i) => a + (m.startsWith(y) ? vals[i] : 0), 0)) : vals;
+    const series = top.map((f) => ({ name: f, color: famColor(f), values: agg(src.rows[f] || []) }));
+    const rest = src.families.slice(SLOTS);
+    if (rest.length) series.push({ name: `Other (${rest.length})`, color: 'var(--s0)', values: agg(src.months.map((_, i) => rest.reduce((a, f) => a + ((src.rows[f] || [])[i] || 0), 0))) });
+    const { el, legend } = stackedColumns(cats, series, { height: 260, href: (c) => (gran === 'year' ? `#/y/${c}` : `#/m/${c}`), tickEvery: gran === 'year' ? 1 : 12 });
+    chartWrap.replaceChildren(el); legendWrap.replaceChildren(legend);
+    tableWrap.replaceChildren(h('table', { class: 'plain' }, h('thead', null, h('tr', null, h('th', null, gran), series.map((s) => h('th', { class: 'n' }, s.name)))),
+      h('tbody', null, cats.map((c, i) => h('tr', null, h('td', null, h('a', { href: gran === 'year' ? `#/y/${c}` : `#/m/${c}` }, c)), series.map((s) => h('td', { class: 'n' }, fmtNum(s.values[i]))))))));
+  };
+  build();
+  const granSel = h('select', { onchange: (e) => { gran = e.target.value; store.set('sourcesGran', gran); build(); } }, h('option', { value: 'year', selected: gran === 'year' }, 'per year'), h('option', { value: 'month', selected: gran === 'month' }, 'per month'));
+  const stIcon = { current: '✓', stale: '▲', todo: '○', sparse: '·', waiting: '…', ready: '✓' };
+  const stText = { current: 'current', stale: 'stale', todo: 'to do', sparse: 'sparse', waiting: 'waiting on months', ready: 'ready to write' };
+  setView(
+    h('div', { class: 'pnav' }, h('h1', null, 'Sources', h('span', { class: 'sub' }, 'which platforms the record comes from, over time'))),
+    h('div', { class: 'card' },
+      h('div', { class: 'chart-title' }, 'Events by source', granSel, h('span', { class: 'spacer' }), h('button', { type: 'button', class: 'chip', onclick: () => { tableWrap.hidden = !tableWrap.hidden; } }, 'table')),
+      legendWrap, chartWrap, tableWrap,
+      h('p', { class: 'muted small', style: 'margin:8px 0 0' }, `The ${SLOTS} largest sources keep their own color everywhere in the app; the rest are folded into Other.`)),
+    h('div', { class: 'card section' }, h('h2', null, 'All sources'), hbars(src.families.map((f) => ({ label: f, value: (src.rows[f] || []).reduce((a, b) => a + b, 0), color: famColor(f) })))),
+    h('div', { class: 'card section' }, h('h2', null, 'Rollup status'),
+      h('p', { class: 'muted small' }, 'Whether each month and year has a summary, and whether new source data has arrived since it was written (same rules as scripts/rollup-status.js).'),
+      h('div', { class: 'legend', style: 'margin-bottom:8px' }, Object.entries(stText).map(([k, v]) => h('span', { class: `status ${k}` }, h('span', { class: 'ic' }, stIcon[k]), v))),
+      h('div', { style: 'overflow-x:auto' }, h('table', { class: 'plain' },
+        h('thead', null, h('tr', null, h('th', null, 'Year'), h('th', null, 'Yearly'), h('th', { class: 'n' }, 'Days'), h('th', null, 'Months'))),
+        h('tbody', null, status.map((y) => h('tr', null,
+          h('td', null, h('a', { href: `#/y/${y.id}` }, y.id)),
+          h('td', null, h('span', { class: `status ${y.state}` }, h('span', { class: 'ic' }, stIcon[y.state]), stText[y.state]), y.yearlyOnly ? h('span', { class: 'muted small' }, ' (yearly only)') : null),
+          h('td', { class: 'n' }, y.days),
+          h('td', null, h('div', { class: 'chips' }, y.months.map((m) => h('a', { class: `status ${m.state}`, href: `#/m/${m.id}`, title: `${monthName(m.id)}: ${m.days} days, ${m.events} events${m.reasons.length ? ' — ' + m.reasons.join('; ') : ''}` }, h('span', { class: 'ic' }, stIcon[m.state]), MON[+m.id.slice(5) - 1])))))))))));
+}
+
+// Search --------------------------------------------------------------------------------------------------
+
+async function viewSearch(params) {
+  setNav(null);
+  const q = params.get('q') || '';
+  const kinds = (params.get('in') || '').split(',').filter(Boolean);
+  setTitle(q ? `“${q}”` : 'Search');
+  $('#q').value = q;
+  if (!q.trim()) return setView(h('div', { class: 'empty' }, 'Type something in the search box. Use quotes for an exact phrase; several words must all appear.'));
+  const r = await api(`/api/search?q=${encodeURIComponent(q)}&in=${kinds.join(',')}&limit=300`);
+  const re = new RegExp(`(${r.terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi');
+  const mark = (s) => h('span', null, ...s.split(re).map((part, i) => (i % 2 ? h('mark', null, part) : part)));
+  const kindChip = (k, label) => h('a', { class: `chip ${kinds.includes(k) ? 'on' : ''}`, href: `#/search?q=${encodeURIComponent(q)}&in=${kinds.includes(k) ? '' : k}` }, label, h('span', { class: 'n' }, r.counts[k] ?? 0));
+  const hist = state.overview.years.map((y) => ({ label: y.id, value: r.byYear[y.id] || 0, href: `#/search?q=${encodeURIComponent(q)}&in=day&from=${y.id}` }));
+  setView(
+    h('div', { class: 'pnav' }, h('h1', null, `Search`, h('span', { class: 'sub' }, `${r.total} result${r.total === 1 ? '' : 's'} for “${q}”`))),
+    h('div', { class: 'chips', style: 'margin-bottom:12px' }, kindChip('day', 'days'), kindChip('month', 'months'), kindChip('year', 'years'), kindChip('person', 'people'), kindChip('doc', 'docs')),
+    r.counts.day ? h('div', { class: 'card' }, h('div', { class: 'chart-title' }, 'Days matching, by year'), columns(hist, { height: 120, label: 'days', tickEvery: 1 })) : null,
+    h('div', { class: 'card section' }, r.hits.length ? r.hits.map((x) => h('div', { class: 'hit' },
+      h('div', null, h('span', { class: 'k' }, x.kind), h('a', { class: 't', href: hrefFor(x) }, x.title), x.n > 1 ? h('span', { class: 'muted small' }, ` · ${x.n} matches`) : null),
+      h('div', { class: 's' }, mark(x.snippet)))) : h('div', { class: 'empty' }, 'Nothing found.')));
+}
+function hrefFor(x) { return x.kind === 'day' ? `#/d/${x.id}` : x.kind === 'month' ? `#/m/${x.id}` : x.kind === 'year' ? `#/y/${x.id}` : x.kind === 'person' ? `#/p/${x.id}` : `#/doc/${x.id}`; }
+
+// Docs ----------------------------------------------------------------------------------------------------
+
+async function viewDocs() {
+  setNav('docs'); setTitle('Docs');
+  const docs = await api('/api/docs');
+  const groups = new Map();
+  for (const d of docs) { if (!groups.has(d.group)) groups.set(d.group, []); groups.get(d.group).push(d); }
+  const names = { root: 'Project', memory: 'Memory — LLM context documents', life: 'Life — tasks, projects, recipes', meta: 'Meta — sources, setup, roadmap' };
+  const link = (d) => h('a', { href: `#/doc/${d.path}` }, d.title, h('span', { class: 'p' }, d.path.split('/').pop()));
+  // Files directly in the folder are listed; each subfolder (memory/keep, life/projects…) folds into its own section.
+  const section = (list) => {
+    const top = list.filter((d) => d.path.split('/').length <= 2);
+    const subs = new Map();
+    for (const d of list) { const parts = d.path.split('/'); if (parts.length > 2) { if (!subs.has(parts[1])) subs.set(parts[1], []); subs.get(parts[1]).push(d); } }
+    return [top.map(link), [...subs.entries()].map(([name, items]) => h('details', { class: 'plain', open: items.length <= 8 },
+      h('summary', null, `${name}/ `, h('span', { class: 'muted small' }, `${items.length} files`)), h('div', { class: 'doclist', style: 'margin-left:12px' }, items.map(link))))];
+  };
+  setView(
+    h('div', { class: 'pnav' }, h('h1', null, 'Docs', h('span', { class: 'sub' }, 'the non-timeline markdown in the archive'))),
+    h('div', { class: 'cols-even' }, [...groups.entries()].map(([g, list]) => h('div', { class: 'card doclist' }, h('h3', null, names[g] || g), section(list)))));
+}
+async function viewDoc(rel) {
+  setNav('docs');
+  const d = await api(`/api/doc?path=${encodeURIComponent(rel)}`);
+  const title = (d.md.match(/^#\s+(.+)$/m) || [])[1] || rel;
+  setTitle(title);
+  trackRead(`doc/${rel}`);
+  setView(h('div', { class: 'crumbs' }, h('a', { href: '#/docs' }, 'Docs'), ' › ', rel, ' ', readChip(d.read, d.readAt, `doc/${rel}`)), h('div', { class: 'card' }, renderMd(d.md)), commentsSection(`doc/${rel}`));
+}
+
+// What's new ------------------------------------------------------------------------------------------------
+
+async function viewNew() {
+  setNav('new'); setTitle("What's new");
+  const n = await api('/api/new');
+  const KIND = { year: 'Yearly summaries', month: 'Monthly summaries', person: 'People', doc: 'Docs', day: 'Days' };
+  const groupKind = (items) => { const g = new Map(); for (const x of items) { if (!g.has(x.kind)) g.set(x.kind, []); g.get(x.kind).push(x); } return g; };
+  const dayChips = (days) => {
+    // Days grouped by month, newest first, as compact chips.
+    const byMonth = new Map();
+    for (const x of days) { const m = x.id.slice(2, 9); if (!byMonth.has(m)) byMonth.set(m, []); byMonth.get(m).push(x); }
+    return [...byMonth.entries()].map(([m, list]) => h('div', null, h('div', { class: 'small', style: 'margin:6px 0 4px' }, h('a', { href: `#/m/${m}` }, monthName(m)), h('span', { class: 'muted' }, ` · ${list.length}`)),
+      h('div', { class: 'chips' }, list.map((x) => h('a', { class: 'chip', href: `#/${x.id}`, title: x.readAt ? `read ${shortDate(x.readAt.slice(0, 10))}` : '' }, x.id.slice(10))))));
+  };
+  const section = (title, items, total, counts) => {
+    if (!total) return h('div', { class: 'card' }, h('h2', null, title), h('div', { class: 'muted' }, 'Nothing.'));
+    const g = groupKind(items);
+    return h('div', { class: 'card newgroup' }, h('h2', null, title, h('span', { class: 'muted', style: 'font-weight:400' }, ` ${fmtNum(total)}`)),
+      [...g.entries()].map(([k, list]) => h('div', null, h('h3', null, KIND[k], h('span', { class: 'muted', style: 'font-weight:400' }, ` ${counts[k]}`)),
+        k === 'day' ? dayChips(list) : h('div', null, list.map((x) => h('div', { class: 'mention' }, h('a', { href: `#/${x.id}` }, x.title), x.readAt ? h('span', { class: 'muted small' }, ` · read ${shortDate(x.readAt.slice(0, 10))}`) : null))))),
+      items.length < total ? h('p', { class: 'muted small' }, `Showing the newest ${items.length} of ${fmtNum(total)}.`) : null);
+  };
+  const markAll = h('button', { type: 'button', onclick: async () => {
+    if (!confirm('Mark every page in the archive as read now? From then on only changes and new pages will be flagged.')) return;
+    const r = await post('/api/read-all'); toast(`Marked ${fmtNum(r.marked)} pages as read`); await loadOverview(); router();
+  } }, 'Mark everything as read');
+  setView(
+    h('div', { class: 'pnav' }, h('h1', null, "What's new", h('span', { class: 'sub' }, `for ${state.me?.user || 'you'} · pages are marked read after a few seconds on screen`)), markAll),
+    section('Changed since you read them', n.changed, n.changedTotal, n.changedCounts),
+    h('div', { class: 'section' }, section('Not yet read', n.unread, n.unreadTotal, n.unreadCounts)));
+}
+
+// Comments --------------------------------------------------------------------------------------------------
+// Stored in meta/comments.md so agents can read and resolve them; see the server's state.js.
+
+function commentsSection(pageId) {
+  const wrap = h('div', { class: 'card section', id: 'comments' });
+  const draw = async () => {
+    const { comments, file } = await api(`/api/comments?page=${encodeURIComponent(pageId)}`);
+    replace(wrap, h('h3', null, 'Comments', h('span', { class: 'muted', style: 'font-weight:400' }, ` ${comments.length}`)),
+      h('p', { class: 'muted small', style: 'margin:0 0 6px' }, `Corrections or context for this page. They go to ${file}, which agents check when they work on it.`),
+      comments.map((c) => commentRow(c, draw, false)), commentForm(pageId, draw));
+    refreshCommentCount();
+  };
+  draw().catch(() => replace(wrap, h('div', { class: 'muted small' }, 'Comments unavailable.')));
+  return wrap;
+}
+function commentRow(c, redraw, showPage) {
+  const act = async (status) => { await post('/api/comments/status', { id: c.id, status }); toast(status === 'resolved' ? 'Resolved' : 'Reopened'); redraw(); };
+  return h('div', { class: `comment ${c.status}` },
+    h('div', { class: 'meta' }, h('b', null, c.user), c.at, h('span', { class: `status ${c.status === 'open' ? 'todo' : 'current'}` }, h('span', { class: 'ic' }, c.status === 'open' ? '○' : '✓'), c.status),
+      showPage ? h('a', { href: `#/${c.page}` }, c.title) : null),
+    h('div', { class: 'body md', html: mdBlock(c.text) }),
+    c.replies.map((r) => h('div', { class: 'reply' }, r)),
+    h('div', { class: 'acts' }, c.status === 'open' ? h('button', { type: 'button', onclick: () => act('resolved') }, 'Mark resolved') : h('button', { type: 'button', onclick: () => act('open') }, 'Reopen')));
+}
+function commentForm(pageId, redraw) {
+  const ta = h('textarea', { placeholder: 'A correction, missing context, a question for the next ingest…', 'aria-label': 'New comment' });
+  const btn = h('button', { type: 'submit', class: 'primary' }, 'Add comment');
+  return h('form', { class: 'cform', onsubmit: async (e) => {
+    e.preventDefault();
+    if (!ta.value.trim()) return;
+    btn.disabled = true;
+    try { await post('/api/comments', { page: pageId, text: ta.value }); ta.value = ''; toast('Comment saved'); redraw(); }
+    catch (err) { toast(err.message); }
+    btn.disabled = false;
+  } }, ta, h('div', { class: 'row' }, btn));
+}
+async function refreshCommentCount() {
+  try {
+    const { comments } = await api('/api/comments');
+    const open = comments.filter((c) => c.status === 'open').length;
+    const a = $('#nav a[data-route="comments"]');
+    replace(a, 'Comments', open ? h('span', { class: 'n' }, open) : null);
+  } catch {}
+}
+async function viewComments(params) {
+  setNav('comments'); setTitle('Comments');
+  const { comments, file } = await api('/api/comments');
+  let filter = params.get('show') || 'open';
+  const list = h('div');
+  const draw = () => {
+    const shown = comments.filter((c) => filter === 'all' || c.status === filter);
+    replace(list, shown.length ? shown.map((c) => commentRow(c, async () => { location.reload(); }, true)) : h('div', { class: 'empty' }, filter === 'open' ? 'No open comments.' : 'Nothing here.'));
+  };
+  draw();
+  const chip = (k, label) => h('button', { type: 'button', class: `chip ${filter === k ? 'on' : ''}`, onclick: () => { filter = k; history.replaceState(null, '', `#/comments?show=${k}`); draw(); for (const b of chips.children) b.classList.toggle('on', b.dataset.k === filter); }, dataset: { k } }, label, h('span', { class: 'n' }, k === 'all' ? comments.length : comments.filter((c) => c.status === k).length));
+  const chips = h('div', { class: 'chips', style: 'margin-bottom:12px' }, chip('open', 'open'), chip('resolved', 'resolved'), chip('all', 'all'));
+  setView(
+    h('div', { class: 'pnav' }, h('h1', null, 'Comments', h('span', { class: 'sub' }, `corrections and context left by readers · stored in ${file}`))),
+    chips, h('div', { class: 'card' }, list));
+}
+
+// Login -----------------------------------------------------------------------------------------------------
+
+function showLogin() {
+  setNav(null); setTitle('Locked');
+  const users = state.me?.users || [];
+  const who = users.length > 1 ? h('select', { 'aria-label': 'Who are you' }, users.map((u) => h('option', { value: u, selected: u === store.get('user') }, u))) : null;
+  const input = h('input', { type: 'password', placeholder: 'Passcode', autocomplete: 'current-password', 'aria-label': 'Passcode' });
+  const form = h('form', { onsubmit: async (e) => {
+    e.preventDefault();
+    try {
+      const r = await post('/api/login', { user: who ? who.value : undefined, passcode: input.value });
+      store.set('user', r.user); location.reload();
+    } catch (err) { toast(err.message === 'locked' ? 'Wrong passcode' : err.message); input.select(); }
+  } }, who, input, h('button', { class: 'primary', type: 'submit' }, 'Unlock'));
+  setView(h('div', { class: 'card login' }, h('h2', null, 'Soul Dox is locked'), h('p', { class: 'muted small' }, users.length > 1 ? 'Pick your name and enter your passcode.' : 'Enter the passcode.'), form));
+  setTimeout(() => input.focus(), 50);
+}
+
+// Router ------------------------------------------------------------------------------------------------------
+
+async function router() {
+  const hash = location.hash.replace(/^#\/?/, '');
+  const [pathPart, query] = hash.split('?');
+  const params = new URLSearchParams(query || '');
+  const seg = pathPart.split('/').filter(Boolean);
+  state.keys = null; state.pageId = null;
+  clearTimeout(readTimer); // leaving a page before the dwell time doesn't mark it read
+  $('#view').classList.add('loading');
+  try {
+    if (!seg.length) return viewOverview();
+    const [a, b] = seg;
+    if (a === 'y' && /^\d{4}$/.test(b)) return await viewYear(b);
+    if (a === 'm' && /^\d{4}-\d{2}$/.test(b)) return await viewMonth(b);
+    if (a === 'd' && /^\d{4}-\d{2}-\d{2}$/.test(b)) return await viewDay(b);
+    if (a === 'people') return await viewPeople();
+    if (a === 'p' && b) return await viewPerson(b);
+    if (a === 'sources') return await viewSources();
+    if (a === 'search') return await viewSearch(params);
+    if (a === 'docs') return await viewDocs();
+    if (a === 'doc') return await viewDoc(seg.slice(1).join('/'));
+    if (a === 'new') return await viewNew();
+    if (a === 'comments') return await viewComments(params);
+    setView(h('div', { class: 'empty' }, 'Unknown page. ', h('a', { href: '#/' }, 'Back to the timeline')));
+  } catch (e) {
+    if (e.message === 'locked') return;
+    setView(h('div', { class: 'empty' }, e.message === 'Not found' ? 'Nothing recorded there. ' : `Error: ${e.message}. `, h('a', { href: '#/' }, 'Back to the timeline')));
+  }
+}
+
+async function loadOverview() {
+  const o = await api('/api/overview');
+  state.overview = o;
+  state.dateSet = new Set(o.dates);
+  state.famSlot = new Map(o.families.slice(0, SLOTS).map((f, i) => [f.name, i + 1]));
+  state.peopleMap = new Map();
+  const pats = [];
+  for (const p of o.peoplePatterns) for (const pat of p.patterns) { state.peopleMap.set(pat, p.slug); pats.push(pat); }
+  pats.sort((a, b) => b.length - a.length);
+  state.peopleRe = pats.length ? new RegExp(`(?<![\\w@/])(?:${pats.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?![\\w])`, 'g') : null;
+}
+
+function applyTheme() {
+  const t = store.get('theme', 'auto');
+  if (t === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.dataset.theme = t;
+  $('#theme').title = `Theme: ${t}`; $('#theme').textContent = t === 'dark' ? '●' : t === 'light' ? '○' : '◐';
+}
+
+async function init() {
+  // /?theme=light|dark|auto#/… sets the theme from the URL (handy for bookmarks and screenshots).
+  const t = new URLSearchParams(location.search).get('theme');
+  if (['light', 'dark', 'auto'].includes(t)) store.set('theme', t);
+  applyTheme();
+  $('#theme').addEventListener('click', () => { const t = store.get('theme', 'auto'); store.set('theme', t === 'auto' ? 'dark' : t === 'dark' ? 'light' : 'auto'); applyTheme(); });
+  $('#searchForm').addEventListener('submit', (e) => { e.preventDefault(); location.hash = `#/search?q=${encodeURIComponent($('#q').value.trim())}`; });
+  window.addEventListener('hashchange', () => { drawer.close(); router(); });
+  $('#drawer-backdrop').addEventListener('click', () => drawer.close());
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && drawer.open) { drawer.close(); return; }
+    if (e.target.closest('input, textarea, select') || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (drawer.open) return;
+    if (e.key === '/') { e.preventDefault(); $('#q').focus(); $('#q').select(); return; }
+    if (e.key === 'n' && state.me?.user) { jumpUnread(); return; }
+    if (!state.keys) return;
+    if (e.key === 'ArrowLeft' && state.keys.prev) location.hash = state.keys.prev;
+    if (e.key === 'ArrowRight' && state.keys.next) location.hash = state.keys.next;
+  });
+  // Installable as an app (needs HTTPS, e.g. via `tailscale serve`, or localhost).
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  try {
+    const me = await api('/api/me');
+    state.me = me;
+    if (me.locked && !me.unlocked) return showLogin();
+    if (me.locked) replace($('#who'), h('button', { type: 'button', title: 'Sign out', onclick: async () => { await post('/api/logout'); location.reload(); } }, me.user, ' ·  sign out'));
+    await loadOverview();
+    refreshCommentCount();
+    await router();
+  } catch (e) {
+    if (e.message !== 'locked') setView(h('div', { class: 'empty' }, `Could not load the archive: ${e.message}`));
+  }
+}
+init();

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f9f9f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0d0d0d" media="(prefers-color-scheme: dark)">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="robots" content="noindex">
+<title>Soul Dox</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="icon" href="/icons/icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Soul Dox">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header id="top">
+  <a class="brand" href="#/" aria-label="Soul Dox home">
+    <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 6v6l4 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    <span>Soul Dox</span>
+  </a>
+  <nav id="nav" aria-label="Sections">
+    <a href="#/" data-route="home">Timeline</a>
+    <a href="#/people" data-route="people">People</a>
+    <a href="#/sources" data-route="sources">Sources</a>
+    <a href="#/docs" data-route="docs">Docs</a>
+    <a href="#/new" data-route="new">New</a>
+    <a href="#/comments" data-route="comments">Comments</a>
+  </nav>
+  <form id="searchForm" role="search">
+    <input id="q" type="search" placeholder="Search everything…" autocomplete="off" autocapitalize="off" aria-label="Search">
+  </form>
+  <span id="who"></span>
+  <button id="theme" type="button" title="Theme: auto" aria-label="Toggle theme">◐</button>
+</header>
+<main id="view" aria-live="polite"></main>
+<div id="tip" role="tooltip" hidden></div>
+<div id="drawer-backdrop" hidden></div>
+<aside id="drawer" role="dialog" aria-label="Raw source" hidden></aside>
+<div id="toast" hidden></div>
+<script src="/vendor/marked.min.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
