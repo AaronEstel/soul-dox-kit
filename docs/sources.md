@@ -81,6 +81,7 @@ Request everything at takeout.google.com (choose .zip, 50 GB parts). Unzip all p
 | Browser history | `snapshot-browser-history.ps1` copies every local browser's history; schedule it every few weeks, since browsers keep ~90 days | `_raw/browser-history/<device>-<date>/` | `parse-browser-history.js` |
 | Memory cards and USB disks | `image-sd-card.ps1` (a sector copy, read-only) or a plain file copy; `recover-fat32.js` for damaged cards | `_raw/old-devices/sd-cards/` | |
 | Old journals and blogs | text extracted from old drives; blogs saved from the Wayback Machine | as `journals` / `blogs` in the config say | `source-dump.js` (journals), `parse-old-blogs.js` |
+| Old documents | Word (.doc, .docx), RTF, OpenDocument, PDF and text files copied from old computers and drives | any folder under `_raw/`, listed in `documents` in the config | `parse-documents.js` (the days each was begun and last saved, dated comments and tracked changes), `source-dump.js` (full text). PDFs need poppler's `pdftotext`/`pdfinfo` on the PATH (Git for Windows has them) |
 
 ## After any parse
 

@@ -90,6 +90,10 @@ module.exports = {
     undated: [],                              // [{ after, startsWith: /re/, minBlankLines, date, title }]
     single: [['Letter.docx', '2009-12-11', 'Letter (file saved)']],
   },
+  // Folders of old documents (.doc, .docx, .rtf, .odt, .pdf, .txt) under _raw: parse-documents.js puts each
+  // one on the day it was created and the day it was last saved, with its dated comments and tracked changes,
+  // and source-dump.js prints their text (files the journals reader covers are left to it)
+  documents: [{ dir: 'old-drive/Documents' }],
   // Blogs saved from the Wayback Machine (scripts/lib/old-blogs.js)
   blogs: [{ name: 'My Old Blog', dir: 'old-blog', base: 'http://example.com/blog/' }],
 

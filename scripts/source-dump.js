@@ -11,7 +11,7 @@
 // encrypted chats from secure storage),
 // twitter tweets + DMs, reddit comments/posts/PMs, Google Chat, Keep,
 // Instagram DMs, Discord (both sides where a DiscordChatExporter log exists), Telegram, Claude Code prompts, Roam daily pages, old
-// blogs (config.blogs), old journals (config.journals), an LG feature phone's texts (config.devices.lgSms) and the
+// blogs (config.blogs), old journals (config.journals), old documents (config.documents), an LG feature phone's texts (config.devices.lgSms) and the
 // texts and calls from Android phones (config.devices.smsExports). Twitter replies show the tweet they answer and
 // liked replies sit on the day they were posted, once fetch-twitter-context.js has run.
 // Add adapters as later years need them. Netflix, Amazon, Google Calendar, YouTube and Meta Quest
@@ -433,6 +433,30 @@ if (want('roam')) {
     const ms = Date.parse(`${m[1]} ${m[2]}, ${m[3]} 12:00:00 GMT-0500`);
     if (!inRange(ms)) continue;
     add(ms, `Roam daily page (${m[1]} ${m[2]}, ${m[3]}):\n${fs.readFileSync(path.join(rDir, f), 'utf8').trim()}`);
+  }
+}
+
+// ── Old documents (config.documents; see lib/documents.js): each one's text on the day of its last save, a
+//    line on the day it was begun, and its dated comments and tracked changes. Files the journals reader
+//    covers keep only those last two (their entries print below). ──
+if (want('documents')) {
+  const { loadDocuments } = require('./lib/documents');
+  const { maskPII } = require('./lib/pii');
+  const { redactDeadnames } = require('./redact-deadname');
+  const CAP = 20000;
+  const scrub = s => redactDeadnames(maskPII(s));
+  for (const d of loadDocuments(RAW)) {
+    const name = d.rel.split('/').slice(-3).join('/');
+    const facts = [d.started && `begun ${stamp(d.started).day}`, `last saved ${stamp(d.fileSaved).day}`, d.revisions > 1 && `${d.revisions} saves`,
+      d.editMinutes && `${d.editMinutes} min of editing`, d.words && `${d.words} words`].filter(Boolean).join(', ');
+    if (inRange(d.fileSaved) && !d.journal) {
+      const text = d.text.length > CAP ? `${d.text.slice(0, CAP)}\n…[${d.text.length - CAP} more characters in _raw/${d.rel}]` : d.text;
+      add(d.fileSaved, scrub(`Document "${name}" saved (${facts}):\n${text}`));
+    }
+    if (d.started && inRange(d.started) && stamp(d.started).day !== stamp(d.fileSaved).day) add(d.started, scrub(`Document "${name}" begun (${facts.replace(/^begun [\d-]+, /, '')}; its text is on that day)`));
+    for (const c of d.changes) {
+      if (c.ms && inRange(c.ms)) add(c.ms, scrub(`${c.type === 'comment' ? 'Comment' : c.type === 'insert' ? 'Tracked insertion' : 'Tracked deletion'} in "${name}": ${c.text}`));
+    }
   }
 }
 
