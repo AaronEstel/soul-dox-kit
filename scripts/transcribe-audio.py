@@ -57,18 +57,47 @@ def main():
     print(f'{len(files)} recordings, {len(todo)} to transcribe')
     if not todo:
         return
-    import torch
-    import whisper
-    model = whisper.load_model(args.model, device='cuda' if torch.cuda.is_available() else 'cpu')
     exe = ffmpeg()
+    # faster-whisper when installed: several times faster, and its voice-activity filter skips music and noise,
+    # where plain Whisper invents words. Otherwise openai-whisper.
+    try:
+        # on Windows the CUDA libraries it needs (cuBLAS, cuDNN) usually come with PyTorch; let it find them there
+        try:
+            import torch
+            lib = os.path.join(os.path.dirname(torch.__file__), 'lib')
+            if os.name == 'nt' and os.path.isdir(lib):
+                os.add_dll_directory(lib)
+                os.environ['PATH'] = lib + os.pathsep + os.environ.get('PATH', '')
+        except ImportError:
+            pass
+        from faster_whisper import WhisperModel
+        try:
+            model = WhisperModel(args.model, device='cuda', compute_type='float16')
+        except Exception:
+            model = WhisperModel(args.model, device='cpu', compute_type='int8')
+
+        def run(audio):
+            segments, info = model.transcribe(audio, language=args.language, vad_filter=True)
+            return ' '.join(s.text.strip() for s in segments).strip(), info.language
+    except ImportError:
+        import torch
+        import whisper
+        model = whisper.load_model(args.model, device='cuda' if torch.cuda.is_available() else 'cpu')
+
+        def run(audio):
+            result = model.transcribe(audio, language=args.language, fp16=torch.cuda.is_available())
+            return result['text'].strip(), result.get('language', '?')
     for f in todo:
         try:
             audio = load(f, exe)
         except subprocess.CalledProcessError:
             print(f'{os.path.basename(f)}: ffmpeg could not read it; skipped')
             continue
-        result = model.transcribe(audio, language=args.language, fp16=torch.cuda.is_available())
-        text = result['text'].strip()
+        if not len(audio):
+            print(f'{os.path.basename(f)}: no audio track; skipped')
+            continue
+        text, lang = run(audio)
+        result = {'language': lang}
         with open(f + '.txt', 'w', encoding='utf-8') as out:
             out.write(text + '\n')
         print(f'{os.path.basename(f)}: {len(audio) / 16000:.0f} s, {len(text)} characters ({result.get("language", "?")})')

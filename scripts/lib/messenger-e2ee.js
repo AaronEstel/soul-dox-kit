@@ -6,7 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const config = require('./config');
-const { voiceTag } = require('./voice');
+const { voiceTag, videoTag } = require('./voice');
 
 const SELF = config.owner.displayNames[0];
 
@@ -14,7 +14,7 @@ function messageText(m, dir) {
   if (m.isUnsent) return '[unsent]';
   const media = (m.media || []).map((x) => {
     const ext = (x.uri || '').split('.').pop().toLowerCase();
-    return ext === 'gif' ? '[gif]' : /^(mp4|mov|webm)$/.test(ext) ? '[video]' : /^(m4a|mp3|aac|ogg|wav)$/.test(ext) ? voiceTag(dir && x.uri && path.join(dir, x.uri)) : '[photo]';
+    return ext === 'gif' ? '[gif]' : /^(mp4|mov|webm)$/.test(ext) ? videoTag(dir && x.uri && path.join(dir, x.uri)) : /^(m4a|mp3|aac|ogg|wav)$/.test(ext) ? voiceTag(dir && x.uri && path.join(dir, x.uri)) : '[photo]';
   });
   const reacts = (m.reactions || []).map((r) => `${r.reaction} ${r.actor === SELF ? config.owner.name : r.actor.split(' ')[0]}`);
   return [...media, m.text || '', reacts.length ? `(${reacts.join(', ')})` : ''].filter(Boolean).join(' ');

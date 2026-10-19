@@ -28,7 +28,7 @@ const { loadClaudeCode } = require('./lib/claude-code');
 const { loadDiscordFull, discordNames, selectMessages, authorName, render, logTitle } = require('./lib/discord-full');
 const { DATA } = require('./lib/paths');
 const config = require('./lib/config');
-const { voiceTag } = require('./lib/voice');
+const { voiceTag, videoTag } = require('./lib/voice');
 
 const period = process.argv[2];
 if (!/^\d{4}(-\d{2})?$/.test(period || '')) {
@@ -152,7 +152,7 @@ if (want('messenger')) {
           const bits = [fixFb(m.content)];
           if (m.share?.link) bits.push(`[link ${m.share.link}]`);
           if (m.photos?.length) bits.push(`[${m.photos.length} photo]`);
-          if (m.videos?.length) bits.push('[video]');
+          for (const v of m.videos || []) bits.push(videoTag(v.uri && path.join(RAW, 'facebook/extracted', v.uri)));
           for (const a of m.audio_files || []) bits.push(voiceTag(a.uri && path.join(RAW, 'facebook/extracted', a.uri)));
           if (m.sticker) bits.push('[sticker]');
           const { day, time } = stamp(m.timestamp_ms);

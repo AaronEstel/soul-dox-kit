@@ -18,4 +18,10 @@ function voiceTag(file, fallback = '[audio]') {
   return t ? `[voice message: "${t}"]` : fallback;
 }
 
-module.exports = { transcript, voiceTag };
+// A video whose soundtrack has speech: [video, saying: "…"]
+function videoTag(file, fallback = '[video]') {
+  const t = file && transcript(file);
+  return t ? `[video, saying: "${t}"]` : fallback;
+}
+
+module.exports = { transcript, voiceTag, videoTag };
