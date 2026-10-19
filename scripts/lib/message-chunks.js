@@ -33,20 +33,50 @@ function dumpYear(DATA, year) {
 }
 
 // One year of source-dump output -> passages
+// A day section's entries, each "HH:MM <label>: text": tweets, posts, notes and documents stand alone, so a
+// passage is about one thing; texts and calls with the same person, and comments in the same document, stay
+// together like a conversation. -> { key, title }
+const DAY_KINDS = [
+  [/^Tweet @/, 'tweet'], [/^Liked reply to /, 'liked reply'], [/^FB /, 'Facebook'], [/^Reddit /, 'Reddit'],
+  [/^Keep note /, 'Keep note'], [/^Roam daily page/, 'Roam'], [/^Blog (?:post|comment)/, 'blog'], [/^Document "/, 'document'],
+];
+function dayEntry(text, i, head) {
+  const body = text.replace(/^\d{2}:\d{2} /, '');
+  let m;
+  if ((m = body.match(/^(?:Text (?:to|from) |Call with )([^:(]+)/))) return { key: `texts|${m[1].trim()}`, title: `Texts with ${m[1].trim()}, ${head}` };
+  if ((m = body.match(/^(?:Comment|Tracked (?:insertion|deletion)) in "([^"]+)"/))) return { key: `doc|${m[1]}`, title: `${head}: comments in ${m[1]}` };
+  const kind = DAY_KINDS.find(([re]) => re.test(body));
+  return { key: `own|${i}`, title: `${head}: ${kind ? kind[1] : 'note'}` };
+}
+
+// Messages with nothing to read: an attachment or photo by itself, a reaction, a zero-length call. Left out, so a
+// passage isn't a name repeated over attachment notices.
+const EMPTY = /^(?:|.{1,60} sent an? (?:attachment|photo|video|sticker|GIF|voice message|audio clip)\.?|\[(?:\d+ )?(?:photos?|videos?|attachments?|stickers?|gifs?|audio|voice messages?|files?)\]|\[Call\] Started a call that lasted 0 minutes\.?|.{1,60} reacted .{1,8} to (?:your|a) message\.?|.{1,60} (?:called you|started a call|started a video chat|joined the call)\.?|You (?:missed a call from|called) .{1,60}|The (?:video )?call ended\.?|Liked a message\.?|\(no text\)(?: \[[^\]]*\])?)$/i;
+const isEmpty = text => { const m = text.match(/^\d{2}:\d{2} [^:\n]{1,60}: ([\s\S]*)$/); return Boolean(m && EMPTY.test(m[1].trim())); };
+
 function parseDump(text) {
   const out = [];
   let mode = null, day = null, thread = null;
   let entries = [];   // { day, text } for the open section
+  const emit = (d, title, lines) => {
+    for (const c of pack(lines)) out.push({ file: `timeline/daily/${d}.md`, kind: 'message', date: d, title, line: null, text: c.text, embed: `${title.replace(/, (\d{4}-)/, ' — $1')}\n${c.text}` });
+  };
   const flush = () => {
+    entries = entries.filter(e => !isEmpty(e.text));
     if (!entries.length) return;
-    const byDay = new Map();
     // scrub whole messages before packing, so no identifier gets split across two passages
-    for (const e of entries) (byDay.get(e.day) || byDay.set(e.day, []).get(e.day)).push({ n: 0, text: scrub(e.text) });
-    for (const [d, lines] of byDay) {
-      const head = dayName(d);
-      const title = thread ? `${thread}, ${head}` : `${head}: posts, texts and notes`;
-      const ctx = thread ? `${thread} — ${head}` : `${head} — posts, texts and notes`;
-      for (const c of pack(lines)) out.push({ file: `timeline/daily/${d}.md`, kind: 'message', date: d, title, line: null, text: c.text, embed: `${ctx}\n${c.text}` });
+    if (thread) {
+      const byDay = new Map();
+      for (const e of entries) (byDay.get(e.day) || byDay.set(e.day, []).get(e.day)).push({ n: 0, text: scrub(e.text) });
+      for (const [d, lines] of byDay) emit(d, `${thread}, ${dayName(d)}`, lines);
+    } else {
+      const groups = new Map();
+      entries.forEach((e, i) => {
+        const g = dayEntry(e.text, i, dayName(e.day));
+        if (!groups.has(g.key)) groups.set(g.key, { day: e.day, title: g.title, lines: [] });
+        groups.get(g.key).lines.push({ n: 0, text: scrub(e.text) });
+      });
+      for (const g of groups.values()) emit(g.day, scrub(g.title), g.lines);
     }
     entries = [];
   };

@@ -47,7 +47,9 @@ summaries that are missing, or stale because a new source arrived or a source gr
   `activity`), summaries by section, dossiers by bullet groups, memory and life documents by section. Each
   passage starts with context it may not state itself ("2016-03-07, Monday", "Dossier: Jane Doe").
   `lib/message-chunks.js` runs `source-dump.js` a year at a time and makes one passage per conversation per day
-  (split when long), plus each day's posts, texts and notes, masked and redacted like parser output.
+  (split when long); a day's tweets, posts, notes and documents get a passage each, texts and calls with one
+  person are grouped by day, and messages with nothing to read (an attachment alone, a reaction, a call notice)
+  are left out. Masked and redacted like parser output.
 - **Embeddings.** `lib/embed.js`: bge-small-en-v1.5 (384 dimensions) through transformers.js and ONNX Runtime.
   Passages on DirectML (fp16) when available, else the CPU; queries always on the CPU (fp32), which gives the
   same vectors.
@@ -56,7 +58,8 @@ summaries that are missing, or stale because a new source arrived or a source gr
   model and the passage's text, so a rebuild embeds only what changed and an interrupted build resumes.
 - **Ranking.** `lib/search.js` scores every passage by cosine similarity and by BM25 over its words (light
   stemming, quoted phrases), takes the top 150 of each, and merges them by reciprocal rank fusion (k = 60).
-  Activity passages count three-quarters. At most two passages per file and kind are returned.
+  Activity passages count three-quarters. A query that is only a person's name puts their dossier first. At
+  most two passages per file and kind, and three per conversation, are returned.
 - **Serving.** `search-archive.js` (command line) and `mcp-archive.js` (MCP over stdio: `search_archive`,
   `read_archive` limited to `.md` files under `timeline/`, `people/`, `memory/` and `life/`). The server loads the
   model and index on the first search and reloads the index after a rebuild.

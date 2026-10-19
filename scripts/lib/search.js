@@ -113,7 +113,7 @@ const WEIGHT = { activity: 0.75 };
 const WORDS_WEIGHT = 1;
 
 // -> [{ rank, score, file, line, kind, date, title, text, matched: 'meaning'|'words'|'both' }]
-async function search(ix, query, { limit = 10, from, to, kinds, perFile = 2, wordsWeight = WORDS_WEIGHT } = {}) {
+async function search(ix, query, { limit = 10, from, to, kinds, perFile = 2, perThread = 3, wordsWeight = WORDS_WEIGHT } = {}) {
   const mask = filterMask(ix, { from, to, kinds });
   const { vectors: q } = await embed([query.replace(/"/g, '')], { query: true });
   const sim = new Float32Array(ix.chunks.length);
@@ -136,14 +136,29 @@ async function search(ix, query, { limit = 10, from, to, kinds, perFile = 2, wor
     fused.set(d, f);
   });
   for (const [d, f] of fused) f.score *= WEIGHT[ix.chunks[d].kind] ?? 1;
+  // a query that is only a person's name ("Sam", "Sam Lee") puts their dossier first
+  const qWords = (query.toLowerCase().match(WORD) || []).filter(w => !STOP.has(w));
+  if (qWords.length && qWords.length <= 3) {
+    for (const [d, f] of fused) {
+      const c = ix.chunks[d];
+      if (c.kind !== 'person') continue;
+      const name = c.title.toLowerCase().replace(/^dossier: /, '').replace(/\s*\(.*$/, '').match(WORD) || [];   // "Jane (Sam's friend)" is Jane's dossier, not Sam's
+      if (qWords.every(w => name.includes(w))) f.score += 2 / K;
+    }
+  }
   const results = [];
-  const seen = new Map();
+  const seen = new Map(), threads = new Map();
   for (const [d, f] of [...fused].sort((a, b) => b[1].score - a[1].score)) {
     const c = ix.chunks[d];
     const key = `${c.file}|${c.kind}`;
     const n = seen.get(key) || 0;
     if (n >= perFile) continue;
+    // one conversation ("Texts with Sam, 2014-02-17, Monday" on many days) gets at most perThread passages, so a
+    // name doesn't fill the list with that thread's short greetings
+    const thread = c.kind === 'message' && !/^\d{4}-/.test(c.title) ? c.title.replace(/, \d{4}-\d{2}-\d{2}.*$/, '') : null;
+    if (thread && (threads.get(thread) || 0) >= perThread) continue;
     seen.set(key, n + 1);
+    if (thread) threads.set(thread, (threads.get(thread) || 0) + 1);
     results.push({ rank: results.length + 1, score: +f.score.toFixed(4), file: c.file, line: c.line, kind: c.kind, date: c.date, title: c.title, text: c.text, matched: f.m && f.w ? 'both' : f.m ? 'meaning' : 'words' });
     if (results.length >= limit) break;
   }
