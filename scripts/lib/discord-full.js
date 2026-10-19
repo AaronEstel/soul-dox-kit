@@ -6,6 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const config = require('./config');
+const { voiceTag } = require('./voice');
 
 const SELF = new Set((config.owner.handles.discord || []).map(h => h.toLowerCase()));
 
@@ -20,7 +21,10 @@ function loadDiscordFull(RAW) {
     for (const f of fs.readdirSync(sub).filter(f => f.endsWith('.json'))) {
       try {
         const j = JSON.parse(fs.readFileSync(path.join(sub, f), 'utf8'));
-        if (j.channel?.id && Array.isArray(j.messages)) out.set(String(j.channel.id), j);
+        if (!j.channel?.id || !Array.isArray(j.messages)) continue;
+        // attachments are saved beside the log; keep their full paths for transcripts of voice messages
+        for (const m of j.messages) for (const a of m.attachments || []) if (a.url && !/^https?:/.test(a.url)) a.file = path.join(sub, a.url);
+        out.set(String(j.channel.id), j);
       } catch { /* a few exports were cut off mid-write; skip them */ }
     }
   }
@@ -51,7 +55,10 @@ function authorName(m, names) {
 
 function render(m) {
   let text = (m.content || '').replace(/\s+/g, ' ').trim();
-  if (m.attachments?.length) text += ` [${m.attachments.length > 1 ? `${m.attachments.length} attachments` : 'attachment'}]`;
+  const voice = (m.attachments || []).filter((a) => /\.(ogg|opus|m4a)$/i.test(a.fileName || a.url || ''));
+  const other = (m.attachments || []).length - voice.length;
+  for (const a of voice) text += ` ${voiceTag(a.file, '[voice message]')}`;
+  if (other) text += ` [${other > 1 ? `${other} attachments` : 'attachment'}]`;
   if (!text && m.stickers?.length) text = `[sticker ${m.stickers[0].name || ''}]`;
   if (!text && m.embeds?.length) text = `[embed ${m.embeds[0].title || m.embeds[0].url || ''}]`;
   if (m.type && m.type !== 'Default' && m.type !== 'Reply') text = `[${m.type}] ${text}`;

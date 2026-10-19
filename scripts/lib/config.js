@@ -42,6 +42,7 @@ const DEFAULTS = {
   },
   journals: null,       // lib/old-journals.js settings (files, dateFixes, undated entries)
   documents: [],       // folders of old documents (lib/documents.js): [{ dir: 'old-drive/Documents' }]
+  recordings: [],      // voice-recording folders for parse-recordings.js: [{ dir, label, match? }]
   blogs: [],            // lib/old-blogs.js: [{ name, dir, base }] for blogs saved from the Wayback Machine
   reddit: { accounts: [] },        // [{ dir, handle }]
   claude: { skipBefore: null },    // ISO date: Claude conversations before it are skipped (ingested by hand)

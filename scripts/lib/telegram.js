@@ -2,12 +2,13 @@
 
 const fs = require('fs');
 const path = require('path');
+const { voiceTag } = require('./voice');
 
 // A message's text is a string or a list of strings and { type, text } pieces (links, bold, mentions).
 const plain = (t) => (Array.isArray(t) ? t.map((p) => (typeof p === 'string' ? p : p.text || '')).join('') : t || '');
 
 // One readable line: text plus markers for media, replies and forwards.
-function messageText(m, byId) {
+function messageText(m, byId, root) {
   const bits = [];
   if (m.forwarded_from) bits.push(`[forwarded from ${m.forwarded_from}]`);
   if (m.reply_to_message_id) {
@@ -17,7 +18,7 @@ function messageText(m, byId) {
   }
   if (m.photo) bits.push('[photo]');
   if (m.media_type === 'sticker') bits.push(`[sticker${m.sticker_emoji ? ' ' + m.sticker_emoji : ''}]`);
-  else if (m.media_type === 'voice_message') bits.push(`[voice message${m.duration_seconds ? `, ${m.duration_seconds}s` : ''}]`);
+  else if (m.media_type === 'voice_message') bits.push(voiceTag(root && m.file && path.join(root, m.file), `[voice message${m.duration_seconds ? `, ${m.duration_seconds}s` : ''}]`));
   else if (m.media_type === 'video_message') bits.push('[video message]');
   else if (m.media_type === 'animation') bits.push('[gif]');
   else if (m.media_type === 'video_file') bits.push('[video]');
@@ -46,7 +47,7 @@ function loadTelegram(rawDir) {
     chats.push({
       name: c.name && c.name !== 'null' ? c.name : 'deleted account',
       type: c.type,
-      messages: msgs.map((m) => ({ ms: Number(m.date_unixtime) * 1000, from: m.from || 'deleted account', text: messageText(m, byId) })),
+      messages: msgs.map((m) => ({ ms: Number(m.date_unixtime) * 1000, from: m.from || 'deleted account', text: messageText(m, byId, path.join(rawDir, 'telegram')) })),
     });
   }
   memo = { key, chats };

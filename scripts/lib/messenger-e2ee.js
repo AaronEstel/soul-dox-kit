@@ -6,14 +6,15 @@
 const fs = require('fs');
 const path = require('path');
 const config = require('./config');
+const { voiceTag } = require('./voice');
 
 const SELF = config.owner.displayNames[0];
 
-function messageText(m) {
+function messageText(m, dir) {
   if (m.isUnsent) return '[unsent]';
   const media = (m.media || []).map((x) => {
     const ext = (x.uri || '').split('.').pop().toLowerCase();
-    return ext === 'gif' ? '[gif]' : /^(mp4|mov|webm)$/.test(ext) ? '[video]' : /^(m4a|mp3|aac|ogg|wav)$/.test(ext) ? '[audio]' : '[photo]';
+    return ext === 'gif' ? '[gif]' : /^(mp4|mov|webm)$/.test(ext) ? '[video]' : /^(m4a|mp3|aac|ogg|wav)$/.test(ext) ? voiceTag(dir && x.uri && path.join(dir, x.uri)) : '[photo]';
   });
   const reacts = (m.reactions || []).map((r) => `${r.reaction} ${r.actor === SELF ? config.owner.name : r.actor.split(' ')[0]}`);
   return [...media, m.text || '', reacts.length ? `(${reacts.join(', ')})` : ''].filter(Boolean).join(' ');
@@ -35,7 +36,7 @@ function loadE2ee(rawDir) {
       title: others.join(', ') || (j.threadName || f).replace(/_\d+(\.json)?$/, ''),
       file: f,
       participants: j.participants || [],
-      messages: (j.messages || []).map((m) => ({ ms: m.timestamp, from: m.senderName, text: messageText(m) })),
+      messages: (j.messages || []).map((m) => ({ ms: m.timestamp, from: m.senderName, text: messageText(m, dir) })),
     });
   }
   memo = { key, threads };

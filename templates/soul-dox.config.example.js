@@ -94,6 +94,8 @@ module.exports = {
   // one on the day it was created and the day it was last saved, with its dated comments and tracked changes,
   // and source-dump.js prints their text (files the journals reader covers are left to it)
   documents: [{ dir: 'old-drive/Documents' }],
+  // Voice-recording folders (scripts/parse-recordings.js): a line per recording with its transcript
+  recordings: [{ dir: 'old-devices/pixel-6/Recorder', label: 'the Pixel' }],
   // Blogs saved from the Wayback Machine (scripts/lib/old-blogs.js)
   blogs: [{ name: 'My Old Blog', dir: 'old-blog', base: 'http://example.com/blog/' }],
 

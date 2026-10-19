@@ -6,23 +6,34 @@ const fs = require('fs');
 const { maskPII } = require('./lib/pii');
 const path = require('path');
 const { DATA, RAW } = require('./lib/paths');
+const { transcript } = require('./lib/voice');
 
 const VOICE_DIR = path.join(RAW, 'google/extracted/Takeout/Voice/Calls');
 const CONTACTS_FILE = path.join(RAW, 'google/extracted/Takeout/Contacts/All Contacts/All Contacts.vcf');
 const TIMELINE_DIR = path.join(DATA, 'timeline/daily');
 const SRC = '_raw/google/extracted/Takeout/Voice/Calls/';
 
-function appendLines(filePath, dateStr, newLines) {
-  if (!newLines.length) return 'noop';
+// Entries are { key, line, quote }. A call already in the day file is found by its key (the call's type and time
+// in the source file name, which survive redact-pii's masking of the number), not by its whole line; when a
+// voicemail's transcript arrives later, its quote is put into that line.
+function appendLines(filePath, dateStr, entries) {
+  if (!entries.length) return 'noop';
   if (!fs.existsSync(filePath)) {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    fs.writeFileSync(filePath, `# ${dateStr}\n\n## Events\n${newLines.join('\n')}\n`);
+    fs.writeFileSync(filePath, `# ${dateStr}\n\n## Events\n${entries.map(e => maskPII(e.line)).join('\n')}\n`);
     return 'created';
   }
-  const existing = fs.readFileSync(filePath, 'utf8');
-  const toAdd = newLines.map(maskPII).filter(l => !existing.includes(l));
-  if (!toAdd.length) return 'skipped';
-  fs.writeFileSync(filePath, existing.trimEnd() + '\n' + toAdd.join('\n') + '\n');
+  const lines = fs.readFileSync(filePath, 'utf8').split('\n');
+  let changed = false;
+  const toAdd = [];
+  for (const e of entries) {
+    const i = lines.findIndex(l => l.includes('**Google Voice**') && l.includes(e.key));
+    if (i < 0) { toAdd.push(maskPII(e.line)); continue; }
+    if (e.quote && !lines[i].includes(': "')) { lines[i] = lines[i].replace(' — *Source:', `${maskPII(e.quote)} — *Source:`); changed = true; }
+  }
+  if (!toAdd.length && !changed) return 'skipped';
+  const text = lines.join('\n');
+  fs.writeFileSync(filePath, toAdd.length ? text.trimEnd() + '\n' + toAdd.join('\n') + '\n' : text);
   return 'updated';
 }
 
@@ -85,10 +96,17 @@ for (const file of fs.readdirSync(VOICE_DIR).filter(f => f.endsWith('.html'))) {
   const duration = parseDuration(html);
 
   const durationNote = duration ? ` (${duration})` : '';
-  const line = `- **Google Voice**: ${type} call ${type === 'Placed' ? 'to' : 'from'} ${name}${durationNote} — *Source: ${SRC}${file}*`;
+  const head = `- **Google Voice**: ${type} call ${type === 'Placed' ? 'to' : 'from'} ${name}${durationNote}`;
+  const src = ` — *Source: ${SRC}${file}*`;
+  // a voicemail's recording sits beside its page; transcribe-audio.py writes its transcript beside that. Codes,
+  // phone and account numbers said aloud are masked (runs of four or more digits that aren't years).
+  const heard = type === 'Voicemail' && transcript(path.join(VOICE_DIR, file.replace(/\.html$/, '.mp3')));
+  const said = heard && !/^Welcome to Google Voice/i.test(heard) ? heard : null;   // not the service's own greeting
+  const quote = said ? `: "${maskPII(said).replace(/\b(?!(?:19|20)\d\d\b)\d[\d -]{2,}\d\b/g, '[number]')}"` : '';
+  const line = `${head}${quote}${src}`;
 
   if (!byDate[date]) byDate[date] = [];
-  byDate[date].push(line);
+  byDate[date].push({ key: file.replace(/^.*? - (\w+ - [^ ]+)\.html$/, '$1'), line, quote });
   count++;
 }
 
