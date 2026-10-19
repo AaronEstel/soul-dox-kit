@@ -110,9 +110,10 @@ function topK(scores, k, mask) {
 
 // logs of searches, plays and pages opened match many queries by accident; rank them a little lower
 const WEIGHT = { activity: 0.75 };
+const WORDS_WEIGHT = 1;
 
 // -> [{ rank, score, file, line, kind, date, title, text, matched: 'meaning'|'words'|'both' }]
-async function search(ix, query, { limit = 10, from, to, kinds, perFile = 2 } = {}) {
+async function search(ix, query, { limit = 10, from, to, kinds, perFile = 2, wordsWeight = WORDS_WEIGHT } = {}) {
   const mask = filterMask(ix, { from, to, kinds });
   const { vectors: q } = await embed([query.replace(/"/g, '')], { query: true });
   const sim = new Float32Array(ix.chunks.length);
@@ -130,7 +131,7 @@ async function search(ix, query, { limit = 10, from, to, kinds, perFile = 2 } = 
   byMeaning.forEach((d, r) => fused.set(d, { score: 1 / (K + r), m: true }));
   byWords.forEach((d, r) => {
     const f = fused.get(d) || { score: 0 };
-    f.score += 1 / (K + r);
+    f.score += wordsWeight / (K + r);
     f.w = true;
     fused.set(d, f);
   });

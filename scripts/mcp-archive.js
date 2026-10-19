@@ -42,7 +42,7 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        query: { type: 'string', description: 'A question or description of what to find, e.g. "first time talking about moving to Indiana"' },
+        query: { type: 'string', description: 'A question or description of what to find, e.g. "first time talking about moving across the country"' },
         limit: { type: 'integer', minimum: 1, maximum: 30, default: 8, description: 'How many passages to return' },
         from: { type: 'string', description: 'Only passages on or after this date: YYYY, YYYY-MM or YYYY-MM-DD' },
         to: { type: 'string', description: 'Only passages on or before this date: YYYY, YYYY-MM or YYYY-MM-DD' },

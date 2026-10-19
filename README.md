@@ -52,7 +52,7 @@ minutes; on the CPU, about an hour). Re-runs only embed passages that changed.
 A search ranks passages by meaning and by keywords (BM25) and merges the two, so "when did I first talk about
 moving" finds the passages that say it in other words, and a name finds every passage that contains it.
 `"Quoted phrases"` must match exactly; `--from`/`--to` and `--kind` narrow it. `scripts/mcp-archive.js` serves
-the same search, plus reading archive files, to MCP clients such as Claude Code and Claude Desktop.
+the same search, plus reading archive files, to MCP clients such as Claude Code and Claude Desktop. The viewer's search page has it too ("By meaning").
 
 The index (`.souldox-index/` in the data repo) holds the archive's text, so it's gitignored like `_raw/`.
 

@@ -253,6 +253,12 @@ table.plain th button { background: none; border: none; padding: 0; min-height: 
 .hit .k { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin-right: 8px; }
 .hit .s { color: var(--ink-2); font-size: 13.5px; margin-top: 2px; }
 mark { background: rgba(237,161,0,.35); color: inherit; padding: 0 1px; border-radius: 2px; }
+.chips.modes { margin-bottom: 10px; }
+.hit .s.pre { white-space: pre-line; overflow-wrap: anywhere; }
+.hit .s.clamp { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+.hit .chip.more { margin-top: 4px; font-size: 12px; padding: 1px 9px; }
+.meaning-dates { margin-bottom: 12px; align-items: center; }
+.meaning-dates input { font: inherit; font-size: 13px; padding: 3px 8px; border-radius: 99px; border: 1px solid var(--axis); background: var(--surface); color: var(--ink); width: 9.5em; }
 
 /* status */
 .status { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--surface-2); color: var(--ink-2); white-space: nowrap; }

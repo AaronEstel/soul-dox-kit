@@ -17,6 +17,7 @@ const { execFileSync } = require('child_process');
 const { createStore, diffLines } = require('./index');
 const state = require('./state');
 const { createSources } = require('./sources');
+const { createMeaning } = require('./meaning');
 const { DATA } = require('../scripts/lib/paths');
 
 const ROOT = path.resolve(process.env.SOULDOX_ROOT || DATA);
@@ -123,6 +124,7 @@ function readJson(req) {
 
 const store = createStore(ROOT, { log });
 const sources = createSources(RAW, { dataDir: path.join(__dirname, 'data'), log, aliases: () => store.state.aliases });
+const meaning = createMeaning(ROOT, { log });
 
 async function api(req, res, url) {
   const p = url.pathname;
@@ -224,6 +226,12 @@ async function api(req, res, url) {
     const limit = Math.min(500, Math.max(1, Number(q.get('limit')) || 100));
     const offset = Math.max(0, Number(q.get('offset')) || 0);
     return send(res, 200, store.search(q.get('q') || '', { kinds, limit, offset, from: q.get('from') || null, to: q.get('to') || null }));
+  }
+  if (p === '/api/meaning') {
+    const kinds = (q.get('in') || '').split(',').filter(Boolean);
+    const limit = Math.min(60, Math.max(1, Number(q.get('limit')) || 30));
+    const date = (v) => (/^\d{4}(-\d{2}(-\d{2})?)?$/.test(v || '') ? v : null);
+    return send(res, 200, await meaning.search((q.get('q') || '').slice(0, 500), { kinds, limit, from: date(q.get('from')), to: date(q.get('to')) }));
   }
   throw httpError(404, 'Not found');
 }

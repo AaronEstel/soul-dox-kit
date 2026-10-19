@@ -842,13 +842,20 @@ async function viewSources() {
 
 // Search --------------------------------------------------------------------------------------------------
 
+// Two modes, remembered per browser: exact words (the viewer's own index) and by meaning (the kit's search index,
+// which also covers the full text of messages and posts).
 async function viewSearch(params) {
   setNav(null);
   const q = params.get('q') || '';
+  const mode = params.get('mode') || store.get('searchMode', 'words');
+  store.set('searchMode', mode);
   const kinds = (params.get('in') || '').split(',').filter(Boolean);
   setTitle(q ? `“${q}”` : 'Search');
   $('#q').value = q;
-  if (!q.trim()) return setView(h('div', { class: 'empty' }, 'Type something in the search box. Use quotes for an exact phrase; several words must all appear.'));
+  const modeChip = (m, label) => h('a', { class: `chip ${mode === m ? 'on' : ''}`, href: `#/search?q=${encodeURIComponent(q)}&mode=${m}` }, label);
+  const modes = h('div', { class: 'chips modes' }, modeChip('words', 'Exact words'), modeChip('meaning', 'By meaning'));
+  if (mode === 'meaning') return viewMeaning(q, params, modes);
+  if (!q.trim()) return setView(modes, h('div', { class: 'empty' }, 'Type something in the search box. Use quotes for an exact phrase; several words must all appear.'));
   const r = await api(`/api/search?q=${encodeURIComponent(q)}&in=${kinds.join(',')}&limit=300`);
   const re = new RegExp(`(${r.terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi');
   const mark = (s) => h('span', null, ...s.split(re).map((part, i) => (i % 2 ? h('mark', null, part) : part)));
@@ -856,12 +863,60 @@ async function viewSearch(params) {
   const hist = state.overview.years.map((y) => ({ label: y.id, value: r.byYear[y.id] || 0, href: `#/search?q=${encodeURIComponent(q)}&in=day&from=${y.id}` }));
   setView(
     h('div', { class: 'pnav' }, h('h1', null, `Search`, h('span', { class: 'sub' }, `${r.total} result${r.total === 1 ? '' : 's'} for “${q}”`))),
+    modes,
     h('div', { class: 'chips', style: 'margin-bottom:12px' }, kindChip('day', 'days'), kindChip('month', 'months'), kindChip('year', 'years'), kindChip('person', 'people'), kindChip('doc', 'docs')),
     r.counts.day ? h('div', { class: 'card' }, h('div', { class: 'chart-title' }, 'Days matching, by year'), columns(hist, { height: 120, label: 'days', tickEvery: 1 })) : null,
     h('div', { class: 'card section' }, r.hits.length ? r.hits.map((x) => h('div', { class: 'hit' },
       h('div', null, h('span', { class: 'k' }, x.kind), h('a', { class: 't', href: hrefFor(x) }, x.title), x.n > 1 ? h('span', { class: 'muted small' }, ` · ${x.n} matches`) : null),
       h('div', { class: 's' }, mark(x.snippet)))) : h('div', { class: 'empty' }, 'Nothing found.')));
 }
+const MEANING_KINDS = [['day', 'days'], ['month,year', 'summaries'], ['person', 'people'], ['memory,life', 'docs'], ['message', 'messages'], ['activity', 'activity logs']];
+const MEANING_LABEL = { day: 'day', activity: 'activity', month: 'month', year: 'year', person: 'person', memory: 'doc', life: 'doc', message: 'message' };
+const MEANING_STOP = new Set('the and for with about when what where who why how did does was were have has had that this from into your you our are not but all any can could would should just also then than them they she her his him its'.split(' '));
+
+async function viewMeaning(q, params, modes) {
+  const kinds = params.get('in') || '', from = params.get('from') || '', to = params.get('to') || '';
+  const here = (patch) => `#/search?${new URLSearchParams({ q, mode: 'meaning', in: kinds, from, to, ...patch })}`;
+  const head = (sub) => h('div', { class: 'pnav' }, h('h1', null, 'Search', h('span', { class: 'sub' }, sub)));
+  if (!q.trim()) {
+    return setView(head('by meaning'), modes, h('div', { class: 'empty' },
+      'Ask a question or describe what you’re looking for: “when did I first talk about moving”, “fights about money”, “who did I play board games with”. ',
+      'It finds passages that say it in other words too. Put a name or phrase in "quotes" to require it.'));
+  }
+  setView(head(`for “${q}”`), modes, h('div', { class: 'empty' }, 'Searching… (the first search after the viewer starts takes a few seconds)'));
+  const r = await api(`/api/meaning?q=${encodeURIComponent(q)}&in=${encodeURIComponent(kinds)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&limit=40`);
+  if (r.unavailable) return setView(head(`for “${q}”`), modes, h('div', { class: 'empty' }, r.unavailable));
+  const terms = [...new Set((q.toLowerCase().match(/[a-z0-9&]{3,}/g) || []).filter((w) => !MEANING_STOP.has(w)))];
+  const re = terms.length ? new RegExp(`\\b(${terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi') : null;
+  const mark = (s) => (re ? s.split(re).map((part, i) => (i % 2 ? h('mark', null, part) : part)) : s);
+  const kindChip = ([k, label]) => h('a', { class: `chip ${kinds === k ? 'on' : ''}`, href: here({ in: kinds === k ? '' : k }) }, label);
+  const dates = h('form', { class: 'chips meaning-dates', onsubmit: (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    location.hash = here({ from: String(f.get('from') || '').trim(), to: String(f.get('to') || '').trim() });
+  } },
+    h('input', { name: 'from', value: from, placeholder: 'from (2016)', 'aria-label': 'From date', size: 10, inputmode: 'numeric' }),
+    h('input', { name: 'to', value: to, placeholder: 'to (2016-06)', 'aria-label': 'To date', size: 10, inputmode: 'numeric' }),
+    h('button', { class: 'chip', type: 'submit' }, 'Dates'),
+    from || to ? h('a', { class: 'chip', href: here({ from: '', to: '' }) }, 'any time') : null);
+  const hit = (x) => {
+    const long = x.text.split('\n').length > 6 || x.text.length > 600;
+    const body = h('div', { class: `s pre${long ? ' clamp' : ''}` }, mark(x.text));
+    return h('div', { class: 'hit' },
+      h('div', null, h('span', { class: 'k' }, MEANING_LABEL[x.kind] || x.kind), h('a', { class: 't', href: x.href }, x.title),
+        h('span', { class: 'muted small' }, ` · ${x.matched === 'both' ? 'meaning + words' : x.matched}`)),
+      body,
+      long ? h('button', { class: 'chip more', type: 'button', onclick: (e) => { body.classList.toggle('clamp'); e.target.textContent = body.classList.contains('clamp') ? 'more' : 'less'; } }, 'more') : null);
+  };
+  setView(
+    head(`${r.results.length} passage${r.results.length === 1 ? '' : 's'} for “${q}”`),
+    modes,
+    h('div', { class: 'chips', style: 'margin-bottom:8px' }, MEANING_KINDS.filter(([k]) => r.messages || k !== 'message').map(kindChip)),
+    dates,
+    h('div', { class: 'card section' }, r.results.length ? r.results.map(hit) : h('div', { class: 'empty' }, 'Nothing found.')),
+    h('div', { class: 'muted small', style: 'margin:8px 2px' }, `Searched ${r.count.toLocaleString()} passages in ${r.ms} ms · index built ${r.built.slice(0, 10)}${r.messages ? ' · includes messages and posts' : ''}`));
+}
+
 function hrefFor(x) { return x.kind === 'day' ? `#/d/${x.id}` : x.kind === 'month' ? `#/m/${x.id}` : x.kind === 'year' ? `#/y/${x.id}` : x.kind === 'person' ? `#/p/${x.id}` : `#/doc/${x.id}`; }
 
 // Docs ----------------------------------------------------------------------------------------------------
