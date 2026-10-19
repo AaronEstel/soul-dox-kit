@@ -86,9 +86,12 @@ function render(plugin, records, ctx = context()) {
   const out = new Map();
   for (const [day, rs] of [...byDay].sort()) {
     const lines = plugin.lines ? plugin.lines(rs, ctx) : rs.map((r) => ({ label: r.thread || r.kind, text: r.text, ref: r.ref }));
+    // dedupe 'label' recognizes a line by its label, unless the label comes twice that day: then by the whole line
+    const seen = new Map();
+    for (const l of lines) seen.set(l.label, (seen.get(l.label) || 0) + 1);
     out.set(day, lines.map((l) => {
       const line = scrub(format(l));
-      return plugin.dedupe === 'line' ? { line, key: line.replace(/ — \*Source:.*$/, ''), whole: true } : { line, key: `**${scrub(l.label)}**` };
+      return plugin.dedupe === 'line' || seen.get(l.label) > 1 ? { line, key: line.replace(/ — \*Source:.*$/, ''), whole: true } : { line, key: `**${scrub(l.label)}**` };
     }));
   }
   return out;
@@ -163,7 +166,7 @@ function dumpRecords(inRange, want = () => true) {
     const byThread = new Map();
     for (const r of readRecords(p, ctx)) {
       const mode = dumpMode(p, r);
-      if (!mode) continue;
+      if (!mode || r.shadowed) continue;   // shadowed: another record has this one, more fully
       const ms = msOf(r);
       if (!inRange(ms)) continue;
       const t = r.thread || p.name || p.id;

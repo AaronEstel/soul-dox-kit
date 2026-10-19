@@ -231,7 +231,7 @@ function loadedPlugins(rel) {
     if (!hit || hit.sig !== filesSig(ctx.RAW, hit.files)) {
       try {
         const records = readRecords(p, ctx);
-        const files = [...new Set(records.map((r) => r.ref.file))];
+        const files = [...new Set(records.flatMap((r) => [r.ref.file, ...(r.ref.also || [])]))];
         hit = { records, files, sig: filesSig(ctx.RAW, files) };
         pluginRecords.set(p.id, hit);
       } catch { continue; }
@@ -246,7 +246,8 @@ adapters.push({
   run(i, { date, label }) {
     const file = `_raw/${i.rel}`;
     const { p, ctx, records } = loadedPlugins(i.rel).find((x) => x.files.includes(file));
-    const day = records.filter((r) => r.ref.file === file && onDate(Number.isFinite(r.time) ? new Date(r.time) : anyDate(r.day), date));
+    // records from this file, or that say they belong with it (ref.also), less those another record has more fully
+    const day = records.filter((r) => (r.ref.file === file || (r.ref.also || []).includes(file)) && !r.shadowed && onDate(Number.isFinite(r.time) ? new Date(r.time) : anyDate(r.day), date));
     // what a record would say as a timeline line, for records with no text of their own (activity)
     const line = (r) => { try { return (p.lines ? p.lines([r], ctx) : [])[0] || null; } catch { return null; } };
     const shown = day.map((r) => ({ r, l: line(r) }));
@@ -267,7 +268,7 @@ adapters.push({
         meta,
       };
     });
-    const title = narrowed.length && threads.size === 1 ? [...threads][0] : narrowed.length ? want : p.name || p.id;
+    const title = threads.size === 1 ? [...threads][0] : narrowed.length ? want : p.name || p.id;
     return { title, note: `${out.length} ${out.length === 1 ? 'record' : 'records'} that day`, records: out };
   },
 });

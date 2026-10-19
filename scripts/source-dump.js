@@ -22,7 +22,6 @@ const fs   = require('fs');
 const path = require('path');
 const { dumpRecords } = require('./lib/plugins');
 const { loadClaudeCode } = require('./lib/claude-code');
-const { loadDiscordFull, discordNames, selectMessages, authorName, render, logTitle } = require('./lib/discord-full');
 const { DATA } = require('./lib/paths');
 const config = require('./lib/config');
 
@@ -243,65 +242,7 @@ if (want('instagram')) {
   }
 }
 
-// ── Discord ──
-// The official export holds only the owner's own messages. Where a DiscordChatExporter log exists
-// (scripts/export-discord-media.js), use it instead: DMs in full, group channels around the owner's
-// own messages. Periods after the log's export date fall back to the official export.
-if (want('discord')) {
-  const dDir = path.join(RAW, 'discord/extracted/Messages');
-  const index = fs.existsSync(path.join(dDir, 'index.json')) ? readJson(path.join(dDir, 'index.json')) : {};
-  const full = loadDiscordFull(RAW);
-  const dNames = discordNames(path.join(DATA, 'meta/aliases.json'));
-  const used = new Set();
-  // A log covers the period if it was exported after the period ended, or if it runs at least
-  // as late as the official export does for that channel (so the month the export stops in
-  // still gets both sides).
-  const officialEnd = id => {
-    const mf = path.join(dDir, `c${id}`, 'messages.json');
-    if (!fs.existsSync(mf)) return 0;
-    return Math.max(0, ...readJson(mf).map(m => Date.parse(m.Timestamp.replace(' ', 'T') + 'Z') || 0));
-  };
-  const covers = log => {
-    const last = Date.parse(log.exportedAt || log.messages.at(-1)?.timestamp || 0);
-    return last >= end || last >= officialEnd(String(log.channel.id));
-  };
-  const pushFull = log => {
-    const msgs = selectMessages(log, inRange);
-    if (!msgs.length) return;
-    threads.push({
-      title: `Discord: ${logTitle(log, dNames)} (full log, ${msgs.length} messages)`,
-      msgs: msgs.map(({ m, ms }) => {
-        const { day, time } = stamp(ms);
-        return { ms, line: `${day} ${time} ${authorName(m, dNames)}: ${render(m)}` };
-      }),
-    });
-  };
-  for (const [id, log] of full) {
-    if (!covers(log)) continue;
-    used.add(id);
-    pushFull(log);
-  }
-  for (const c of fs.existsSync(dDir) ? fs.readdirSync(dDir) : []) {
-    const mf = path.join(dDir, c, 'messages.json');
-    if (!fs.existsSync(mf)) continue;
-    const id = c.replace(/^c/, '');
-    if (used.has(id)) continue; // the full log already printed both sides
-    let name = index[id];
-    if (!name) {
-      const ch = fs.existsSync(path.join(dDir, c, 'channel.json')) ? readJson(path.join(dDir, c, 'channel.json')) : {};
-      name = ch.guild ? `#${ch.name} in ${ch.guild.name}` : `DM ${id}`;
-    }
-    const msgs = readJson(mf).map(m => ({ ...m, ms: Date.parse(m.Timestamp.replace(' ', 'T') + 'Z') })).filter(m => inRange(m.ms));
-    if (!msgs.length) continue;
-    threads.push({
-      title: `Discord: ${name} (${c})`,
-      msgs: msgs.map(m => {
-        const { day, time } = stamp(m.ms);
-        return { ms: m.ms, line: `${day} ${time} ${config.owner.name}: ${m.Contents || ''}${m.Attachments ? ' [attachment]' : ''}` };
-      }),
-    });
-  }
-}
+// ── Discord: sources/discord.js (printed with the plugins below) ──
 
 // ── Source plugins (sources/*.js; docs/plugins.md): dump: 'thread' as conversations (Telegram), 'posts' as entries ──
 {

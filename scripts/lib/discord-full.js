@@ -88,4 +88,4 @@ function logTitle(log, names) {
   return `#${log.channel?.name || '?'} in ${log.guild?.name || '?'}`;
 }
 
-module.exports = { loadDiscordFull, discordNames, selectMessages, authorName, render, logTitle, isDm };
+module.exports = { loadDiscordFull, discordNames, selectMessages, authorName, render, logTitle, isDm, isSelf };
