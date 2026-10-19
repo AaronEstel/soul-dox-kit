@@ -128,7 +128,8 @@ function meta(html, ...names) {
 
 // HTML -> { title, site, description, published, excerpt }
 function readPage(html) {
-  const head = html.slice(0, 300000);
+  // the title and meta tags, after any inline scripts (YouTube puts over 300 KB of them first)
+  const head = html.replace(/<script\b[\s\S]*?<\/script>/gi, ' ').slice(0, 300000);
   const title = meta(head, 'og:title', 'twitter:title') || squash((head.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '') || null;
   const description = meta(head, 'og:description', 'description', 'twitter:description');
   const site = meta(head, 'og:site_name', 'application-name');
