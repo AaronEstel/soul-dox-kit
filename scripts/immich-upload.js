@@ -34,7 +34,7 @@ const API_KEY = process.env.IMMICH_API_KEY || '';
 const ROOT = DATA;
 // "_raw/…" for a file under _raw/ (which, from a worktree, is the main checkout's)
 const relOf = (f) => `_raw/${path.relative(RAW, f).replace(/\\/g, '/')}`;
-const MAP_PATH = path.join(ROOT, 'meta/immich-map.json');
+const MAP_PATH = path.join(path.dirname(RAW), 'meta/immich-map.json');   // gitignored: beside _raw/ in the main checkout
 
 const args = process.argv.slice(2).filter(a => !a.startsWith('--'));
 const flags = process.argv.slice(2).filter(a => a.startsWith('--'));

@@ -40,7 +40,7 @@ const API_KEY    = process.env.IMMICH_API_KEY || '';
 if (!IMMICH_URL || !API_KEY) { console.error('Missing IMMICH_URL or IMMICH_API_KEY'); process.exit(1); }
 
 const ROOT       = DATA;
-const MAP_FILE   = path.join(ROOT, 'meta/immich-map.json');
+const MAP_FILE   = path.join(path.dirname(RAW), 'meta/immich-map.json');   // gitignored: beside _raw/ in the main checkout
 const CACHE_FILE = path.join(RAW, 'caption-cache.json');
 
 const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif', '.heic', '.tiff', '.bmp']);
