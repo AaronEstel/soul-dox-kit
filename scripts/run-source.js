@@ -21,6 +21,9 @@ function run(id, { dry = false, check = false, records = false } = {}) {
   const byDay = render(p, rs, ctx);
   const res = write(byDay, { dry: dry || check });
   const lines = [...byDay.values()].reduce((n, xs) => n + xs.length, 0);
+  // anything else the plugin keeps besides day lines (Keep's long notes as memory documents)
+  const extra = p.finish && !dry && !check ? p.finish(rs, ctx) : null;
+  if (extra) console.log(`${p.name || id}: ${extra}`);
   if (dry) for (const l of res.fresh) console.log(l.slice(0, 240));
   if (check && res.added) { console.log('not yet in the timeline:'); for (const l of res.fresh.slice(0, 20)) console.log(`  ${l.slice(0, 200)}`); }
   console.log(`${p.name || id}: ${rs.length} records → ${lines} lines over ${byDay.size} days; ${res.present} already there, ${res.added} ${dry || check ? 'would be ' : ''}added (${res.created} new day files) in ${Date.now() - t0} ms`);

@@ -74,101 +74,9 @@ function add(ms, line) {
   (byDay[day] ||= []).push({ ms, line: `[${time}] ${line}` });
 }
 
-// ── Facebook posts, notes and comments: sources/facebook-posts.js, sources/facebook-comments.js (printed with the plugins below) ──
-
-// ── Messenger: sources/messenger.js and sources/messenger-e2ee.js (printed with the plugins below) ──
-
-// ── Twitter: sources/twitter.js (printed with the plugins below) ──
-
-// ── Reddit (every account folder: comments, posts, private messages) ──
-function parseCsv(text) {
-  const rows = [];
-  let row = [], field = '', q = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (q) {
-      if (c === '"' && text[i + 1] === '"') { field += '"'; i++; }
-      else if (c === '"') q = false;
-      else field += c;
-    } else if (c === '"') q = true;
-    else if (c === ',') { row.push(field); field = ''; }
-    else if (c === '\n' || c === '\r') {
-      if (c === '\r' && text[i + 1] === '\n') i++;
-      row.push(field); rows.push(row); row = []; field = '';
-    } else field += c;
-  }
-  if (field || row.length) { row.push(field); rows.push(row); }
-  const [head, ...body] = rows;
-  return body.filter(r => r.length > 1).map(r => Object.fromEntries(head.map((h, i) => [h, r[i] || ''])));
-}
-if (want('reddit')) {
-  const rdDir = path.join(RAW, 'reddit');
-  for (const acct of fs.existsSync(rdDir) ? fs.readdirSync(rdDir) : []) {
-    const dir = path.join(rdDir, acct);
-    if (!fs.statSync(dir).isDirectory()) continue;
-    const read = f => fs.existsSync(path.join(dir, f)) ? parseCsv(fs.readFileSync(path.join(dir, f), 'utf8')) : [];
-    for (const c of read('comments.csv')) {
-      const ms = Date.parse(c.date.replace(' UTC', 'Z').replace(' ', 'T'));
-      if (inRange(ms)) add(ms, `Reddit u/${acct} comment r/${c.subreddit}: ${c.body}`);
-    }
-    for (const p of read('posts.csv')) {
-      const ms = Date.parse(p.date.replace(' UTC', 'Z').replace(' ', 'T'));
-      if (inRange(ms)) add(ms, `Reddit u/${acct} post r/${p.subreddit}: "${p.title}" ${p.body || p.url}`);
-    }
-    const msgs = read('messages_archive.csv').map(m => ({ ...m, ms: Date.parse(m.date.replace(' UTC', 'Z').replace(' ', 'T')) }))
-      .filter(m => inRange(m.ms));
-    const byThread = {};
-    for (const m of msgs) (byThread[m.thread_id || m.subject] ||= []).push(m);
-    for (const [tid, ms] of Object.entries(byThread)) {
-      threads.push({
-        title: `Reddit PM u/${acct}: ${ms[0].subject} (${tid})`,
-        msgs: ms.map(m => { const { day, time } = stamp(m.ms); return { ms: m.ms, line: `${day} ${time} ${m.from} → ${m.to}: ${m.body}` }; }),
-      });
-    }
-  }
-}
-
-// ── Google Chat / Hangouts (Takeout) ──
-const TAKEOUT = path.join(RAW, 'google/extracted/Takeout');
-if (want('gchat')) {
-  const gDir = path.join(TAKEOUT, 'Google Chat/Groups');
-  // "Wednesday, November 27, 2013 at 12:19:03 AM UTC" → ms
-  const parseGDate = s => Date.parse((s || '').replace(/^\w+, /, '').replace(' at ', ' '));
-  for (const g of fs.existsSync(gDir) ? fs.readdirSync(gDir) : []) {
-    const mf = path.join(gDir, g, 'messages.json');
-    if (!fs.existsSync(mf)) continue;
-    const info = fs.existsSync(path.join(gDir, g, 'group_info.json')) ? readJson(path.join(gDir, g, 'group_info.json')) : {};
-    const name = info.name || (info.members || []).map(m => m.name).filter(n => !config.owner.displayNames.includes(n)).join(', ') || g;
-    const msgs = (readJson(mf).messages || []).map(m => ({ ...m, ms: parseGDate(m.created_date) })).filter(m => inRange(m.ms));
-    if (!msgs.length) continue;
-    threads.push({
-      title: `Google Chat: ${name} (${g})`,
-      msgs: msgs.map(m => {
-        const { day, time } = stamp(m.ms);
-        const att = m.attached_files?.length ? ` [${m.attached_files.length} file]` : '';
-        return { ms: m.ms, line: `${day} ${time} ${m.creator?.name || '?'}: ${m.text || ''}${att}` };
-      }),
-    });
-  }
-}
-
-// ── Google Keep (Takeout) ──
-if (want('keep')) {
-  const kDir = path.join(TAKEOUT, 'Keep');
-  for (const f of fs.existsSync(kDir) ? fs.readdirSync(kDir).filter(f => f.endsWith('.json')) : []) {
-    const n = readJson(path.join(kDir, f));
-    const ms = Math.floor((n.createdTimestampUsec || n.userEditedTimestampUsec || 0) / 1000);
-    if (!inRange(ms)) continue;
-    const list = (n.listContent || []).map(i => `${i.isChecked ? '[x]' : '[ ]'} ${i.text}`).join('\n');
-    add(ms, `Keep note "${n.title || ''}":\n${[n.textContent, list].filter(Boolean).join('\n')}`);
-  }
-}
-
-// ── Instagram: sources/instagram.js (printed with the plugins below) ──
-
-// ── Discord: sources/discord.js (printed with the plugins below) ──
-
-// ── Source plugins (sources/*.js; docs/plugins.md): dump: 'thread' as conversations (Telegram), 'posts' as entries ──
+// ── Source plugins (sources/*.js; docs/plugins.md): dump: 'thread' as conversations, 'posts' as entries. Most
+//    sources are here now (Messenger, Twitter, Discord, Instagram, Facebook, Reddit, Google Chat, Keep, Roam,
+//    texts and calls, Telegram); the blocks below are the ones not yet ported. ──
 {
   const { threads: pt, posts } = dumpRecords(inRange, want);
   for (const t of pt) {
@@ -201,18 +109,6 @@ if (want('claude-code')) {
         return { ms: p.ms, line: `${day} ${time} ${config.owner.name}${title ? ` ("${title}")` : ''}: ${text}` };
       }),
     });
-  }
-}
-
-// ── Roam Research daily pages ("Month Dth, YYYY.md"; topic pages are read by following links) ──
-if (want('roam')) {
-  const rDir = path.join(RAW, 'Roam Research/extracted');
-  for (const f of fs.existsSync(rDir) ? fs.readdirSync(rDir) : []) {
-    const m = f.match(/^(\w+) (\d+)(?:st|nd|rd|th), (\d{4})\.md$/);
-    if (!m) continue;
-    const ms = Date.parse(`${m[1]} ${m[2]}, ${m[3]} 12:00:00 GMT-0500`);
-    if (!inRange(ms)) continue;
-    add(ms, `Roam daily page (${m[1]} ${m[2]}, ${m[3]}):\n${fs.readFileSync(path.join(rDir, f), 'utf8').trim()}`);
   }
 }
 
@@ -261,32 +157,6 @@ if (want('journals')) {
   for (const j of loadJournals(RAW)) {
     const ms = Date.parse(`${j.date}T12:00:00-05:00`);
     if (inRange(ms)) add(ms, `${j.title} (date only; ${j.source}):\n${j.text}`);
-  }
-}
-
-// ── Text messages from an LG feature phone (see lib/lg-sms.js) and texts and calls
-//    from the moto g 5G (2022) (Feb 2018 – Nov 2025; see lib/android-sms.js; short codes left out) ──
-if (want('texts')) {
-  const { loadLgTexts } = require('./lib/lg-sms');
-  const { loadAndroidTexts, loadAndroidCalls } = require('./lib/android-sms');
-  const { maskPII } = require('./lib/pii');
-  const { redactDeadnames } = require('./redact-deadname');
-  for (const t of loadLgTexts(RAW)) {
-    if (!inRange(t.ms)) continue;
-    const who = t.people.join(' and ');
-    add(t.ms, redactDeadnames(maskPII(`Text ${t.sent ? `to ${who}` : `from ${who}`}: ${t.text || '(empty)'}`)));
-  }
-  for (const t of loadAndroidTexts(RAW)) {
-    if (!inRange(t.ms) || t.people.every(p => p === 'a short code')) continue;
-    const group = t.people.length > 1 ? ` (group: ${t.people.join(', ')})` : '';
-    const att = t.attachments.length ? ` [${t.attachments.join(', ')}]` : '';
-    const head = t.sent ? `Text to ${t.people.join(', ') || config.owner.name}` : `Text from ${t.from}${group}`;
-    add(t.ms, redactDeadnames(maskPII(`${head}: ${t.text || '(no text)'}${att}`)));
-  }
-  for (const c of loadAndroidCalls(RAW)) {
-    if (!inRange(c.ms) || c.type === 'blocked') continue;
-    const len = c.seconds ? `, ${c.seconds < 60 ? `${c.seconds} s` : `${Math.round(c.seconds / 60)} min`}` : '';
-    add(c.ms, redactDeadnames(maskPII(`Call with ${c.person} (${c.type}${len})`)));
   }
 }
 

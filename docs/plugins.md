@@ -37,6 +37,10 @@ module.exports = {
                                        // entries that stand alone (posts, notes, reviews); false prints nothing;
                                        // or by kind: { message: 'thread', post: 'posts' }
   family: 'example',                   // optional: another --only name that includes it (messenger-e2ee: 'messenger')
+  maskDump: false,                     // true: mask identifiers in what source-dump.js prints too (phone texts)
+
+  // Optional: anything the source keeps besides day lines, after a real run (Keep saves long notes to memory/)
+  finish(records, ctx) { return 'a one-line report, or null'; },
 };
 ```
 
@@ -83,13 +87,16 @@ The timeline has one Markdown line per thing worth a glance:
 
 `lines(records)` gets one day's records (days are UTC) and returns `{ label, text, ref, time?, aside?, after? }`
 objects: the bold label, what follows it, the source to cite, an optional time shown as `[HH:MM]`, and text placed
-right after the label, in parentheses (`aside`: `**Twitter DM @me** (with Sam): 3 messages`) or as is (`after`). Conversations usually get one
+right after the label, in parentheses (`aside`: `**Twitter DM @me** (with Sam): 3 messages`) or as is (`after`).
+A line may also list `seenAs`: other text that, found in the day file, means the line is already there (the start
+of a note whose end rollups rewrite, or the same minute's line under a contact's old name). Conversations usually get one
 line per thread per day; activity (searches, achievements, plays) usually gets one line per kind per day.
 
 **Keep labels stable.** Rollups add a summary after a line's label, and later runs recognize the line by its label
 (`dedupe: 'label'`) or by its whole text (`dedupe: 'line'`, for sources with several same-labeled lines a day; a
 label that comes twice in one day is matched by its whole line either way). Whole-line matching tolerates the
-bracketed pronoun corrections rollups make (`[they]`).
+bracketed pronoun corrections rollups make (`[they]`). `dedupe: 'file'` leaves alone a day that already cites the
+line's source file, for sources whose lines rollups rewrite whole.
 Changing a label's wording after a source has been written makes duplicates.
 
 ## In the viewer

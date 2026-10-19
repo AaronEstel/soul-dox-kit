@@ -25,7 +25,7 @@ function aliasNames() {
 function context() {
   const names = aliasNames();
   return {
-    RAW, DATA, config,
+    RAW, DATA, config, scrub,
     rel: (p) => `_raw/${path.relative(RAW, p).replace(/\\/g, '/')}`,
     aliases: {
       name: (platform, handle) => (names.get(`${String(platform).toLowerCase()}|${String(handle).trim().toLowerCase()}`) || {}).name || null,
@@ -92,8 +92,9 @@ function render(plugin, records, ctx = context()) {
     out.set(day, lines.map((l) => {
       const line = scrub(format(l));
       // 'file': a day that already cites the line's source file has had its lines, however edited since
-      if (plugin.dedupe === 'file') return { line, key: line.replace(/ — \*Source:.*$/, ''), cites: `*Source: ${l.ref.file}*` };
-      return plugin.dedupe === 'line' || seen.get(l.label) > 1 ?{ line, key: line.replace(/ — \*Source:.*$/, ''), whole: true } : { line, key: `**${scrub(l.label)}**` };
+      const also = (l.seenAs || []).map(scrub);   // other text that, already in the day file, means this line is too
+      if (plugin.dedupe === 'file') return { line, key: line.replace(/ — \*Source:.*$/, ''), cites: `*Source: ${l.ref.file}*`, also };
+      return plugin.dedupe === 'line' || seen.get(l.label) > 1 ? { line, key: line.replace(/ — \*Source:.*$/, ''), whole: true, also } : { line, key: `**${scrub(l.label)}**`, also };
     }));
   }
   return out;
@@ -111,7 +112,7 @@ function write(byDay, { dry = false } = {}) {
     let corrected = null;
     const fixed = (key) => (corrected ||= existing ? correctedEntries(existing) : []).some((re) => re.test(unS(key)));
     const todo = lines.filter((l) => {
-      if ((existing && (existing.includes(l.key) || (l.cites && existing.includes(l.cites)))) || seen.has(l.key) || (l.whole && fixed(l.key))) { present++; return false; }
+      if ((existing && (existing.includes(l.key) || (l.cites && existing.includes(l.cites)) || (l.also || []).some((a) => existing.includes(a)))) || seen.has(l.key) || (l.whole && fixed(l.key))) { present++; return false; }
       seen.add(l.key);
       return true;
     }).map((l) => l.line);
@@ -172,8 +173,13 @@ function dumpRecords(inRange, want = () => true) {
       const ms = msOf(r);
       if (!inRange(ms)) continue;
       const t = r.thread || p.name || p.id;
-      if (mode === 'posts') { const body = recordText(r); posts.push({ ms, text: `${t}${r.author ? ` (${r.author})` : ''}:${body.startsWith('\n') ? '' : ' '}${body}` }); continue; }
-      (byThread.get(t) || byThread.set(t, []).get(t)).push({ ms, author: r.author || '?', text: recordText(r) });
+      const show = p.maskDump ? scrub : (s) => s;   // maskDump: the source is full of identifiers (phone texts)
+      if (mode === 'posts') {
+        const body = recordText(r), head = `${t}${r.author ? ` (${r.author})` : ''}`;
+        posts.push({ ms, text: show(body ? `${head}:${body.startsWith('\n') ? '' : ' '}${body}` : head) });
+        continue;
+      }
+      (byThread.get(t) || byThread.set(t, []).get(t)).push({ ms, author: r.author || '?', text: show(recordText(r)) });
     }
     for (const [title, msgs] of byThread) threads.push({ title, msgs });
   }
