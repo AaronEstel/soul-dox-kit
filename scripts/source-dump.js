@@ -22,7 +22,7 @@ const fs   = require('fs');
 const path = require('path');
 const { twitterNames } = require('./lib/twitter-names');
 const { loadTwitterContext, pointsAt, likedMentions, stripMentions } = require('./lib/twitter-context');
-const { loadTelegram } = require('./lib/telegram');
+const { dumpThreads } = require('./lib/plugins');
 const { loadE2ee } = require('./lib/messenger-e2ee');
 const { loadClaudeCode } = require('./lib/claude-code');
 const { loadDiscordFull, discordNames, selectMessages, authorName, render, logTitle } = require('./lib/discord-full');
@@ -397,19 +397,15 @@ if (want('discord')) {
   }
 }
 
-// ── Telegram ──
-if (want('telegram')) {
-  for (const c of loadTelegram(RAW)) {
-    const msgs = c.messages.filter(m => inRange(m.ms));
-    if (!msgs.length) continue;
-    threads.push({
-      title: `Telegram: ${c.name}`,
-      msgs: msgs.map(m => {
-        const { day, time } = stamp(m.ms);
-        return { ms: m.ms, line: `${day} ${time} ${m.from}: ${m.text}` };
-      }),
-    });
-  }
+// ── Source plugins with dump: 'thread' (sources/*.js; docs/plugins.md), Telegram among them ──
+for (const t of dumpThreads(inRange, want)) {
+  threads.push({
+    title: t.title,
+    msgs: t.msgs.map(m => {
+      const { day, time } = stamp(m.ms);
+      return { ms: m.ms, line: `${day} ${time} ${m.author}: ${m.text}` };
+    }),
+  });
 }
 
 // ── Claude Code: what the owner typed in each project's sessions (saved by parse-claude-code.js) ──

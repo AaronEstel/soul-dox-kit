@@ -6,7 +6,8 @@ idempotent, so re-running after a fresh export only adds what's new. Exports tak
 weeks to arrive, so request everything early, and keep a row per source in `meta/sources.md`.
 
 Platforms change their export formats. When a parser chokes on a new layout, the fix usually belongs in the parser
-(and it's worth upstreaming to the kit).
+(and it's worth upstreaming to the kit). For a source that isn't listed, write a plugin
+([plugins.md](plugins.md)); `node <kit>/scripts/run-source.js` lists the ones it has and which exports it found.
 
 ## Social and messaging
 
@@ -18,7 +19,7 @@ Platforms change their export formats. When a parser chokes on a new layout, the
 | Twitter / X | Settings → Your account → Download an archive of your data | `_raw/twitter/<one folder per archive>/` | `parse-twitter.js`, `parse-grok.js` | Each account's handle comes from its `data/account.js`; list alts in `owner.handles.twitterAlts`. `fetch-twitter-context.js` fetches the tweets you replied to, which the archive leaves out. |
 | Bluesky | Settings → Account → Export my data (a `repo.car`) | `_raw/bluesky/repo.car` | `parse-bluesky.js`, `resolve-bluesky-dids.js` | Needs `npm install` in the kit (`@ipld/car`, `cbor-x`). |
 | Discord | User Settings → Data & Privacy → Request all of my data | `_raw/discord/extracted/` | `parse-discord.js`, `parse-discord-games.js` | The package holds only your own messages. For both sides of DMs, export them with DiscordChatExporter (`export-discord-media.js` explains the layout). |
-| Telegram | Telegram Desktop → Settings → Advanced → Export Telegram data, "Machine-readable JSON" | `_raw/telegram/result.json` | `parse-telegram.js` | |
+| Telegram | Telegram Desktop → Settings → Advanced → Export Telegram data, "Machine-readable JSON" | `_raw/telegram/result.json` | `run-source.js telegram` (plugin `sources/telegram.js`) | |
 | Reddit | reddit.com/settings/data-request | `_raw/reddit/<account>/` | `parse-reddit.js` | List each account in `reddit.accounts`. |
 | TikTok | Settings → Account → Download your data, JSON | `_raw/tiktok/extracted/user_data_tiktok.json` | `parse-tiktok.js` | |
 | Tumblr, Mastodon | Blog settings → Export / Preferences → Import and export | | | No parser yet. |
@@ -52,7 +53,7 @@ Request everything at takeout.google.com (choose .zip, 50 GB parts). Unzip all p
 | Netflix | Account → Profile → Viewing activity → Download all | `_raw/netflix/NetflixViewingHistory.csv` | `parse-netflix.js` |
 | Amazon (orders, Prime Video, Kindle, Audible, Alexa) | amazon.com/hz/privacy-central/data-requests/preview.html, "Request All Your Data" | `_raw/amazon/extracted/` | `parse-amazon.js`, `parse-kindle.js`, `parse-alexa.js` |
 | Patreon | Settings → Privacy → Download your data | `_raw/Patreon/extracted/` | `parse-patreon.js` |
-| Steam | No export: save store.steampowered.com/account/history, help.steampowered.com/en/accountdata and your community pages (see the script's header), or use `fetch-steam-api.js` | `_raw/steam/` | `parse-steam.js` |
+| Steam | No export: save store.steampowered.com/account/history, help.steampowered.com/en/accountdata and your community pages (see `sources/steam.js`), or use `fetch-steam-api.js` | `_raw/steam/` | `run-source.js steam` (plugin `sources/steam.js`) |
 | Xbox | Microsoft's privacy export has no achievements; the script header describes pulling them from xbox.com. `fetch-openxbl.js` fills gaps. | `_raw/xbox/xbox-profile.json` | `parse-xbox.js` |
 | Microsoft (Xbox and Windows app usage, Edge) | account.microsoft.com/privacy → Download your data | `_raw/microsoft/extracted/` | `parse-microsoft.js` |
 | Epic Games (Fortnite, the Epic Games Store) | epicgames.com → Account → Download account information (an email link, then a code to open the PDF); arrives in a few days. Receipts come from the Gmail export | `_raw/epic/extracted/` (the unzipped PDFs) | `parse-epic.js` (account created, games first launched, linked accounts, Fortnite seasons; items claimed and bought from "Your Epic Games Receipt" emails). Needs `pdftotext` |

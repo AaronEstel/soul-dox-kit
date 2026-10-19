@@ -14,6 +14,10 @@
 
 ## Parser conventions
 
+New sources are written as plugins: a file in `sources/` that reads an export into standard records, which
+`scripts/run-source.js` turns into lines with everything below handled for it. See [plugins.md](plugins.md).
+Telegram and Steam are plugins so far; the older `parse-*.js` scripts follow the same rules by hand.
+
 - **Run from the data repo.** `scripts/lib/paths.js` finds it (the nearest folder with `soul-dox.config.js` at or
   above the current one, else `SOULDOX_DATA`), and `_raw/` and the search index (also from a worktree, whose
   `_raw/` and `.souldox-index/` live in the main checkout).

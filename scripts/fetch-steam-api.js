@@ -2,7 +2,7 @@
 // Steam Web API extras the browser scrape couldn't get: the friends list with "friends since" dates,
 // friends' current display names, and the account's creation date.
 // Needs STEAM_API_KEY in .env and the SteamID64 in _raw/steam/steam-id.txt.
-// Writes _raw/steam/steam-api.json; parse-steam.js turns it into daily lines.
+// Writes _raw/steam/steam-api.json; sources/steam.js turns it into daily lines.
 
 const fs = require('fs');
 const path = require('path');

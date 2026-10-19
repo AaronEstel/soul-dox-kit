@@ -72,7 +72,8 @@ shows them under the link.
 ## How it fits together
 
 See [docs/architecture.md](docs/architecture.md): the parsers' line format and dedupe, identifier masking,
-former-name redaction, alias resolution, staleness tracking, and how the agent's rollups work.
+former-name redaction, alias resolution, staleness tracking, and how the agent's rollups work. To add a source
+of your own, write a plugin: [docs/plugins.md](docs/plugins.md).
 
 ## Privacy
 
