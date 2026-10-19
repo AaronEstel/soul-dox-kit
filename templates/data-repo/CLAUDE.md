@@ -6,6 +6,8 @@ The tools that build it live in a separate repo, soul-dox-kit, at `{{KIT}}`. Run
 
 **Search.** The `soul-dox` MCP server (`.mcp.json`) gives `search_archive` (meaning + keyword search over the timeline, summaries, dossiers and memory docs, with date and kind filters) and `read_archive`; from a shell, `node {{KIT}}/scripts/search-archive.js "question"`. Use it to find earlier mentions of a person, place or topic before writing a summary or dossier. Build the index once with `node {{KIT}}/scripts/build-index.js --messages` (it downloads a small embedding model the first time; `--messages` adds the full text of conversations and posts). Refresh it after a rollup or dossier pass with `build-index.js --quick` (markdown only) and after adding a source with `build-index.js`; it only embeds what changed.
 
+**Links.** `node {{KIT}}/scripts/fetch-links.js` saves what each link in the archive pointed to into `links/` (title, description, the start of the page; the Wayback Machine's copy when it's gone). `source-dump.js` prints that after each link. Run it after adding a source, then rebuild the index. In summaries, say what a shared link was about rather than pasting the URL.
+
 ## Project Goals
 1. Build a day-by-day timeline of {{OWNER}}'s life, rolled up into monthly and yearly summaries
 2. Maintain dossiers on the people in it

@@ -17,7 +17,7 @@ function createMeaning(ROOT, { log }) {
   function hrefFor(r) {
     let m;
     if ((m = r.file.match(/^timeline\/daily\/(\d{4}-\d{2}-\d{2})\.md$/))) {
-      if (r.kind !== 'message' || exists(r.file)) return `#/d/${m[1]}`;
+      if ((r.kind !== 'message' && r.kind !== 'link') || exists(r.file)) return `#/d/${m[1]}`;
       const next = new Date(Date.parse(`${m[1]}T12:00:00Z`) + 864e5).toISOString().slice(0, 10);
       return exists(`timeline/daily/${next}.md`) ? `#/d/${next}` : `#/m/${m[1].slice(0, 7)}`;
     }

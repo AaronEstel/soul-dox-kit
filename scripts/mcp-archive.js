@@ -24,7 +24,7 @@ const { openIndex, search } = require('./lib/search');
 
 const OWNER = config.owner.name || 'the owner';
 const READABLE = ['timeline', 'people', 'memory', 'life'];
-const KINDS = ['day', 'activity', 'month', 'year', 'person', 'memory', 'life', 'message'];
+const KINDS = ['day', 'activity', 'month', 'year', 'person', 'memory', 'life', 'message', 'link'];
 const META = path.join(INDEX, 'meta.json');
 const hasMessages = (() => { try { return JSON.parse(fs.readFileSync(META, 'utf8')).messages; } catch { return false; } })();
 
@@ -46,7 +46,7 @@ const TOOLS = [
         limit: { type: 'integer', minimum: 1, maximum: 30, default: 8, description: 'How many passages to return' },
         from: { type: 'string', description: 'Only passages on or after this date: YYYY, YYYY-MM or YYYY-MM-DD' },
         to: { type: 'string', description: 'Only passages on or before this date: YYYY, YYYY-MM or YYYY-MM-DD' },
-        kinds: { type: 'array', items: { type: 'string', enum: KINDS }, description: 'Only these kinds: day (daily timeline), activity (the daily files\' logs of searches, pages, plays and watches), month/year (summaries), person (dossiers), memory, life, message (raw messages and posts)' },
+        kinds: { type: 'array', items: { type: 'string', enum: KINDS }, description: 'Only these kinds: day (daily timeline), activity (the daily files\' logs of searches, pages, plays and watches), month/year (summaries), person (dossiers), memory, life, message (raw messages and posts), link (what a shared link pointed to: title, description and the start of the page)' },
       },
       required: ['query'],
     },

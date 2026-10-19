@@ -254,6 +254,9 @@ table.plain th button { background: none; border: none; padding: 0; min-height: 
 .hit .s { color: var(--ink-2); font-size: 13.5px; margin-top: 2px; }
 mark { background: rgba(237,161,0,.35); color: inherit; padding: 0 1px; border-radius: 2px; }
 .chips.modes { margin-bottom: 10px; }
+.lp { display: block; font-size: 12.5px; line-height: 1.4; color: var(--ink-2); margin: 2px 0 4px; overflow-wrap: anywhere; }
+.lp b { font-weight: 600; color: var(--ink); }
+.lp .gone { color: var(--muted); font-style: italic; }
 .hit .s.pre { white-space: pre-line; overflow-wrap: anywhere; }
 .hit .s.clamp { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
 .hit .chip.more { margin-top: 4px; font-size: 12px; padding: 1px 9px; }

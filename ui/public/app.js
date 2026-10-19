@@ -235,6 +235,29 @@ function postprocess(el, { year = null, people = true, dates = true } = {}) {
   return el;
 }
 
+// Under each outside link, what it pointed to (saved by fetch-links.js): title, site, description, and for a page
+// that's gone, a link to the archived copy. Fills in after the page renders.
+async function decorateLinks(root) {
+  const as = [...root.querySelectorAll('a[href^="http"]')].filter((a) => !a.dataset.lp);
+  if (!as.length) return;
+  for (const a of as) a.dataset.lp = '1';   // claimed, so a second pass over the same page skips them
+  let info;
+  try { info = await post('/api/links', { urls: [...new Set(as.map((a) => a.href))].slice(0, 500) }); } catch { return; }
+  const cut = (s, n) => (s && s.length > n ? `${s.slice(0, n).replace(/\s+\S*$/, '')}…` : s);
+  for (const a of as) {
+    const x = info[a.href];
+    if (!x) continue;
+    const ts = x.via && x.via.startsWith('wayback ') ? x.via.slice(8) : null;
+    a.after(h('span', { class: 'lp', title: x.excerpt || '' },
+      x.title ? h('b', null, cut(x.title, 140)) : null,
+      x.site ? h('span', { class: 'muted' }, ` · ${x.site}`) : null,
+      x.published ? h('span', { class: 'muted' }, ` · ${x.published}`) : null,
+      x.description ? ` — ${cut(x.description, 220)}` : null,
+      x.status !== 'live' ? h('span', { class: 'gone' }, ` · page ${x.status}`) : null,
+      ts ? [' · ', h('a', { href: `https://web.archive.org/web/${ts}/${x.url}`, target: '_blank', rel: 'noopener' }, 'archived copy')] : null));
+  }
+}
+
 // Walk text nodes, wrapping dates (that exist) and dossier names in links.
 function linkify(root, { dates, people }) {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
@@ -404,6 +427,7 @@ function hbars(items, { href = null, max = null, color = null } = {}) {
 function setView(...nodes) {
   const v = $('#view');
   replace(v, nodes);
+  decorateLinks(v);
   v.classList.remove('loading');
   window.scrollTo(0, 0);
   tip.hide();
@@ -628,6 +652,7 @@ async function viewDay(date) {
       return h('details', { class: 'fam', open: true }, h('summary', null, swatch(f, true), f, h('span', { class: 'n' }, groups.get(f).length), h('span', { class: 'caret' }, '›')), list);
     }));
     linkify(body, { dates: true, people: true });
+    decorateLinks(body);
     const hiddenN = fams.filter((f) => state.hidden.has(f)).reduce((a, f) => a + groups.get(f).length, 0);
     if (hiddenN) body.append(h('p', { class: 'muted small' }, `${hiddenN} events hidden by the filters above.`));
     if (!d.events.length) body.append(h('div', { class: 'empty' }, 'No events recorded.'));
@@ -870,8 +895,8 @@ async function viewSearch(params) {
       h('div', null, h('span', { class: 'k' }, x.kind), h('a', { class: 't', href: hrefFor(x) }, x.title), x.n > 1 ? h('span', { class: 'muted small' }, ` · ${x.n} matches`) : null),
       h('div', { class: 's' }, mark(x.snippet)))) : h('div', { class: 'empty' }, 'Nothing found.')));
 }
-const MEANING_KINDS = [['day', 'days'], ['month,year', 'summaries'], ['person', 'people'], ['memory,life', 'docs'], ['message', 'messages'], ['activity', 'activity logs']];
-const MEANING_LABEL = { day: 'day', activity: 'activity', month: 'month', year: 'year', person: 'person', memory: 'doc', life: 'doc', message: 'message' };
+const MEANING_KINDS = [['day', 'days'], ['month,year', 'summaries'], ['person', 'people'], ['memory,life', 'docs'], ['message', 'messages'], ['link', 'links'], ['activity', 'activity logs']];
+const MEANING_LABEL = { day: 'day', activity: 'activity', month: 'month', year: 'year', person: 'person', memory: 'doc', life: 'doc', message: 'message', link: 'link' };
 const MEANING_STOP = new Set('the and for with about when what where who why how did does was were have has had that this from into your you our are not but all any can could would should just also then than them they she her his him its'.split(' '));
 
 async function viewMeaning(q, params, modes) {

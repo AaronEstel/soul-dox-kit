@@ -171,6 +171,14 @@ if (want('messenger')) {
   }
 }
 
+// t.co short links -> where they point (the export lists them); attached photos and videos -> [media]
+function expandTco(text, t) {
+  let out = text || '';
+  for (const u of t.entities?.urls || []) if (u.url && u.expanded_url) out = out.split(u.url).join(u.expanded_url);
+  for (const m of [...(t.entities?.media || []), ...(t.extended_entities?.media || [])]) if (m.url) out = out.split(m.url).join('[media]');
+  return out.replace(/(\[media\]\s*)+/g, '[media] ').trim();
+}
+
 // ── Twitter ──
 if (want('twitter')) {
   const loadJS = f => JSON.parse(fs.readFileSync(f, 'utf8').replace(/^window\.[^\s]+ = /, ''));
@@ -195,7 +203,7 @@ if (want('twitter')) {
         const to = t.in_reply_to_screen_name ? ` (reply to @${t.in_reply_to_screen_name})` : '';
         const { reply, quotes } = pointsAt(t, acct.accountId);
         const context = [reply && shown(reply) && `\n    ↳ replying to ${shown(reply)}`, ...quotes.map((q) => shown(q) && `\n    ↳ quoting ${shown(q)}`)].filter(Boolean).join('');
-        add(ms, `Tweet @${handle}${to}: ${t.full_text}${context}`);
+        add(ms, `Tweet @${handle}${to}: ${expandTco(t.full_text, t)}${context}`);
       }
     }
     // replies and mentions he liked, on the day they were posted
@@ -210,7 +218,7 @@ if (want('twitter')) {
             const ms = Date.parse(m.createdAt);
             const { day, time } = stamp(ms);
             const who = m.senderId === acct.accountId ? `@${handle}` : names.nameOf(m.senderId) || 'unknown account';
-            return { ms, line: `${day} ${time} ${who}: ${m.text}` };
+            return { ms, line: `${day} ${time} ${who}: ${expandTco(m.text, { entities: { urls: (m.urls || []).map(u => ({ url: u.url, expanded_url: u.expanded })) } })}` };
           });
         if (msgs.length) threads.push({ title: `Twitter DM @${handle} with ${names.labelOf(c.conversationId)}`, msgs });
       }
@@ -510,12 +518,14 @@ if (want('texts')) {
   }
 }
 
-// ── Output ──
+// ── Output ── (links fetch-links.js has read get their title and description after them)
+const { loadStore: loadLinks, annotate } = require('./lib/links');
+const LINKS = loadLinks(DATA);
 for (const day of Object.keys(byDay).sort()) {
   console.log(`\n## ${day}`);
-  for (const { line } of byDay[day].sort((a, b) => a.ms - b.ms)) console.log(line);
+  for (const { line } of byDay[day].sort((a, b) => a.ms - b.ms)) console.log(annotate(line, LINKS));
 }
 for (const t of threads.sort((a, b) => a.msgs[0].ms - b.msgs[0].ms)) {
   console.log(`\n### ${t.title} — ${t.msgs.length} messages`);
-  for (const { line } of t.msgs.sort((a, b) => a.ms - b.ms)) console.log(line);
+  for (const { line } of t.msgs.sort((a, b) => a.ms - b.ms)) console.log(annotate(line, LINKS));
 }

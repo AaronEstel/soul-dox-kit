@@ -56,6 +56,19 @@ the same search, plus reading archive files, to MCP clients such as Claude Code 
 
 The index (`.souldox-index/` in the data repo) holds the archive's text, so it's gitignored like `_raw/`.
 
+## Links
+
+Links rot. `fetch-links.js` visits every link in the day files and in the messages and posts `source-dump.js`
+prints, and saves what each one was in the data repo's `links/`: title, site, description, publish date and the
+first 1,500 characters of the page. A page that's gone (or refuses the visit, or redirects to a home page) is
+taken from the Wayback Machine's copy closest to the day the link was first shared; YouTube videos are read
+through YouTube's oEmbed. It never visits links that might sign in or act (logins, resets, unsubscribes,
+confirmations, invites, tokens), private documents and shares, social-network posts and profiles, maps and house
+listings (they hold addresses), bare media files or local addresses. It's polite (one request per site at a time,
+the Wayback Machine slower still) and resumable; the first run over a big archive takes hours. `source-dump.js`
+then prints each link's title and description after it, the search index gets a passage per link, and the viewer
+shows them under the link.
+
 ## How it fits together
 
 See [docs/architecture.md](docs/architecture.md): the parsers' line format and dedupe, identifier masking,

@@ -126,6 +126,18 @@ const store = createStore(ROOT, { log });
 const sources = createSources(RAW, { dataDir: path.join(__dirname, 'data'), log, aliases: () => store.state.aliases });
 const meaning = createMeaning(ROOT, { log });
 
+// What links pointed to (links/, from scripts/fetch-links.js), reloaded when its files change
+const { loadStore: loadLinks, normalize: normalizeLink } = require('../scripts/lib/links');
+let linkCache = { at: 0, sig: null, map: new Map() };
+function linkStore() {
+  if (Date.now() - linkCache.at < 10000) return linkCache.map;
+  const dir = path.join(ROOT, 'links');
+  const sig = fs.existsSync(dir) ? fs.readdirSync(dir).map((f) => `${f}:${fs.statSync(path.join(dir, f)).mtimeMs}`).join('|') : '';
+  if (sig !== linkCache.sig) linkCache.map = loadLinks(ROOT);
+  linkCache = { at: Date.now(), sig, map: linkCache.map };
+  return linkCache.map;
+}
+
 async function api(req, res, url) {
   const p = url.pathname;
   const q = url.searchParams;
@@ -156,6 +168,15 @@ async function api(req, res, url) {
       return send(res, 200, { ok: true, id, read: state.markRead(user, page) });
     }
     if (p === '/api/read-all') return send(res, 200, { ok: true, marked: state.markAllRead(user, store.pages()) });
+    if (p === '/api/links') {
+      const { urls } = await readJson(req);
+      const map = linkStore(), out = {};
+      for (const u of Array.isArray(urls) ? urls.slice(0, 500) : []) {
+        const e = typeof u === 'string' && map.get(normalizeLink(u));
+        if (e && (e.title || e.description)) out[u] = { url: e.url, title: e.title, site: e.site, description: e.description, published: e.published, status: e.status, via: e.via, excerpt: e.excerpt ? e.excerpt.slice(0, 600) : null };
+      }
+      return send(res, 200, out);
+    }
     if (p === '/api/comments') {
       const { page: id, text } = await readJson(req);
       const page = typeof id === 'string' ? store.page(id) : null;

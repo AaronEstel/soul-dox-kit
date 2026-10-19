@@ -133,6 +133,14 @@ function archiveChunks(DATA) {
     const lines = numbered(text).filter(l => !/^#/.test(l.raw)).map(l => ({ n: l.n, text: clean(l.raw).replace(/^\s*[-*] /, '- ') }));
     add(rel, pack(lines).map(c => ({ kind: 'person', date: null, title: `Dossier: ${name}`, ...c, embed: `Dossier: ${name}\n${c.text}` })));
   }
+  // links fetch-links.js has read, on the day each was first shared: what the page was about
+  const { loadStore } = require('./links');
+  for (const e of loadStore(DATA).values()) {
+    if (!e.title && !e.excerpt && !e.description) continue;
+    const head = `Link: ${e.title || e.url}`;
+    const text = [e.url, e.title, e.site && e.published ? `${e.site}, ${e.published}` : e.site || e.published, e.description, e.excerpt].filter(Boolean).join('\n');
+    for (const c of pack([{ n: 0, text }])) out.push({ file: `timeline/daily/${e.first}.md`, kind: 'link', date: e.first, title: head, line: null, text: c.text, embed: `${head}\n${c.text}` });
+  }
   for (const dir of ['memory', 'life']) {
     for (const rel of listMd(dir)) {
       const text = read(rel);

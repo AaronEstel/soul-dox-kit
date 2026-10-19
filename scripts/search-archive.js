@@ -5,7 +5,7 @@
 //   --limit N          results to show (default 10)
 //   --from DATE        only passages on or after DATE (2016, 2016-03 or 2016-03-07)
 //   --to DATE          only passages on or before DATE
-//   --kind K[,K...]    only these kinds: day, activity, month, year, person, memory, life, message
+//   --kind K[,K...]    only these kinds: day, activity, month, year, person, memory, life, message, link
 //   --full             print whole passages instead of the first few lines
 //   --json             machine-readable output
 // "Quoted phrases" in the query match as exact phrases on the keyword side.
