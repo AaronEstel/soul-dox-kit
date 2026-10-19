@@ -68,7 +68,16 @@ function readRecords(plugin, ctx = context()) {
 }
 
 const hhmm = (ms) => new Date(ms).toISOString().slice(11, 16);
-const format = (l) => `- ${Number.isFinite(l.time) ? `[${hhmm(l.time)}] ` : ''}**${l.label}**${l.text ? `: ${l.text}` : ''} — *Source: ${l.ref.file}*`;
+const format = (l) => `- ${Number.isFinite(l.time) ? `[${hhmm(l.time)}] ` : ''}**${l.label}**${l.aside ? ` (${l.aside})` : ''}${l.text ? `: ${l.text}` : ''} — *Source: ${l.ref.file}*`;
+
+// A line rollups have corrected still counts as there: a pronoun put in brackets ("[they get]") stands for any
+// short run of text, and a verb beside it may have lost its -s, so word-final s is dropped on both sides.
+const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const unS = (s) => s.replace(/(\w)(?:es|s)\b/g, '$1');
+function correctedEntries(existing) {
+  return existing.split(/\n(?=- (?:\[[^\]\n]*\] )?\*\*)/).filter((e) => /\[[^\]\n]*\]/.test(e))
+    .map((e) => new RegExp(`^${e.split(' — *Source:')[0].split(/\[[^\]\n]*\]/).map((p) => esc(unS(p))).join('[^\\n]{0,40}?')}`));
+}
 
 // day -> [{ line, key }], masked
 function render(plugin, records, ctx = context()) {
@@ -79,7 +88,7 @@ function render(plugin, records, ctx = context()) {
     const lines = plugin.lines ? plugin.lines(rs, ctx) : rs.map((r) => ({ label: r.thread || r.kind, text: r.text, ref: r.ref }));
     out.set(day, lines.map((l) => {
       const line = scrub(format(l));
-      return { line, key: plugin.dedupe === 'line' ? line.replace(/ — \*Source:.*$/, '') : `**${scrub(l.label)}**` };
+      return plugin.dedupe === 'line' ? { line, key: line.replace(/ — \*Source:.*$/, ''), whole: true } : { line, key: `**${scrub(l.label)}**` };
     }));
   }
   return out;
@@ -94,8 +103,10 @@ function write(byDay, { dry = false } = {}) {
     const file = path.join(DAILY, `${day}.md`);
     const existing = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
     const seen = new Set();
+    let corrected = null;
+    const fixed = (key) => (corrected ||= existing ? correctedEntries(existing) : []).some((re) => re.test(unS(key)));
     const todo = lines.filter((l) => {
-      if ((existing && existing.includes(l.key)) || seen.has(l.key)) { present++; return false; }
+      if ((existing && existing.includes(l.key)) || seen.has(l.key) || (l.whole && fixed(l.key))) { present++; return false; }
       seen.add(l.key);
       return true;
     }).map((l) => l.line);
@@ -127,10 +138,20 @@ function attachmentTag(a) {
 function recordText(r) {
   const text = r.text || '';
   const links = (r.links || []).filter((u) => !text.includes(u));
-  return [...(r.attachments || []).map(attachmentTag), text, ...links].filter(Boolean).join(' ');
+  // the same bare marker over and over reads as one: [photo] [photo] [photo] -> [3 photos]
+  const tags = [];
+  for (const t of (r.attachments || []).map(attachmentTag)) {
+    const last = tags.at(-1);
+    if (last && last.tag === t && /^\[[a-z ]+\]$/.test(t)) last.n++; else tags.push({ tag: t, n: 1 });
+  }
+  const shown = tags.map(({ tag, n }) => (n > 1 ? `[${n} ${tag.slice(1, -1)}s]` : tag));
+  return [...shown, text, ...links].filter(Boolean).join(' ');
 }
 
-const msOf = (r) => (Number.isFinite(r.time) ? r.time : Date.parse(`${r.day}T12:00:00Z`));
+// dump is 'thread', 'posts', false, or by record kind: { message: 'thread', post: 'posts' }
+const dumpMode = (p, r) => (p.dump && typeof p.dump === 'object' ? p.dump[r.kind] || false : p.dump) || false;
+const dumps = (p) => (p.dump && typeof p.dump === 'object' ? Object.values(p.dump).some(Boolean) : /^(thread|posts)$/.test(p.dump || ''));
+const msOf = (r) =>(Number.isFinite(r.time) ? r.time : Date.parse(`${r.day}T12:00:00Z`));
 
 // source-dump.js: the records of `dump: 'thread'` plugins in a time range as conversations, and of `dump: 'posts'`
 // plugins as entries that each stand alone (a post, a note, a review). -> { threads: [{ title, msgs }], posts }
@@ -138,13 +159,15 @@ function dumpRecords(inRange, want = () => true) {
   const ctx = context();
   const threads = [], posts = [];
   for (const p of findPlugins().values()) {
-    if (!/^(thread|posts)$/.test(p.dump) || !want(p.id) || (p.detect && !p.detect(ctx))) continue;
+    if (!dumps(p) || !(want(p.id) || (p.family && want(p.family))) || (p.detect && !p.detect(ctx))) continue;
     const byThread = new Map();
     for (const r of readRecords(p, ctx)) {
+      const mode = dumpMode(p, r);
+      if (!mode) continue;
       const ms = msOf(r);
       if (!inRange(ms)) continue;
       const t = r.thread || p.name || p.id;
-      if (p.dump === 'posts') { posts.push({ ms, text: `${t}${r.author ? ` (${r.author})` : ''}: ${recordText(r)}` }); continue; }
+      if (mode === 'posts') { posts.push({ ms, text: `${t}${r.author ? ` (${r.author})` : ''}: ${recordText(r)}` }); continue; }
       (byThread.get(t) || byThread.set(t, []).get(t)).push({ ms, author: r.author || '?', text: recordText(r) });
     }
     for (const [title, msgs] of byThread) threads.push({ title, msgs });

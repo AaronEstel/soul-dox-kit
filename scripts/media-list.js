@@ -60,11 +60,11 @@ if (args.includes('--json')) {
     const r = rows.get(k) || rows.set(k, { n: 0, transcribed: 0, captioned: 0 }).get(k);
     r.n++; if (m.transcript) r.transcribed++; if (m.caption) r.captioned++;
   }
-  console.log('source        type             files  transcribed  captioned');
+  console.log('source          type             files  transcribed  captioned');
   for (const [k, r] of [...rows].sort()) {
     const [source, type] = k.split('\t');
     const t = SPEECH.test(type) ? String(r.transcribed) : '-', c = IMAGE.test(type) ? String(r.captioned) : '-';
-    console.log(`${source.padEnd(14)}${type.padEnd(17)}${String(r.n).padStart(5)}  ${t.padStart(11)}  ${c.padStart(9)}`);
+    console.log(`${source.padEnd(16)}${type.padEnd(17)}${String(r.n).padStart(5)}  ${t.padStart(11)}  ${c.padStart(9)}`);
   }
   if (!items.length) console.log('(no plugin has attachments in _raw/ yet)');
 }

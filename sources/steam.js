@@ -46,6 +46,7 @@ module.exports = {
   id: 'steam',
   name: 'Steam',
   describe: 'saved from your logged-in browser and the Web API into _raw/steam/ (see docs/sources.md)',
+  folder: 'steam',
   detect: (ctx) => fs.existsSync(path.join(ctx.RAW, 'steam')),
   dedupe: 'line',
 

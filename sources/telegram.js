@@ -43,6 +43,7 @@ module.exports = {
   id: 'telegram',
   name: 'Telegram',
   describe: 'Telegram Desktop → Settings → Advanced → Export Telegram data (Machine-readable JSON); unzip into _raw/telegram/',
+  folder: 'telegram',
   detect: (ctx) => fs.existsSync(file(ctx)),
   dedupe: 'label',
   dump: 'thread',

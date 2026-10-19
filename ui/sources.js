@@ -12,7 +12,6 @@ const path = require('path');
 const { twitterNames } = require('../scripts/lib/twitter-names');
 const { loadTwitterContext, idTime, stripMentions } = require('../scripts/lib/twitter-context');
 const { findPlugins, context: pluginContext, readRecords, recordText } = require('../scripts/lib/plugins');
-const { loadE2ee } = require('../scripts/lib/messenger-e2ee');
 const { loadClaudeCode } = require('../scripts/lib/claude-code');
 
 const MAX_RECORDS = 500;
@@ -219,12 +218,14 @@ const pluginRecords = new Map(); // id -> { sig, records, files }
 function filesSig(RAW, files) {
   return files.map((f) => { try { const st = fs.statSync(path.join(RAW, f.replace(/^_raw\//, ''))); return `${st.size}:${st.mtimeMs}`; } catch { return '-'; } }).join('|');
 }
-function loadedPlugins() {
+// rel: the cited file under _raw/; plugins that name their folder are read only for files inside it
+function loadedPlugins(rel) {
   const out = [];
   let plugins;
   try { plugins = findPlugins(); } catch { return out; }
   const ctx = pluginContext();
   for (const p of plugins.values()) {
+    if (p.folder && rel && !rel.startsWith(`${p.folder.replace(/\/$/, '')}/`)) continue;
     if (p.detect && !p.detect(ctx)) continue;
     let hit = pluginRecords.get(p.id);
     if (!hit || hit.sig !== filesSig(ctx.RAW, hit.files)) {
@@ -241,10 +242,10 @@ function loadedPlugins() {
 }
 adapters.push({
   name: 'plugin',
-  test: (i) => !i.isDir && loadedPlugins().some((x) => x.files.includes(`_raw/${i.rel}`)),
+  test: (i) => !i.isDir && loadedPlugins(i.rel).some((x) => x.files.includes(`_raw/${i.rel}`)),
   run(i, { date, label }) {
     const file = `_raw/${i.rel}`;
-    const { p, ctx, records } = loadedPlugins().find((x) => x.files.includes(file));
+    const { p, ctx, records } = loadedPlugins(i.rel).find((x) => x.files.includes(file));
     const day = records.filter((r) => r.ref.file === file && onDate(Number.isFinite(r.time) ? new Date(r.time) : anyDate(r.day), date));
     // what a record would say as a timeline line, for records with no text of their own (activity)
     const line = (r) => { try { return (p.lines ? p.lines([r], ctx) : [])[0] || null; } catch { return null; } };
@@ -356,23 +357,7 @@ adapters.push({
 });
 
 // Messenger's encrypted chats from secure storage: _raw/facebook-e2ee/extracted/<Name>_<n>.json.
-adapters.push({
-  name: 'messenger-e2ee',
-  test: (i) => /^facebook-e2ee\/extracted\/[^/]+\.json$/.test(i.rel),
-  run(i, { date }) {
-    const t = loadE2ee(path.join(i.abs, '../../..')).find((x) => x.file === path.basename(i.abs));
-    if (!t) return { title: path.basename(i.abs), note: 'thread not found', records: [] };
-    const records = [];
-    for (const m of t.messages) {
-      const d = new Date(m.ms);
-      if (onDate(d, date)) records.push({ d, time: tl(d, date), who: m.from, text: m.text });
-    }
-    records.sort((a, b) => a.d - b.d).forEach((r) => delete r.d);
-    return { title: t.title, note: `encrypted thread with ${t.title}`, records };
-  },
-});
-
-// Messenger and Instagram threads: message_N.json with participants and messages[].
+// Instagram threads (and Messenger, before the plugin takes them): message_N.json with participants and messages[].
 adapters.push({
   name: 'meta-thread',
   test: (i) => /\/messages\/[^/]+\/[^/]+\/message_\d+\.json$/.test(i.rel),

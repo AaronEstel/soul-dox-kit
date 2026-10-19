@@ -20,15 +20,11 @@
 
 const fs   = require('fs');
 const path = require('path');
-const { twitterNames } = require('./lib/twitter-names');
-const { loadTwitterContext, pointsAt, likedMentions, stripMentions } = require('./lib/twitter-context');
 const { dumpRecords } = require('./lib/plugins');
-const { loadE2ee } = require('./lib/messenger-e2ee');
 const { loadClaudeCode } = require('./lib/claude-code');
 const { loadDiscordFull, discordNames, selectMessages, authorName, render, logTitle } = require('./lib/discord-full');
 const { DATA } = require('./lib/paths');
 const config = require('./lib/config');
-const { voiceTag, videoTag } = require('./lib/voice');
 
 const period = process.argv[2];
 if (!/^\d{4}(-\d{2})?$/.test(period || '')) {
@@ -133,99 +129,9 @@ if (want('facebook')) {
   }
 }
 
-// ── Messenger (every thread folder) ──
-if (want('messenger')) {
-  const msgRoot = path.join(FB, 'messages');
-  for (const folder of ['inbox', 'archived_threads', 'filtered_threads', 'message_requests', 'e2ee_cutover']) {
-    const dir = path.join(msgRoot, folder);
-    if (!fs.existsSync(dir)) continue;
-    for (const t of fs.readdirSync(dir)) {
-      const tdir = path.join(dir, t);
-      if (!fs.statSync(tdir).isDirectory()) continue;
-      const msgs = [];
-      let title = t;
-      for (const f of fs.readdirSync(tdir).filter(f => /^message_\d+\.json$/.test(f))) {
-        const j = readJson(path.join(tdir, f));
-        title = fixFb(j.title) || title;
-        for (const m of j.messages || []) {
-          if (!inRange(m.timestamp_ms)) continue;
-          const bits = [fixFb(m.content)];
-          if (m.share?.link) bits.push(`[link ${m.share.link}]`);
-          if (m.photos?.length) bits.push(`[${m.photos.length} photo]`);
-          for (const v of m.videos || []) bits.push(videoTag(v.uri && path.join(RAW, 'facebook/extracted', v.uri)));
-          for (const a of m.audio_files || []) bits.push(voiceTag(a.uri && path.join(RAW, 'facebook/extracted', a.uri)));
-          if (m.sticker) bits.push('[sticker]');
-          const { day, time } = stamp(m.timestamp_ms);
-          msgs.push({ ms: m.timestamp_ms, line: `${day} ${time} ${fixFb(m.sender_name)}: ${bits.filter(Boolean).join(' ')}` });
-        }
-      }
-      if (msgs.length) threads.push({ title: `Messenger: ${title} (${folder})`, msgs });
-    }
-  }
-  // chats after they switched to end-to-end encryption, from the separate secure-storage download
-  for (const t of loadE2ee(RAW)) {
-    const msgs = t.messages.filter(m => inRange(m.ms)).map(m => {
-      const { day, time } = stamp(m.ms);
-      return { ms: m.ms, line: `${day} ${time} ${m.from}: ${m.text}` };
-    });
-    if (msgs.length) threads.push({ title: `Messenger: ${t.title} (encrypted)`, msgs });
-  }
-}
+// ── Messenger: sources/messenger.js and sources/messenger-e2ee.js (printed with the plugins below) ──
 
-// t.co short links -> where they point (the export lists them); attached photos and videos -> [media]
-function expandTco(text, t) {
-  let out = text || '';
-  for (const u of t.entities?.urls || []) if (u.url && u.expanded_url) out = out.split(u.url).join(u.expanded_url);
-  for (const m of [...(t.entities?.media || []), ...(t.extended_entities?.media || [])]) if (m.url) out = out.split(m.url).join('[media]');
-  return out.replace(/(\[media\]\s*)+/g, '[media] ').trim();
-}
-
-// ── Twitter ──
-if (want('twitter')) {
-  const loadJS = f => JSON.parse(fs.readFileSync(f, 'utf8').replace(/^window\.[^\s]+ = /, ''));
-  const twDir = path.join(RAW, 'twitter');
-  // what he replied to, quoted and liked, from fetch-twitter-context.js
-  const ctx = loadTwitterContext(RAW);
-  const shown = (id) => {
-    const c = ctx.byId.get(id);
-    if (c) return `@${c.user} (${stamp(c.at).day}): ${stripMentions(c.text).replace(/\n+/g, ' ')}`;
-    return ctx.missing.has(id) ? '[deleted or protected]' : null;
-  };
-  for (const d of fs.existsSync(twDir) ? fs.readdirSync(twDir) : []) {
-    const data = path.join(twDir, d, 'data');
-    if (!fs.existsSync(path.join(data, 'account.js'))) continue;
-    const acct = loadJS(path.join(data, 'account.js'))[0].account;
-    const handle = acct.username;
-    const names = twitterNames(data);
-    if (fs.existsSync(path.join(data, 'tweets.js'))) {
-      for (const { tweet: t } of loadJS(path.join(data, 'tweets.js'))) {
-        const ms = Date.parse(t.created_at);
-        if (!inRange(ms)) continue;
-        const to = t.in_reply_to_screen_name ? ` (reply to @${t.in_reply_to_screen_name})` : '';
-        const { reply, quotes } = pointsAt(t, acct.accountId);
-        const context = [reply && shown(reply) && `\n    ↳ replying to ${shown(reply)}`, ...quotes.map((q) => shown(q) && `\n    ↳ quoting ${shown(q)}`)].filter(Boolean).join('');
-        add(ms, `Tweet @${handle}${to}: ${expandTco(t.full_text, t)}${context}`);
-      }
-    }
-    // replies and mentions he liked, on the day they were posted
-    for (const l of likedMentions(data, handle, ctx)) {
-      if (!inRange(l.at)) continue;
-      add(l.at, `Liked reply to @${handle} from ${l.user ? '@' + l.user : 'someone (not fetched yet)'}: ${l.text}`);
-    }
-    if (fs.existsSync(path.join(data, 'direct-messages.js'))) {
-      for (const { dmConversation: c } of loadJS(path.join(data, 'direct-messages.js'))) {
-        const msgs = (c.messages || []).map(m => m.messageCreate).filter(m => m && inRange(Date.parse(m.createdAt)))
-          .map(m => {
-            const ms = Date.parse(m.createdAt);
-            const { day, time } = stamp(ms);
-            const who = m.senderId === acct.accountId ? `@${handle}` : names.nameOf(m.senderId) || 'unknown account';
-            return { ms, line: `${day} ${time} ${who}: ${expandTco(m.text, { entities: { urls: (m.urls || []).map(u => ({ url: u.url, expanded_url: u.expanded })) } })}` };
-          });
-        if (msgs.length) threads.push({ title: `Twitter DM @${handle} with ${names.labelOf(c.conversationId)}`, msgs });
-      }
-    }
-  }
-}
+// ── Twitter: sources/twitter.js (printed with the plugins below) ──
 
 // ── Reddit (every account folder: comments, posts, private messages) ──
 function parseCsv(text) {
