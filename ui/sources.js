@@ -11,7 +11,7 @@ const fs = require('fs');
 const path = require('path');
 const { twitterNames } = require('../scripts/lib/twitter-names');
 const { loadTwitterContext, idTime, stripMentions } = require('../scripts/lib/twitter-context');
-const { findPlugins, context: pluginContext, readRecords } = require('../scripts/lib/plugins');
+const { findPlugins, context: pluginContext, readRecords, recordText } = require('../scripts/lib/plugins');
 const { loadE2ee } = require('../scripts/lib/messenger-e2ee');
 const { loadClaudeCode } = require('../scripts/lib/claude-code');
 
@@ -260,7 +260,7 @@ adapters.push({
       return {
         time: Number.isFinite(r.time) ? tl(new Date(r.time), date) : undefined,
         who: r.author || undefined,
-        text: r.text != null ? r.text : l ? `${l.label}${l.text ? `: ${l.text}` : ''}` : r.kind,
+        text: r.text != null || (r.attachments || []).length ? recordText(r) : l ?`${l.label}${l.text ? `: ${l.text}` : ''}` : r.kind,
         section: threads.size > 1 ? r.thread : undefined,
         link: (r.links || [])[0],
         meta,

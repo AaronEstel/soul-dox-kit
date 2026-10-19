@@ -19,7 +19,7 @@ const fs = require('fs');
 const path = require('path');
 const https = require('https');
 const http = require('http');
-const { DATA } = require('./lib/paths');
+const { DATA, RAW } = require('./lib/paths');
 
 const envFile = path.join(DATA, '.env');
 if (fs.existsSync(envFile)) {
@@ -32,6 +32,8 @@ if (fs.existsSync(envFile)) {
 const IMMICH_URL = (process.env.IMMICH_URL || '').replace(/\/$/, '');
 const API_KEY = process.env.IMMICH_API_KEY || '';
 const ROOT = DATA;
+// "_raw/…" for a file under _raw/ (which, from a worktree, is the main checkout's)
+const relOf = (f) => `_raw/${path.relative(RAW, f).replace(/\\/g, '/')}`;
 const MAP_PATH = path.join(ROOT, 'meta/immich-map.json');
 
 const args = process.argv.slice(2).filter(a => !a.startsWith('--'));
@@ -257,13 +259,13 @@ async function main() {
   if (!immichMap.assets) immichMap.assets = {};
 
   const toUpload = files.filter(f => {
-    const rel = f.slice(ROOT.length + 1).replace(/\\/g, '/');
+    const rel = relOf(f);
     if (immichMap.assets[rel]) return false;
     if (METADATA_ONLY && fileMetadata && !fileMetadata[rel]) return false;
     return true;
   });
 
-  const alreadyDone = files.filter(f => immichMap.assets[f.slice(ROOT.length + 1).replace(/\\/g, '/')]).length;
+  const alreadyDone = files.filter(f => immichMap.assets[relOf(f)]).length;
   const excluded = files.length - toUpload.length - alreadyDone;
   console.log(`Already uploaded: ${alreadyDone}`);
   if (excluded > 0) console.log(`Excluded (not in metadata): ${excluded}`);
@@ -295,7 +297,7 @@ async function main() {
   const failures = [];
 
   async function processFile(filePath) {
-    const relPath = filePath.slice(ROOT.length + 1).replace(/\\/g, '/');
+    const relPath = relOf(filePath);
     const ext = path.extname(filePath).toLowerCase();
     const mimeType = MIME[ext] || 'application/octet-stream';
     const meta = fileMetadata?.[relPath] || null;

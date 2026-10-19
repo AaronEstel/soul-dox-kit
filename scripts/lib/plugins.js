@@ -7,6 +7,7 @@ const { DATA, RAW, KIT } = require('./paths');
 const config = require('./config');
 const { maskPII } = require('./pii');
 const { redactDeadnames } = require('../redact-deadname');
+const { transcript, voiceTag, videoTag, caption } = require('./voice');
 
 const scrub = (s) => redactDeadnames(maskPII(s));
 
@@ -110,22 +111,68 @@ function write(byDay, { dry = false } = {}) {
   return { added, present, created, files, fresh };
 }
 
-// source-dump.js: the records of `dump: 'thread'` plugins in a time range, as conversations
-function dumpThreads(inRange, want = () => true) {
+// An attachment as readers show it: a voice note or video with its transcript, a photo with its caption, else
+// the attachment's own label or a marker for its type.
+const MARK = { photo: '[photo]', image: '[photo]', video: '[video]', video_message: '[video message]', voice: '[voice message]', audio: '[audio]', gif: '[gif]', sticker: '[sticker]', file: '[file]' };
+function attachmentTag(a) {
+  const fallback = a.label || MARK[a.type] || `[${a.type || 'attachment'}]`;
+  if (!a.path) return fallback;
+  if (/^(voice|audio)$/.test(a.type)) return voiceTag(a.path, fallback);
+  if (/^video/.test(a.type)) return videoTag(a.path, fallback);
+  if (/^(photo|image)$/.test(a.type)) { const c = caption(a.path); return c ? `[photo: "${c}"]` : fallback; }
+  return fallback;
+}
+
+// A record's whole text for reading: its attachments, its words, and any of its links the words don't contain
+function recordText(r) {
+  const text = r.text || '';
+  const links = (r.links || []).filter((u) => !text.includes(u));
+  return [...(r.attachments || []).map(attachmentTag), text, ...links].filter(Boolean).join(' ');
+}
+
+const msOf = (r) => (Number.isFinite(r.time) ? r.time : Date.parse(`${r.day}T12:00:00Z`));
+
+// source-dump.js: the records of `dump: 'thread'` plugins in a time range as conversations, and of `dump: 'posts'`
+// plugins as entries that each stand alone (a post, a note, a review). -> { threads: [{ title, msgs }], posts }
+function dumpRecords(inRange, want = () => true) {
   const ctx = context();
-  const threads = [];
+  const threads = [], posts = [];
   for (const p of findPlugins().values()) {
-    if (p.dump !== 'thread' || !want(p.id) || (p.detect && !p.detect(ctx))) continue;
+    if (!/^(thread|posts)$/.test(p.dump) || !want(p.id) || (p.detect && !p.detect(ctx))) continue;
     const byThread = new Map();
     for (const r of readRecords(p, ctx)) {
-      const ms = Number.isFinite(r.time) ? r.time : Date.parse(`${r.day}T12:00:00Z`);
+      const ms = msOf(r);
       if (!inRange(ms)) continue;
       const t = r.thread || p.name || p.id;
-      (byThread.get(t) || byThread.set(t, []).get(t)).push({ ms, author: r.author || '?', text: r.text || '' });
+      if (p.dump === 'posts') { posts.push({ ms, text: `${t}${r.author ? ` (${r.author})` : ''}: ${recordText(r)}` }); continue; }
+      (byThread.get(t) || byThread.set(t, []).get(t)).push({ ms, author: r.author || '?', text: recordText(r) });
     }
     for (const [title, msgs] of byThread) threads.push({ title, msgs });
   }
-  return threads;
+  return { threads, posts };
+}
+const dumpThreads = (inRange, want) => dumpRecords(inRange, want).threads;
+
+// Every plugin's attachments, with what the record says about them: when, which conversation, who sent it.
+// -> [{ path, rel, type, ms, day, source, thread, author, people, record, transcript, tried, caption }]
+// (transcript: it has speech; tried: transcribe-audio.py has been over it, speech or not)
+function media(want = () => true) {
+  const ctx = context();
+  const out = [];
+  for (const p of findPlugins().values()) {
+    if (!want(p.id) || (p.detect && !p.detect(ctx))) continue;
+    for (const r of readRecords(p, ctx)) {
+      for (const a of r.attachments || []) {
+        if (!a.path) continue;
+        out.push({
+          path: a.path, rel: ctx.rel(a.path), type: a.type || 'file', ms: msOf(r), day: dayOf(r), source: p.id,
+          thread: r.thread || p.name, author: r.author || null, people: r.people || [], record: r.id,
+          transcript: Boolean(transcript(a.path)), tried: fs.existsSync(`${a.path}.txt`), caption: caption(a.path),
+        });
+      }
+    }
+  }
+  return out;
 }
 
-module.exports = { findPlugins, context, readRecords, render, write, dumpThreads, dayOf, scrub };
+module.exports = { findPlugins, context, readRecords, render, write, dumpRecords, dumpThreads, media, attachmentTag, recordText, dayOf, scrub };

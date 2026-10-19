@@ -18,7 +18,8 @@
 const fs = require('fs');
 const path = require('path');
 const { DATA } = require('./lib/paths');
-const { linksIn, loadStore, saveStore, readPage, GONE, GENERIC, scrub, normalize, decode } = require('./lib/links');
+const { findPlugins, context: pluginContext, readRecords, dayOf } = require('./lib/plugins');
+const { linksIn, loadStore,saveStore, readPage, GONE, GENERIC, scrub, normalize, decode } = require('./lib/links');
 const { messageChunks } = require('./lib/message-chunks');
 
 const args = process.argv.slice(2);
@@ -51,6 +52,12 @@ async function collect() {
   for (const p of passages) {
     const label = p.title.replace(/, \d{4}-\d{2}-\d{2}, \w+$/, '').replace(/^\d{4}-\d{2}-\d{2}, \w+: /, '');
     linksIn(p.text, p.date, label).forEach(note);
+  }
+  // source plugins that source-dump.js doesn't print: their records' links (dumped ones came in above)
+  const ctx = pluginContext();
+  for (const pl of findPlugins().values()) {
+    if (pl.dump === 'thread' || pl.dump === 'posts' || (pl.detect && !pl.detect(ctx))) continue;
+    for (const r of readRecords(pl, ctx)) for (const u of r.links || []) linksIn(u, dayOf(r), r.thread || pl.name || pl.id).forEach(note);
   }
   return found;
 }

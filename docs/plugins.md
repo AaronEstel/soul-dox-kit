@@ -3,7 +3,8 @@
 A source plugin teaches the kit to read one kind of export. It turns the export into **records**, one per thing
 that happened, and everything after that is shared: masking identifiers, replacing former names, resolving
 people through `meta/aliases.json`, writing the daily timeline lines, `source-dump.js` (what rollups read), the
-search index and the viewer. A plugin is the only code a new source needs.
+search index, the viewer, saved links, and transcribing, uploading and captioning media. A plugin is the only code
+a new source needs.
 
 Plugins live in `sources/` in the kit, or in `sources/` in your own data repo, for sources only you care about. A
 plugin in your data repo with the same `id` as one in the kit replaces it.
@@ -30,7 +31,8 @@ module.exports = {
   lines(records, ctx) { return [/* { label, text, ref } */]; },
 
   dedupe: 'label',                     // how a line already in a day file is recognized: 'label' or 'line'
-  dump: 'thread',                      // source-dump.js: 'thread' prints records as conversations; false skips
+  dump: 'thread',                      // source-dump.js: 'thread' prints records as conversations, 'posts' as
+                                       // entries that stand alone (posts, notes, reviews); false prints nothing
 };
 ```
 
@@ -49,13 +51,18 @@ name for a handle or `null`.
   thread: 'Example: Sam Lee',  // the conversation, for messages
   author: 'Sam Lee',           // who wrote it (already resolved to a name where possible)
   people: ['Sam Lee'],         // who else took part
-  text: 'see you at 7',        // what it said, as plain text
-  attachments: [{ path: '/abs/path/voice.ogg', type: 'audio' }],
-  links: ['https://example.com/a'],
+  text: 'see you at 7',        // what it said, as plain text, without markers for its attachments
+  attachments: [{ path: '/abs/path/voice.ogg', type: 'voice', label: '[voice message, 12s]' }],
+  links: ['https://example.com/a'],   // links the record points to that its text may not show
   data: { },                   // anything else the plugin's lines() needs
   ref: { file: '_raw/example/data.json', locator: 'chat 42, message 1871' },   // required: where it came from
 }
 ```
+
+Attachment types are `photo`, `video`, `video_message`, `voice`, `audio`, `gif`, `sticker` and `file`; `path` is
+the file in `_raw/` when the export includes it, and `label` is how to show it when there's nothing better
+(default: `[photo]`, `[video]` and so on). Readers show a voice note or video with its transcript
+(`[voice message: "…"]`) and a photo with its caption (`[photo: "…"]`) once those exist.
 
 Write records as the export has them. Don't mask or redact them yourself: the runner masks identifiers
 (`lib/pii.js`) and former names (`redact-deadname.js`) in every line it writes, so a plugin can't forget.
@@ -83,6 +90,24 @@ with their author, time, attachments and `ref.locator`. When the line's label is
 (or the label `lines()` gives a single record), only those records are shown. A record with no `text` is shown as
 the line `lines()` makes from it alone, so activity plugins need nothing extra. The viewer reads each plugin once
 and again only when one of its files changes; plugins take precedence over the viewer's built-in readers.
+
+## Media
+
+`node <kit>/scripts/media-list.js` lists every plugin's attachments with what their records know (when, which
+conversation, who sent it) and counts what's transcribed and captioned. From that one list:
+
+- `--transcribe` runs `transcribe-audio.py` over the voice notes and videos not yet tried, writing `<file>.txt`
+  beside each.
+- `--immich <file.json>` writes a metadata file for `immich-upload.js <folder> --metadata=<file.json>
+  --metadata-only`: each photo and video gets the record's time, an album named for its conversation, and
+  `Source/<id>` and `From/<sender>` tags.
+- `caption-images.js` writes `<file>.caption.txt` beside each image it captions, which the dump, the viewer and
+  the search index then show.
+
+## Links
+
+Links in what `source-dump.js` prints are saved by `fetch-links.js` like any other. For a plugin with `dump: false`,
+it reads the records' `links` directly.
 
 ## Checking a plugin
 

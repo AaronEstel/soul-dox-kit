@@ -3,7 +3,8 @@
 // Reads immich-map.json to find all uploaded assets, sends uncaptioned ones to
 // the service, and applies caption as description + WD14 tags via Immich API.
 //
-// Resumable: results cached in _raw/caption-cache.json (keyed by Immich asset ID).
+// Resumable: results cached in _raw/caption-cache.json (keyed by Immich asset ID). Each caption is also written
+// beside its image as "<file>.caption.txt", which is how the rest of the kit shows it.
 //
 // Usage:
 //   node scripts/caption-images.js [--host gpu-box] [--port 5555]
@@ -15,7 +16,7 @@ const path = require('path');
 const config = require('./lib/config');
 const http = require('http');
 const https = require('https');
-const { DATA } = require('./lib/paths');
+const { DATA, RAW } = require('./lib/paths');
 
 // --- Config ---
 const args = process.argv.slice(2);
@@ -40,7 +41,7 @@ if (!IMMICH_URL || !API_KEY) { console.error('Missing IMMICH_URL or IMMICH_API_K
 
 const ROOT       = DATA;
 const MAP_FILE   = path.join(ROOT, 'meta/immich-map.json');
-const CACHE_FILE = path.join(ROOT, '_raw/caption-cache.json');
+const CACHE_FILE = path.join(RAW, 'caption-cache.json');
 
 const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif', '.heic', '.tiff', '.bmp']);
 const SAVE_INTERVAL = 20;
@@ -133,7 +134,8 @@ async function main() {
     process.exit(1);
   }
 
-  const immichMap = JSON.parse(fs.readFileSync(MAP_FILE, 'utf8')); // relPath → assetId
+  const mapFile = JSON.parse(fs.readFileSync(MAP_FILE, 'utf8'));
+  const immichMap = mapFile.assets || mapFile; // "_raw/…" path → assetId
   const cache = fs.existsSync(CACHE_FILE)
     ? JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8'))
     : {};
@@ -166,7 +168,7 @@ async function main() {
   let done = 0, errors = 0;
 
   for (const [relPath, assetId] of pending) {
-    const absPath = path.join(ROOT, relPath);
+    const absPath = path.join(RAW, relPath.replace(/^_raw\//, ''));
     if (!fs.existsSync(absPath)) {
       errors++;
       process.stdout.write('M'); // missing file
@@ -184,6 +186,9 @@ async function main() {
       if (body.tags?.length) {
         await applyTagsToAsset(assetId, body.tags);
       }
+
+      // beside the image too, where source-dump.js, the viewer and the search index read it (lib/voice.js caption())
+      try { fs.writeFileSync(`${absPath}.caption.txt`, `${body.caption}\n`); } catch {}
 
       cache[assetId] = {
         caption: body.caption,

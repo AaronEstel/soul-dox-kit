@@ -4,10 +4,40 @@
 
 const fs = require('fs');
 const path = require('path');
-const { messageText } = require('../scripts/lib/telegram');
 
 const SERVICE = 777000;   // Telegram's own notifications (login codes): not a conversation
 const file = (ctx) => path.join(ctx.RAW, 'telegram', 'result.json');
+
+// A message's text is a string or a list of strings and { type, text } pieces (links, bold, mentions).
+const plain = (t) => (Array.isArray(t) ? t.map((p) => (typeof p === 'string' ? p : p.text || '')).join('') : t || '');
+
+// Photos, stickers, voice notes and files; the kit shows each with its transcript or caption when there is one.
+function attachments(m, root) {
+  const at = (p) => p && !/^\(File not included/.test(p) ? path.join(root, p) : null;
+  const out = [];
+  if (m.photo) out.push({ type: 'photo', path: at(m.photo) });
+  if (m.media_type === 'sticker') out.push({ type: 'sticker', path: at(m.file), label: `[sticker${m.sticker_emoji ? ` ${m.sticker_emoji}` : ''}]` });
+  else if (m.media_type === 'voice_message') out.push({ type: 'voice', path: at(m.file), label: `[voice message${m.duration_seconds ? `, ${m.duration_seconds}s` : ''}]` });
+  else if (m.media_type === 'video_message') out.push({ type: 'video_message', path: at(m.file) });
+  else if (m.media_type === 'animation') out.push({ type: 'gif', path: at(m.file) });
+  else if (m.media_type === 'video_file') out.push({ type: 'video', path: at(m.file) });
+  else if (m.file && !m.photo) out.push({ type: 'file', path: at(m.file), label: `[file${m.file_name ? `: ${m.file_name}` : ''}]` });
+  return out.map((a) => (a.path ? a : (({ path: _, ...rest }) => rest)(a)));
+}
+
+// What the message says, with forwards, replies, polls and places marked
+function words(m, byId) {
+  const bits = [];
+  if (m.forwarded_from) bits.push(`[forwarded from ${m.forwarded_from}]`);
+  if (m.reply_to_message_id) {
+    const r = byId.get(m.reply_to_message_id);
+    const quoted = r && plain(r.text).replace(/\s+/g, ' ').slice(0, 80);
+    bits.push(quoted ? `[replying to ${r.from || 'message'}: "${quoted}"]` : '[reply]');
+  }
+  if (m.poll) bits.push(`[poll: ${m.poll.question}]`);
+  if (m.location_information) bits.push('[location]');
+  return [...bits, plain(m.text)].filter(Boolean).join(' ');
+}
 
 module.exports = {
   id: 'telegram',
@@ -32,8 +62,9 @@ module.exports = {
           time: Number(m.date_unixtime) * 1000,
           thread,
           author: m.from || 'deleted account',
-          text: messageText(m, byId, root),
-          attachments: m.file ? [{ path: path.join(root, m.file), type: m.media_type || (m.photo ? 'photo' : 'file') }] : [],
+          text: words(m, byId),
+          attachments: attachments(m, root),
+          links: (Array.isArray(m.text) ? m.text : []).filter((p) => p && p.type === 'text_link' && p.href).map((p) => p.href),
           ref: { file: ctx.rel(file(ctx)), locator: `chat ${c.id}, message ${m.id}` },
         };
       }
