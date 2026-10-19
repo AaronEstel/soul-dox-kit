@@ -2,8 +2,8 @@
 
 A source plugin teaches the kit to read one kind of export. It turns the export into **records**, one per thing
 that happened, and everything after that is shared: masking identifiers, replacing former names, resolving
-people through `meta/aliases.json`, writing the daily timeline lines, `source-dump.js` (what rollups read), and the
-search index. A plugin is the only code a new source needs.
+people through `meta/aliases.json`, writing the daily timeline lines, `source-dump.js` (what rollups read), the
+search index and the viewer. A plugin is the only code a new source needs.
 
 Plugins live in `sources/` in the kit, or in `sources/` in your own data repo, for sources only you care about. A
 plugin in your data repo with the same `id` as one in the kit replaces it.
@@ -75,6 +75,14 @@ line per thread per day; activity (searches, achievements, plays) usually gets o
 **Keep labels stable.** Rollups add a summary after a line's label, and later runs recognize the line by its label
 (`dedupe: 'label'`) or by its whole text (`dedupe: 'line'`, for sources with several same-labeled lines a day).
 Changing a label's wording after a source has been written makes duplicates.
+
+## In the viewer
+
+Clicking a timeline line's source in the viewer (`ui/`) shows the plugin's records from that file on that day,
+with their author, time, attachments and `ref.locator`. When the line's label is one of the records' `thread`s
+(or the label `lines()` gives a single record), only those records are shown. A record with no `text` is shown as
+the line `lines()` makes from it alone, so activity plugins need nothing extra. The viewer reads each plugin once
+and again only when one of its files changes; plugins take precedence over the viewer's built-in readers.
 
 ## Checking a plugin
 

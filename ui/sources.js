@@ -11,7 +11,7 @@ const fs = require('fs');
 const path = require('path');
 const { twitterNames } = require('../scripts/lib/twitter-names');
 const { loadTwitterContext, idTime, stripMentions } = require('../scripts/lib/twitter-context');
-const { loadTelegram } = require('../scripts/lib/telegram');
+const { findPlugins, context: pluginContext, readRecords } = require('../scripts/lib/plugins');
 const { loadE2ee } = require('../scripts/lib/messenger-e2ee');
 const { loadClaudeCode } = require('../scripts/lib/claude-code');
 
@@ -212,6 +212,65 @@ function resolveCitation(rawDir, src, aliases) {
 
 const adapters = [];
 
+// Source plugins (sources/*.js; docs/plugins.md): the records a plugin read from the cited file, on that day.
+// A label naming one of its threads ("Telegram: Sam") or one of its lines ("Steam installs") narrows it to those.
+// Plugins come first, so a data repo's plugin can take over a file from a built-in adapter below.
+const pluginRecords = new Map(); // id -> { sig, records, files }
+function filesSig(RAW, files) {
+  return files.map((f) => { try { const st = fs.statSync(path.join(RAW, f.replace(/^_raw\//, ''))); return `${st.size}:${st.mtimeMs}`; } catch { return '-'; } }).join('|');
+}
+function loadedPlugins() {
+  const out = [];
+  let plugins;
+  try { plugins = findPlugins(); } catch { return out; }
+  const ctx = pluginContext();
+  for (const p of plugins.values()) {
+    if (p.detect && !p.detect(ctx)) continue;
+    let hit = pluginRecords.get(p.id);
+    if (!hit || hit.sig !== filesSig(ctx.RAW, hit.files)) {
+      try {
+        const records = readRecords(p, ctx);
+        const files = [...new Set(records.map((r) => r.ref.file))];
+        hit = { records, files, sig: filesSig(ctx.RAW, files) };
+        pluginRecords.set(p.id, hit);
+      } catch { continue; }
+    }
+    out.push({ p, ctx, ...hit });
+  }
+  return out;
+}
+adapters.push({
+  name: 'plugin',
+  test: (i) => !i.isDir && loadedPlugins().some((x) => x.files.includes(`_raw/${i.rel}`)),
+  run(i, { date, label }) {
+    const file = `_raw/${i.rel}`;
+    const { p, ctx, records } = loadedPlugins().find((x) => x.files.includes(file));
+    const day = records.filter((r) => r.ref.file === file && onDate(Number.isFinite(r.time) ? new Date(r.time) : anyDate(r.day), date));
+    // what a record would say as a timeline line, for records with no text of their own (activity)
+    const line = (r) => { try { return (p.lines ? p.lines([r], ctx) : [])[0] || null; } catch { return null; } };
+    const shown = day.map((r) => ({ r, l: line(r) }));
+    const want = (label || '').trim();
+    const narrowed = want ? shown.filter(({ r, l }) => r.thread === want || (l && l.label === want)) : [];
+    const list = (narrowed.length ? narrowed : shown).sort((a, b) => (a.r.time || 0) - (b.r.time || 0));
+    const threads = new Set(list.map(({ r }) => r.thread).filter(Boolean));
+    const out = list.map(({ r, l }) => {
+      const meta = {};
+      for (const a of r.attachments || []) meta[a.type || 'attachment'] = path.basename(a.path || a.url || '');
+      if (r.ref.locator) meta.at = r.ref.locator;
+      return {
+        time: Number.isFinite(r.time) ? tl(new Date(r.time), date) : undefined,
+        who: r.author || undefined,
+        text: r.text != null ? r.text : l ? `${l.label}${l.text ? `: ${l.text}` : ''}` : r.kind,
+        section: threads.size > 1 ? r.thread : undefined,
+        link: (r.links || [])[0],
+        meta,
+      };
+    });
+    const title = narrowed.length && threads.size === 1 ? [...threads][0] : narrowed.length ? want : p.name || p.id;
+    return { title, note: `${out.length} ${out.length === 1 ? 'record' : 'records'} that day`, records: out };
+  },
+});
+
 // Twitter archive folder: tweets.js (+ direct-messages.js); the citation names the account in parentheses.
 adapters.push({
   name: 'twitter',
@@ -260,26 +319,6 @@ adapters.push({
     const first = wantDm ? sort(dms) : sort(tweets), second = wantDm ? sort(tweets) : sort(dms);
     const records = [...first, ...second.map((r) => ({ ...r, section: wantDm ? 'tweets' : 'direct messages' })), ...sort(liked).map((r) => ({ ...r, section: 'liked replies' }))];
     return { title: `@${handle} on ${date}`, note: `${tweets.length} tweets, ${dms.length} direct messages, ${liked.length} liked replies that day`, records };
-  },
-});
-
-// Telegram Desktop export: one result.json; the citation's label names the chat ("Telegram: Sam").
-adapters.push({
-  name: 'telegram',
-  test: (i) => /^telegram\/result\.json$/.test(i.rel),
-  run(i, { date, label }) {
-    const want = ((label || '').match(/Telegram: (.+)$/) || [])[1];
-    const chats = loadTelegram(path.join(i.abs, '../..')).filter((c) => !want || c.name === want);
-    const records = [];
-    for (const c of chats) {
-      for (const m of c.messages) {
-        const d = new Date(m.ms);
-        if (!onDate(d, date)) continue;
-        records.push({ d, time: tl(d, date), who: m.from, text: m.text, section: want ? undefined : c.name });
-      }
-    }
-    records.sort((a, b) => a.d - b.d).forEach((r) => delete r.d);
-    return { title: want ? `Telegram with ${want}` : 'Telegram', note: `${records.length} messages that day`, records };
   },
 });
 
