@@ -73,10 +73,12 @@ async function readCapped(res, max, type) {
   try { return new TextDecoder(cs.toLowerCase()).decode(buf); } catch { return buf.toString('utf8'); }
 }
 
-// GET with redirects followed by hand, so a hop into a login page or a private address is refused
-async function get(url, accept = 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.5') {
+// GET with redirects followed by hand, so a hop into a login page or a private address is refused. `pace` runs
+// before each redirect hop (the Wayback Machine counts every request toward its limit).
+async function get(url, accept = 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.5', pace = null) {
   let cur = url;
   for (let hop = 0; hop < 6; hop++) {
+    if (hop && pace) await pace();
     let res;
     try {
       res = await fetch(cur, { redirect: 'manual', headers: { 'user-agent': UA, accept, 'accept-language': 'en-US,en;q=0.8' }, signal: AbortSignal.timeout(20000) });
@@ -124,18 +126,19 @@ async function oembed(p, url) {
 }
 
 // The Wayback Machine's capture nearest the day the link was first seen. web.archive.org redirects to the nearest
-// capture itself; a 429 means slow down, so the archive lane pauses (1, 2, 4 minutes) and tries again. null when
-// it kept refusing (the link stays pending for the next run), { none: true } when there is no usable copy.
-// Each lookup is two requests (the redirect to the nearest capture, then the capture), so the gap is generous.
-// After a 429 the lane slows down and stays slowed until lookups succeed again: 5, 10, 20, 40 minutes' pause.
-const ARCHIVE_GAP = 7000;
+// capture itself, so a lookup is usually two requests, each followed by a 12-second gap (about five a minute;
+// faster than that it answers 429). After a 429 the lane pauses 5, 10, 20, then 40 minutes and stays slowed until
+// lookups succeed again. null when it kept refusing (the link stays pending for the next run), { none: true } when
+// there is no usable copy.
+const ARCHIVE_GAP = 12000;
 let archivePause = 0, archiveLevel = 0;
 async function wayback(url, first) {
   const ts = `${(first || '2010-01-01').replace(/-/g, '')}120000`;
+  const pace = () => sleep(ARCHIVE_GAP * (1 + archiveLevel));
   for (let attempt = 0; attempt < 6; attempt++) {
     if (archivePause > Date.now()) await sleep(archivePause - Date.now());
-    const page = await get(`https://web.archive.org/web/${ts}id_/${url}`);
-    await sleep(ARCHIVE_GAP * (1 + archiveLevel));
+    const page = await get(`https://web.archive.org/web/${ts}id_/${url}`, undefined, pace);
+    await pace();
     if (page.status === 429 || page.status === 503 || page.error) {
       archiveLevel = Math.min(archiveLevel + 1, 4);
       archivePause = Date.now() + 5 * 60000 * 2 ** (archiveLevel - 1);

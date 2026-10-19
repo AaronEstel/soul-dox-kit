@@ -72,7 +72,7 @@ async function callTool(name, a) {
     const results = await search(index(), a.query, { limit: Math.min(+a.limit || 8, 30), from: a.from, to: a.to, kinds: a.kinds });
     if (!results.length) return 'No matching passages.';
     // a message passage has no line of its own; its file is the day's timeline entry
-    const where = r => r.line ? `${r.file}:${r.line}` : `full text from the raw export; that day's entry: ${r.file}`;
+    const where = r => r.line ? `${r.file}:${r.line}` : r.kind === 'link' ? `a link first seen ${r.date}; that day's entry: ${r.file}` : `full text from the raw export; that day's entry: ${r.file}`;
     return results.map(r => `## ${r.rank}. ${r.title}\n${where(r)}  (matched by ${r.matched})\n\n${r.text}`).join('\n\n') +
       `\n\n(index built ${index().meta.built.slice(0, 10)})`;
   }

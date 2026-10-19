@@ -28,7 +28,7 @@ if (!query) { console.error('usage: node scripts/search-archive.js "question or 
   if (json) return console.log(JSON.stringify(results, null, 1));
   if (!results.length) return console.log('no matches');
   for (const r of results) {
-    console.log(`${r.rank}. ${r.title}  [${r.matched}]\n   ${r.line ? `${r.file}:${r.line}` : `(message text; day entry ${r.file})`}`);
+    console.log(`${r.rank}. ${r.title}  [${r.matched}]\n   ${r.line ? `${r.file}:${r.line}` : r.kind === 'link' ? `(a link, first seen ${r.date})` : `(message text; day entry ${r.file})`}`);
     const text = full ? r.text : r.text.split('\n').slice(0, 4).join('\n').slice(0, 420);
     console.log(text.replace(/^/gm, '   ') + (text.length < r.text.length ? ' …' : '') + '\n');
   }
