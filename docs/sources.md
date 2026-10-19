@@ -55,6 +55,7 @@ Request everything at takeout.google.com (choose .zip, 50 GB parts). Unzip all p
 | Steam | No export: save store.steampowered.com/account/history, help.steampowered.com/en/accountdata and your community pages (see the script's header), or use `fetch-steam-api.js` | `_raw/steam/` | `parse-steam.js` |
 | Xbox | Microsoft's privacy export has no achievements; the script header describes pulling them from xbox.com. `fetch-openxbl.js` fills gaps. | `_raw/xbox/xbox-profile.json` | `parse-xbox.js` |
 | Microsoft (Xbox and Windows app usage, Edge) | account.microsoft.com/privacy → Download your data | `_raw/microsoft/extracted/` | `parse-microsoft.js` |
+| Epic Games (Fortnite, the Epic Games Store) | epicgames.com → Account → Download account information (an email link, then a code to open the PDF); arrives in a few days. Receipts come from the Gmail export | `_raw/epic/extracted/` (the unzipped PDFs) | `parse-epic.js` (account created, games first launched, linked accounts, Fortnite seasons; items claimed and bought from "Your Epic Games Receipt" emails). Needs `pdftotext` |
 | Meta Quest | Accounts Center → Download your information → Meta Quest | `_raw/meta/extracted/` | `parse-meta-quest.js` |
 | DeviantArt | The account data export, plus the API (`fetch-deviantart.js`) | `_raw/deviantart/` | `parse-deviantart.js` |
 
