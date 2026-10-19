@@ -101,7 +101,7 @@ Every day, month, year, person and doc page has a comments box for corrections o
 |---|---|---|
 | `SOULDOX_PORT` | `7778` | Port to listen on |
 | `SOULDOX_BIND` | `0.0.0.0` | Interface to bind; `127.0.0.1` for local only |
-| `SOULDOX_ROOT` | the data repo | Archive folder to read (so the viewer can point at a different checkout or worktree); the data repo is `SOULDOX_DATA`, else the folder with `soul-dox.config.js` at or above the current one |
+| `SOULDOX_ROOT` | the data repo | Archive folder to read (so the viewer can point at a different checkout or worktree); the data repo is the folder with `soul-dox.config.js` at or above the current one, else `SOULDOX_DATA` |
 | `SOULDOX_USERS` | none | `name:passcode,name:passcode` — require sign-in |
 | `SOULDOX_PASSCODE` | none | Single passcode for one user called `me` (ignored when `SOULDOX_USERS` is set) |
 | `SOULDOX_HOSTS` | none | Extra hostnames to answer to, comma-separated |

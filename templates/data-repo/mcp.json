@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "soul-dox": {
+      "command": "node",
+      "args": ["{{KIT}}/scripts/mcp-archive.js"]
+    }
+  }
+}

@@ -11,10 +11,10 @@ data. The archive itself lives in a separate data repo (see README.md and docs/a
   data repo: it searches the kit for that archive's names, handles, places and device folders.
 - **Personal knobs go in config.** Add a default to `scripts/lib/config.js` and document it in
   `templates/soul-dox.config.example.js`; read it as `config.<key>`.
-- **Paths come from `scripts/lib/paths.js`** (`DATA`, `RAW`), never `__dirname/..`.
+- **Paths come from `scripts/lib/paths.js`** (`DATA`, `RAW`, `INDEX`), never `__dirname/..`.
 - **Keep parsers idempotent** and their line labels stable (the dedupe depends on them), mask with `maskPII`
   and `redactDeadnames` before writing, and file days by UTC.
-- **Test against a data repo**: run scripts from a data repo (or with `SOULDOX_DATA` set) and check that a
+- **Test against a data repo**: run scripts from a data repo (or from elsewhere with `SOULDOX_DATA` set) and check that a
   second run adds nothing.
 - Agent instructions for archives live in `templates/data-repo/` (copied by `scripts/init-data-repo.js`); keep
   `{{OWNER}}` and `{{KIT}}` placeholders in them.

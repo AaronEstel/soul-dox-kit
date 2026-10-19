@@ -11,3 +11,6 @@ _raw/
 # OS noise
 .DS_Store
 Thumbs.db
+
+# Search index (build-index.js); holds the archive's text, rebuilt any time
+.souldox-index/

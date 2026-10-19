@@ -14,8 +14,9 @@
 
 ## Parser conventions
 
-- **Run from the data repo.** `scripts/lib/paths.js` finds it (`SOULDOX_DATA`, else the nearest folder with
-  `soul-dox.config.js`), and `_raw/` (also from a worktree, whose `_raw/` lives in the main checkout).
+- **Run from the data repo.** `scripts/lib/paths.js` finds it (the nearest folder with `soul-dox.config.js` at or
+  above the current one, else `SOULDOX_DATA`), and `_raw/` and the search index (also from a worktree, whose
+  `_raw/` and `.souldox-index/` live in the main checkout).
 - **Idempotent.** A parser re-run on the same export adds nothing. Most dedupe on the line's bold label (and
   time), so a summary added after the label later doesn't cause a duplicate. Keep labels stable.
 - **Days are UTC**; times in lines are `[HH:MM]` UTC. `source-dump.js` prints a period's full content in your
@@ -38,6 +39,27 @@ per-source maps. `templates/soul-dox.config.example.js` documents each key.
 Every summary ends with a hidden stamp: `<!-- rollup: {"date":…,"days":…,"sources":{…}} -->`, the sources and
 line counts it was built from. `rollup-status.js` compares the stamps with the current daily files and lists
 summaries that are missing, or stale because a new source arrived or a source grew by 25%+.
+
+## Search
+
+- **Passages.** `lib/archive-chunks.js` splits the markdown: a day file's lines packed into passages of up to
+  ~1,100 characters (activity logs such as searches, pages opened, plays and follows packed separately, as
+  `activity`), summaries by section, dossiers by bullet groups, memory and life documents by section. Each
+  passage starts with context it may not state itself ("2016-03-07, Monday", "Dossier: Jane Doe").
+  `lib/message-chunks.js` runs `source-dump.js` a year at a time and makes one passage per conversation per day
+  (split when long), plus each day's posts, texts and notes, masked and redacted like parser output.
+- **Embeddings.** `lib/embed.js`: bge-small-en-v1.5 (384 dimensions) through transformers.js and ONNX Runtime.
+  Passages on DirectML (fp16) when available, else the CPU; queries always on the CPU (fp32), which gives the
+  same vectors.
+- **Index.** `build-index.js` writes `.souldox-index/`: `chunks.jsonl` (passage text and where it came from),
+  `vectors.f32` (one row per passage), `meta.json`, and `cache/`, every embedding so far keyed by a hash of the
+  model and the passage's text, so a rebuild embeds only what changed and an interrupted build resumes.
+- **Ranking.** `lib/search.js` scores every passage by cosine similarity and by BM25 over its words (light
+  stemming, quoted phrases), takes the top 150 of each, and merges them by reciprocal rank fusion (k = 60).
+  Activity passages count three-quarters. At most two passages per file and kind are returned.
+- **Serving.** `search-archive.js` (command line) and `mcp-archive.js` (MCP over stdio: `search_archive`,
+  `read_archive` limited to `.md` files under `timeline/`, `people/`, `memory/` and `life/`). The server loads the
+  model and index on the first search and reloads the index after a rebuild.
 `rollup-status.js --stamp YYYY-MM` refreshes a stamp after the summary is rewritten.
 
 ## The agent's job

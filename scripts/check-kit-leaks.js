@@ -54,17 +54,25 @@ if (fs.existsSync(dev)) add(fs.readdirSync(dev));
 const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const re = new RegExp(`(?<![a-z0-9])(${[...words].sort((a, b) => b.length - a.length).map(esc).join('|')})(?![a-z0-9])`, 'i');
 
+const BINARY = /\.(png|ico|jpe?g|gif|woff2?|zip)$/i;
 function* files(dir) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (['.git', 'node_modules', 'vendor', 'data'].includes(e.name)) continue;
+    if (['.git', 'node_modules', 'vendor', 'data', '.cache'].includes(e.name)) continue;
     const p = path.join(dir, e.name);
     if (e.isDirectory()) yield* files(p);
-    else if (!/\.(png|ico|jpe?g|gif|woff2?|zip)$/i.test(e.name)) yield p;
+    else if (!BINARY.test(e.name)) yield p;
   }
+}
+// What a commit could include: tracked and untracked files that .gitignore doesn't exclude (else every file)
+function kitFiles() {
+  try {
+    const out = require('child_process').execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: KIT, encoding: 'utf8' });
+    return out.split('\0').filter(f => f && !BINARY.test(f)).map(f => path.join(KIT, f)).filter(f => fs.existsSync(f));
+  } catch { return [...files(KIT)]; }
 }
 let hits = 0;
 const list = process.argv.includes('--list');
-for (const f of files(KIT)) {
+for (const f of kitFiles()) {
   const rel = path.relative(KIT, f).replace(/\\/g, '/');
   fs.readFileSync(f, 'utf8').split('\n').forEach((line, i) => {
     const m = line.match(re);

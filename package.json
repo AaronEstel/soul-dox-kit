@@ -3,7 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "description": "Tools for turning your own data exports into a private, day-by-day archive of your life that you and an AI agent can read.",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "init-archive": "node scripts/init-data-repo.js",
     "status": "node scripts/rollup-status.js",
@@ -12,5 +14,8 @@
   "devDependencies": {
     "@ipld/car": "^5.4.6",
     "cbor-x": "^1.6.4"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "4.3.0"
   }
 }

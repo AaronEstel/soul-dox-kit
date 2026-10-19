@@ -33,9 +33,28 @@ my-archive/              ← your data repo (private)
    write the monthly and yearly summaries. `node ../soul-dox-kit/scripts/rollup-status.js` shows what's missing
    or stale as new sources arrive.
 6. **Browse.** `node ../soul-dox-kit/ui/server.js` from your data repo (see [ui/README.md](ui/README.md)).
+7. **Search.** `node ../soul-dox-kit/scripts/build-index.js` indexes the archive for search by meaning and
+   keywords; `search-archive.js "question"` searches it, and the data repo's `.mcp.json` gives an agent the same
+   search as a tool. See [Search](#search).
 
-Node 22+ (some parsers use `node:sqlite` with `--experimental-sqlite`). `npm install` adds the two packages the
-Bluesky parser needs.
+Node 22+ (some parsers use `node:sqlite` with `--experimental-sqlite`). `npm install` adds the packages the
+Bluesky parser and the search need.
+
+## Search
+
+`build-index.js` splits the archive into passages (each day's events, each section of a summary, each dossier,
+the memory documents; with `--messages`, also the full text of every conversation, post and note that
+`source-dump.js` can print) and embeds them with a small local model (bge-small-en-v1.5 through transformers.js).
+The model downloads once (130–200 MB) into the kit's `.cache/`; after that nothing leaves your machine. On
+Windows it uses the GPU through DirectML when there is one (an archive of 20,000 passages takes about three
+minutes; on the CPU, about an hour). Re-runs only embed passages that changed.
+
+A search ranks passages by meaning and by keywords (BM25) and merges the two, so "when did I first talk about
+moving" finds the passages that say it in other words, and a name finds every passage that contains it.
+`"Quoted phrases"` must match exactly; `--from`/`--to` and `--kind` narrow it. `scripts/mcp-archive.js` serves
+the same search, plus reading archive files, to MCP clients such as Claude Code and Claude Desktop.
+
+The index (`.souldox-index/` in the data repo) holds the archive's text, so it's gitignored like `_raw/`.
 
 ## How it fits together
 

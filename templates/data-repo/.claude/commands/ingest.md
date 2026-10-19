@@ -189,3 +189,4 @@ Append to `meta/sources.md` notes column for the relevant source:
 - Prefer adding to existing sections over creating new ones unless there's a clear structural gap.
 - The daily timeline files are the aggregate view. When a source is listed as `Source: _raw/...`, that's where full content lives. Don't just read the stub — go read the source when the content matters.
 - QS signals (sleep, mood, etc.) belong in `## Notes` on daily files, not in `## Events`. They're inferences, not recorded facts.
+- Before adding a fact to a dossier or memory file, `search_archive` (or `node {{KIT}}/scripts/search-archive.js "..."`) shows whether it's already recorded and where. When the ingest is done, refresh the index: `node {{KIT}}/scripts/build-index.js` (add `--quick` if no source was added or re-parsed).

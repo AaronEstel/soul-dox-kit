@@ -31,7 +31,7 @@ if (fs.existsSync(path.join(dest, 'timeline')) || fs.existsSync(path.join(dest, 
 // How the archive's docs refer to the kit: relative when they're near each other (siblings), else absolute.
 const rel = path.relative(dest, KIT).replace(/\\/g, '/') || '.';
 const kitRel = rel.startsWith('../../..') ? KIT.replace(/\\/g, '/') : rel;
-const RENAME = { gitignore: '.gitignore', 'env.example': '.env.example' };
+const RENAME = { gitignore: '.gitignore', 'env.example': '.env.example', 'mcp.json': '.mcp.json' };
 
 let n = 0;
 (function copy(from, to) {

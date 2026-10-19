@@ -95,6 +95,8 @@ Omit any section that would be empty or trivially short (e.g. if nobody signific
 
 Run `node {{KIT}}/scripts/rollup-status.js --stamp YYYY-MM`. It appends a hidden note recording the sources the summary was built from, which is what lets `rollup-status.js` detect staleness later.
 
+Then refresh the search index so the new summary, dossiers and daily-file changes are searchable: `node {{KIT}}/scripts/build-index.js --quick`. During Step 1, `search_archive` (or `search-archive.js`) is a quick way to find how earlier months talked about the people and threads that come up.
+
 ---
 
 ## Yearly Rollup (`/rollup YYYY`)
