@@ -23,7 +23,13 @@ const TRACKING = /^(utm_\w+|fbclid|gclid|dclid|igshid|mc_cid|mc_eid|ref_src|ref_
 
 const SKIP_HOST = /(^|\.)(facebook\.com|fb\.com|fb\.me|messenger\.com|instagram\.com|threads\.net|twitter\.com|x\.com|t\.co|tiktok\.com|linkedin\.com|snapchat\.com|discord\.com|discord\.gg|discordapp\.com|discordapp\.net|docs\.google\.com|drive\.google\.com|mail\.google\.com|calendar\.google\.com|meet\.google\.com|photos\.google\.com|photos\.app\.goo\.gl|maps\.app\.goo\.gl|accounts\.google\.com|myaccount\.google\.com|zoom\.us|teams\.microsoft\.com|onedrive\.live\.com|1drv\.ms|dropbox\.com|box\.com|wetransfer\.com|icloud\.com|paypal\.com|paypal\.me|venmo\.com|cash\.app|chat\.openai\.com|chatgpt\.com|claude\.ai|grok\.com|gemini\.google\.com|imgur\.com|i\.redd\.it|v\.redd\.it|preview\.redd\.it|redd\.it|giphy\.com|tenor\.com|gfycat\.com|pbs\.twimg\.com|video\.twimg\.com|ytimg\.com|googleusercontent\.com|fbcdn\.net|cdninstagram\.com|tumblr\.com|onlyfans\.com|patreon\.com|venmo\.com|calendly\.com|slack\.com|images\.app\.goo\.gl|gyazo\.com|prnt\.sc|share\.google|g\.co|zillow\.com|realtor\.com|redfin\.com|trulia\.com|apartments\.com|homes\.com|hotpads\.com|zumper\.com|rent\.com|artb\.art|zap\.buzz|zulipchat\.com|signal\.me|wa\.me|whatsapp\.com|t\.me|telegram\.me)$/i;
 const SKIP_PATH = /(log-?in|sign-?in|sign-?up|signon|oauth|\bauth\b|authorize|token|passw|reset|unsubscribe|opt-?out|confirm|verif|activate|magic|invite|session|\botp\b|2fa|checkout|\bcart\b|\/account|billing|payment|wallet|\/settings|\/u\/|\/user\/|\/users\/|\/profile|\/maps\b|\/@[\w.-]+\/?$|\/channel\/|\/c\/[\w-]+\/?$)/i;
-const SKIP_PARAM = /^(key|api_?key|token|access_token|code|sig|signature|auth|secret|session|sid|ticket|otp|email|e|phone|uid|user_?id)$/i;
+// Rentals and real estate beyond the big listing sites in SKIP_HOST: property managers, apartment complexes,
+// realty offices, Craigslist housing sections, and any path that spells out a street address.
+const LISTING_HOST = /(^|\.)(tenantturner\.com|appfolio\.com|rentcafe\.com|buildium\.com|rentmanager\.com|showmojo\.com|rently\.com|ziprent\.com|loopnet\.com|remax\.com|century21\.com|coldwellbanker\.com|kw\.com|compass\.com|movoto\.com|padmapper\.com|rentals\.com|avail\.co|turbotenant\.com|avaloncommunities\.com|equityapartments\.com)$|apts?\b|apartments|apartment(guide|list|finder)|realty|realtors?\b|propert(y|ies)|\bpm\w*\.com$|^www\.ipm|homes?for(rent|sale)/i;
+const LISTING_PATH = /\/apartments\/|rental\.php|\/rentals?\/(details|listing|property|unit)|listing\.aspx|\/homedetails\/|\/for-(rent|sale)\/|\/property\/\d/i;
+const CRAIGSLIST_HOUSING =/^\/(?:[a-z]{3}\/)?(apa|hhh|roo|sub|rea|reb|reo|vac|off|prk|sha|swp)\//;
+const ADDRESS_PATH = /\b\d{2,6}[-_+](?:[nsew][-_+])?[a-z]+(?:[-_+][a-z]+)?[-_+](?:street|st|avenue|ave|road|rd|lane|ln|drive|dr|court|ct|boulevard|blvd|way|place|pl|circle|cir|terrace|ter|highway|hwy|parkway|pkwy|trail|trl)\b|\b[a-z]+[-_](?:street|avenue|road|lane|drive|court|boulevard|circle|terrace)[-_]\d{2,6}\b/i;
+const SKIP_PARAM =/^(key|api_?key|token|access_token|code|sig|signature|auth|secret|session|sid|ticket|otp|email|e|phone|uid|user_?id)$/i;
 const MEDIA = /\.(jpe?g|png|gif|gifv|webp|bmp|svg|heic|mp4|webm|mov|m4v|avi|mp3|m4a|wav|ogg|flac|zip|rar|7z|exe|msi|dmg|apk|iso|torrent)$/i;
 
 // Unwrap redirectors, drop tracking parameters and fragments, and normalize YouTube links; null if it's not
@@ -57,6 +63,7 @@ function normalize(raw) {
   }
   if (/(^|\.)google\.[a-z.]+$/.test(host) && /^\/(maps|search|url)/.test(u.pathname)) return null;
   if (SKIP_HOST.test(host) || MEDIA.test(u.pathname) || SKIP_PATH.test(u.pathname)) return null;
+  if (LISTING_HOST.test(host) || LISTING_PATH.test(u.pathname) ||(/craigslist\.org$/.test(host) && CRAIGSLIST_HOUSING.test(u.pathname)) || ADDRESS_PATH.test((() => { try { return decodeURIComponent(u.pathname); } catch { return u.pathname; } })())) return null;
   for (const k of [...u.searchParams.keys()]) {
     if (SKIP_PARAM.test(k)) return null;
     if (TRACKING.test(k)) u.searchParams.delete(k);
