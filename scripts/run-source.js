@@ -32,7 +32,7 @@ if (require.main === module) {
   const id = args.find((a) => !a.startsWith('--'));
   if (!id) {
     const ctx = context();
-    for (const p of findPlugins().values()) console.log(`${p.id.padEnd(14)} ${p.detect && !p.detect(ctx) ? 'no export   ' : 'export found'}  ${p.describe || ''}`);
+    for (const p of findPlugins().values()) console.log(`${p.id.padEnd(18)} ${p.detect && !p.detect(ctx) ? 'no export   ' : 'export found'}  ${p.describe || ''}`);
   } else {
     run(id, { dry: args.includes('--dry'), check: args.includes('--check'), records: args.includes('--records') });
   }

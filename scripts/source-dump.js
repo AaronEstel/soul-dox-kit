@@ -74,59 +74,7 @@ function add(ms, line) {
   (byDay[day] ||= []).push({ ms, line: `[${time}] ${line}` });
 }
 
-// ── Facebook posts ──
-if (want('facebook')) {
-  const postsDir = path.join(FB, 'posts');
-  for (const f of fs.existsSync(postsDir) ? fs.readdirSync(postsDir) : []) {
-    if (!/^your_posts.*\.json$|^posts_on_other_pages/.test(f)) continue;
-    let items = readJson(path.join(postsDir, f));
-    if (!Array.isArray(items)) items = Object.values(items).find(Array.isArray) || [];
-    for (const p of items) {
-      const ms = p.timestamp * 1000;
-      if (!inRange(ms)) continue;
-      const text = (p.data || []).map(d => fixFb(d.post)).filter(Boolean).join(' ');
-      const extras = [];
-      for (const a of p.attachments || []) for (const d of a.data || []) {
-        if (d.external_context?.url) extras.push(`link: ${d.external_context.url}`);
-        if (d.media?.title) extras.push(`media: ${fixFb(d.media.title)}`);
-        if (d.media?.description) extras.push(`caption: ${fixFb(d.media.description)}`);
-        if (d.text) extras.push(fixFb(d.text));
-        if (d.place?.name) extras.push(`place: ${fixFb(d.place.name)}`);
-      }
-      add(ms, `FB ${fixFb(p.title) || 'post'}: ${text}${extras.length ? ` (${extras.join('; ')})` : ''}`);
-    }
-  }
-
-  // ── Facebook notes (export repeats each note; keep the longest version) ──
-  const nFile = path.join(FB, 'other_activity/notes.json');
-  if (fs.existsSync(nFile)) {
-    let notes = readJson(nFile);
-    if (!Array.isArray(notes)) notes = Object.values(notes).find(Array.isArray) || [];
-    const best = {};
-    for (const n of notes) {
-      const key = `${n.created_timestamp}|${n.title}`;
-      if (!best[key] || (n.text || '').length > (best[key].text || '').length) best[key] = n;
-    }
-    for (const n of Object.values(best)) {
-      const ms = n.created_timestamp * 1000;
-      const text = fixFb(n.text || '').replace(/<br\s*\/?>/g, '\n').replace(/<li>/g, '- ')
-        .replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/\n{3,}/g, '\n\n').trim();
-      if (inRange(ms) && text) add(ms, `FB note "${fixFb(n.title)}":\n${text}`);
-    }
-  }
-
-  // ── Facebook comments ──
-  const cFile = path.join(FB, 'comments_and_reactions/comments.json');
-  if (fs.existsSync(cFile)) {
-    const raw = readJson(cFile);
-    for (const c of raw.comments_v2 || raw.comments || raw) {
-      const ms = c.timestamp * 1000;
-      if (!inRange(ms)) continue;
-      const text = (c.data || []).map(d => fixFb(d.comment?.comment)).filter(Boolean).join(' ');
-      add(ms, `FB ${fixFb(c.title) || 'comment'}: ${text}`);
-    }
-  }
-}
+// ── Facebook posts, notes and comments: sources/facebook-posts.js, sources/facebook-comments.js (printed with the plugins below) ──
 
 // ── Messenger: sources/messenger.js and sources/messenger-e2ee.js (printed with the plugins below) ──
 

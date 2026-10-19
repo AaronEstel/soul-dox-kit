@@ -91,7 +91,9 @@ function render(plugin, records, ctx = context()) {
     for (const l of lines) seen.set(l.label, (seen.get(l.label) || 0) + 1);
     out.set(day, lines.map((l) => {
       const line = scrub(format(l));
-      return plugin.dedupe === 'line' || seen.get(l.label) > 1 ? { line, key: line.replace(/ — \*Source:.*$/, ''), whole: true } : { line, key: `**${scrub(l.label)}**` };
+      // 'file': a day that already cites the line's source file has had its lines, however edited since
+      if (plugin.dedupe === 'file') return { line, key: line.replace(/ — \*Source:.*$/, ''), cites: `*Source: ${l.ref.file}*` };
+      return plugin.dedupe === 'line' || seen.get(l.label) > 1 ?{ line, key: line.replace(/ — \*Source:.*$/, ''), whole: true } : { line, key: `**${scrub(l.label)}**` };
     }));
   }
   return out;
@@ -109,7 +111,7 @@ function write(byDay, { dry = false } = {}) {
     let corrected = null;
     const fixed = (key) => (corrected ||= existing ? correctedEntries(existing) : []).some((re) => re.test(unS(key)));
     const todo = lines.filter((l) => {
-      if ((existing && existing.includes(l.key)) || seen.has(l.key) || (l.whole && fixed(l.key))) { present++; return false; }
+      if ((existing && (existing.includes(l.key) || (l.cites && existing.includes(l.cites)))) || seen.has(l.key) || (l.whole && fixed(l.key))) { present++; return false; }
       seen.add(l.key);
       return true;
     }).map((l) => l.line);
@@ -170,7 +172,7 @@ function dumpRecords(inRange, want = () => true) {
       const ms = msOf(r);
       if (!inRange(ms)) continue;
       const t = r.thread || p.name || p.id;
-      if (mode === 'posts') { posts.push({ ms, text: `${t}${r.author ? ` (${r.author})` : ''}: ${recordText(r)}` }); continue; }
+      if (mode === 'posts') { const body = recordText(r); posts.push({ ms, text: `${t}${r.author ? ` (${r.author})` : ''}:${body.startsWith('\n') ? '' : ' '}${body}` }); continue; }
       (byThread.get(t) || byThread.set(t, []).get(t)).push({ ms, author: r.author || '?', text: recordText(r) });
     }
     for (const [title, msgs] of byThread) threads.push({ title, msgs });
