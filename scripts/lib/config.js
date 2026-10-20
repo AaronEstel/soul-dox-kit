@@ -50,6 +50,7 @@ const DEFAULTS = {
   patreon: { creatorsByDate: {} }, // 'YYYY-MM-DD' -> { name, work } for pledges the export leaves unnamed
   spotify: { musicCutoff: null },  // last day the extended streaming history covers
   calendar: { quietNames: [] },    // calendar names not shown in brackets on calendar lines
+  orbit: { ignore: [] },           // contacts that aren't people (a bot, a gate intercom, a shop), left off the Orbit page
   viewer: { notNames: [] },        // first names that are also common words or shared by public figures
   captionHost: 'localhost',
 };

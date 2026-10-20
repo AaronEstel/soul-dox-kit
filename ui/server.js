@@ -206,6 +206,7 @@ async function api(req, res, url) {
     const limit = Math.min(1000, Math.max(1, Number(q.get('limit')) || 200));
     return found(res, store.person(m[1], { offset, limit, reads }));
   }
+  if (p === '/api/orbit') return send(res, 200, orbitData());
   if (p === '/api/sources') return send(res, 200, store.familiesByMonth());
   if (p === '/api/status') return send(res, 200, store.status());
   if (p === '/api/docs') return send(res, 200, store.docs());
@@ -257,6 +258,16 @@ async function api(req, res, url) {
   }
   throw httpError(404, 'Not found');
 }
+// Who was around week by week, from scripts/orbit.js (in the search index folder); re-read when it changes
+let orbitCache = { mtime: 0, data: null };
+function orbitData() {
+  const file = path.join(require('../scripts/lib/paths').INDEX, 'orbit.json');
+  let st;
+  try { st = fs.statSync(file); } catch { return { missing: true, command: 'node scripts/orbit.js' }; }
+  if (st.mtimeMs !== orbitCache.mtime) orbitCache = { mtime: st.mtimeMs, data: JSON.parse(fs.readFileSync(file, 'utf8')) };
+  return orbitCache.data;
+}
+
 function found(res, data) { if (!data) throw httpError(404, 'Not found'); send(res, 200, data); }
 
 // The archive is a git repo: for reads older than the snapshot store, the last commit before the

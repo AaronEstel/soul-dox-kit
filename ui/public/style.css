@@ -358,4 +358,33 @@ details.plain > summary { cursor: pointer; color: var(--ink-2); }
 .doclist a { display: block; padding: 5px 0; border-top: 1px solid var(--grid); }
 .doclist a:first-child { border-top: none; }
 .doclist a .p { color: var(--muted); font-size: 12px; margin-left: 8px; }
+
+/* Orbit: the dial, its scrubber, and the lanes of months */
+.orbit-grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 14px; align-items: start; }
+@media (max-width: 880px) { .orbit-grid { grid-template-columns: minmax(0, 1fr); } }
+.orbit-controls { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
+.orbit .spacer { flex: 1; }
+.orbit-when { font-variant-numeric: tabular-nums; }
+.orbit-dial { display: block; width: 100%; max-width: 640px; margin: 4px auto 0; overflow: visible; }
+.orbit-dial .ring { fill: none; stroke: var(--grid); }
+.orbit-dial { --orbit-label: 11px; }
+.orbit-dial .ring-label { fill: var(--muted); font-size: calc(var(--orbit-label) * .9); }
+.orbit-dial .me { fill: var(--ink); }
+.orbit-dial .me-label { fill: var(--ink); font-size: calc(var(--orbit-label) * 1.1); font-weight: 650; }
+.orbit-dial g.p { transition: transform .35s ease, opacity .35s ease; outline: none; }
+.orbit-dial g.p.link { cursor: pointer; }
+.orbit-dial g.p:focus-visible circle { stroke: var(--focus); stroke-width: 2; }
+.orbit-dial .p-label { fill: var(--ink-2); font-size: var(--orbit-label); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }
+.orbit-scrub { position: relative; margin-top: 8px; }
+.orbit-strip { display: block; width: 100%; height: 40px; }
+.orbit-strip .marker { fill: var(--s2); }
+.orbit-years { position: relative; height: 16px; font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.orbit-years span { position: absolute; transform: translateX(-50%); }
+.orbit-scrub input[type=range] { width: 100%; margin: 2px 0 0; }
+.orbit-lanes .lane-name { fill: var(--ink-2); font-size: 11.5px; }
+.orbit-lanes a .lane-name { fill: var(--link); }
+.orbit-lanes .tick { fill: var(--muted); font-size: 10px; }
+.orbit-lanes .grid { stroke: var(--grid); }
+.orbit-lanes .cell { cursor: pointer; }
+@media (prefers-reduced-motion: reduce) { .orbit-dial g.p { transition: none; } }
 @media print { #top, #tip, #toast { display: none; } .card { border: none; box-shadow: none; } }

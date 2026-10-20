@@ -105,6 +105,7 @@ module.exports = {
   patreon: { creatorsByDate: {} },             // pledges the export leaves unnamed: { 'YYYY-MM-DD': { name, work } }
   spotify: { musicCutoff: null },              // first day not covered by the extended streaming history
   calendar: { quietNames: ['jane@example.com'] }, // calendars whose name isn't repeated on each line
+  orbit: { ignore: ['Acme Pharmacy'] },          // contacts that aren't people, left off the viewer's Orbit page
   viewer: { notNames: ['Eve', 'Grace'] },       // first names that are also words or public figures' names
   captionHost: 'localhost',                    // where scripts/caption_service.py runs
 };

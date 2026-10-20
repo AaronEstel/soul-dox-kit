@@ -3,6 +3,7 @@
 //   #/y/2019          year (heatmap + summary)    #/p/<slug>      one person
 //   #/m/2019-06       month (calendar + summary)  #/sources       sources over time + rollup status
 //   #/d/2019-06-09    one day                     #/search?q=…    full-text search
+//   #/orbit?w=…       who was around, week by week
 //   #/docs  #/doc/<path>                           memory / life / meta documents
 'use strict';
 
@@ -822,6 +823,212 @@ async function viewPerson(slug) {
       h('div', { class: 'rail' }, h('div', { class: 'card' }, h('h3', null, `Days mentioning ${p.name.split(' ')[0]}`), list, h('div', { style: 'margin-top:8px' }, more)))));
 }
 
+// Orbit ------------------------------------------------------------------------------------------------
+// Who was around, week by week (scripts/orbit.js): the owner at the center and everyone they talked with in the
+// chosen stretch placed closer the more they talked. Each person keeps one bearing, so they move in and out along
+// it as the weeks change. Below, the most-talked-to people as lanes of months.
+
+const ORBIT_SLOT = new Map([['Messenger', 1], ['Texts', 2], ['Calls', 2], ['Twitter', 3], ['Discord', 7], ['Telegram', 4], ['Instagram', 5], ['Facebook', 6]]);
+const orbitColor = (ch) => `var(--s${ORBIT_SLOT.get(ch) || 0})`;
+const ORBIT_LEGEND = [['Messenger', 'Messenger'], ['Texts', 'Texts and calls'], ['Twitter', 'Twitter'], ['Discord', 'Discord'], ['Telegram', 'Telegram'], ['Instagram', 'Instagram'], ['Facebook', 'Facebook'], ['Other', 'Other']];
+const ORBIT_WINDOWS = [[4, '4 weeks'], [13, '3 months'], [52, 'a year']];
+const ORBIT_RINGS = [[300, '300'], [50, '50'], [10, '10'], [2, '2']];   // interactions per 4 weeks
+const ORBIT_REF = 600;      // per 4 weeks: this close to the center or closer
+const ORBIT_LABELS = 16;    // names shown on the dial; the rest on hover
+const ORBIT_LANES = 40;
+
+async function viewOrbit(params) {
+  setNav('orbit'); setTitle('Orbit');
+  const o = await api('/api/orbit');
+  const head = (sub) => h('div', { class: 'pnav' }, h('h1', null, 'Orbit', h('span', { class: 'sub' }, sub)));
+  if (o.missing) {
+    return setView(head('who was around, week by week'), h('div', { class: 'card empty' },
+      'No orbit data yet. From the data repo, run ', h('code', null, `node ../soul-dox-kit/${o.command}`), ' (it reads every conversation, a few minutes), then reload.'));
+  }
+  const N = o.weeks;
+  const t0 = parseDate(o.start);
+  const weekDate = (i) => { const d = new Date(t0); d.setDate(d.getDate() + 7 * i); return d; };
+  const ymd = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  // whole days first, so a daylight-saving hour doesn't pull a Monday into the week before
+  const weekOf = (s) => Math.max(0, Math.min(N - 1, Math.floor(Math.round((parseDate(s) - t0) / 86400000) / 7)));
+
+  // Running totals per person, so any window's sum is one subtraction
+  const people = o.people.map((p, rank) => {
+    const cum = new Float64Array(N + 1);
+    const wk = new Float64Array(N);
+    for (const [i, s] of p.w) wk[i] = s;
+    for (let i = 0; i < N; i++) cum[i + 1] = cum[i] + wk[i];
+    const angle = (rank * 137.50776 * Math.PI) / 180;   // golden angle: bearings spread evenly by rank
+    return { ...p, cum, angle, primary: Object.keys(p.ch)[0] || 'Other' };
+  });
+  const totalWeek = new Float64Array(N);
+  for (const p of o.people) for (const [i, s] of p.w) totalWeek[i] += s;
+
+  let win = store.get('orbitWindow', 13);
+  let week = params.get('w') ? weekOf(params.get('w')) : N - 1;
+  let timer = null;
+
+  // ---- the dial ----
+  const S = 640, C = S / 2, R0 = 52, R1 = 300;
+  const closeness = (s4) => Math.min(1, Math.log10(1 + s4) / Math.log10(1 + ORBIT_REF));
+  const radius = (s4) => R1 - (R1 - R0) * closeness(s4);
+  const dial = svg('svg', { class: 'orbit-dial', viewBox: `0 0 ${S} ${S}`, role: 'img', 'aria-label': 'People by how much they were talked with' });
+  for (const [v, label] of ORBIT_RINGS) {
+    const r = radius(v);
+    dial.append(svg('circle', { class: 'ring', cx: C, cy: C, r }), svg('text', { class: 'ring-label', x: C + 4, y: C - r - 3 }, label));
+  }
+  dial.append(svg('text', { class: 'ring-label', x: C + 4, y: C - R1 - 16 }, 'interactions per 4 weeks'));
+  dial.append(svg('circle', { class: 'me', cx: C, cy: C, r: 9 }), svg('text', { class: 'me-label', x: C, y: C + 24, 'text-anchor': 'middle' }, o.owner));
+  const layer = svg('g');
+  dial.append(layer);
+  const nodes = new Map();   // key -> { g, dot, label }
+  const nodeFor = (p) => {
+    let n = nodes.get(p.key);
+    if (n) return n;
+    const dot = svg('circle', { r: 4, fill: orbitColor(p.primary) });
+    const label = svg('text', { class: 'p-label' }, p.name);
+    const g = svg('g', { class: 'p', tabindex: '0' }, dot, label);
+    if (p.slug) g.addEventListener('click', () => { location.hash = `#/p/${p.slug}`; });
+    onTip(g, () => [h('div', { class: 'big' }, p.name), tipRow(`in these ${ORBIT_WINDOWS.find((x) => x[0] === win)[1]}`, fmtNum(Math.round(score(p)))),
+      ...Object.entries(p.ch).slice(0, 4).map(([c, v]) => tipRow(c, fmtNum(Math.round(v)), orbitColor(c))),
+      h('div', { class: 'muted small' }, `all time · ${p.first.slice(0, 7)} to ${p.last.slice(0, 7)}`)]);
+    layer.append(g);
+    n = { g, dot, label };
+    nodes.set(p.key, n);
+    return n;
+  };
+  const score = (p) => p.cum[week + 1] - p.cum[Math.max(0, week - win + 1)];
+
+  // ---- side list, timeline strip and controls ----
+  const list = h('div', { class: 'orbit-list' });
+  const when = h('div', { class: 'orbit-when' });
+  const slider = h('input', { type: 'range', id: 'orbit-week', min: 0, max: N - 1, value: week, 'aria-label': 'Week' });
+  const strip = svg('svg', { class: 'orbit-strip', viewBox: `0 0 ${N} 40`, preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+  const tmax = Math.log10(1 + Math.max(...totalWeek));
+  totalWeek.forEach((v, i) => { if (v) { const hgt = 38 * Math.log10(1 + v) / tmax; strip.append(svg('rect', { x: i, y: 40 - hgt, width: 1.05, height: hgt, fill: 'var(--q2)' })); } });
+  const marker = svg('rect', { class: 'marker', x: 0, y: 0, width: 2, height: 40 });
+  strip.append(marker);
+  const years = h('div', { class: 'orbit-years' });
+  for (let y = t0.getFullYear() + 1; y <= weekDate(N - 1).getFullYear(); y++) {
+    const i = weekOf(`${y}-01-01`);
+    if (y % (N > 600 ? 2 : 1) === 0) years.append(h('span', { style: `left:${(100 * i) / N}%` }, String(y)));
+  }
+  const playBtn = h('button', { type: 'button', onclick: () => (timer ? stop() : play()) }, 'Play');
+  const step = (d) => { week = Math.max(0, Math.min(N - 1, week + d)); draw(); };
+  const winChips = h('div', { class: 'chips' }, ORBIT_WINDOWS.map(([w, label]) => h('button', { type: 'button', class: `chip${w === win ? ' on' : ''}`, dataset: { w }, onclick: (e) => {
+    win = w; store.set('orbitWindow', w);
+    for (const b of winChips.children) b.classList.toggle('on', Number(b.dataset.w) === w);
+    draw();
+  } }, label)));
+  slider.addEventListener('input', () => { week = Number(slider.value); draw(); });
+  function play() {
+    if (week >= N - 1) week = 0;
+    playBtn.textContent = 'Pause';
+    timer = setInterval(() => {
+      if (!dial.isConnected) return stop();
+      if (week >= N - 1) return stop();
+      week++; draw();
+    }, 110);
+  }
+  function stop() { clearInterval(timer); timer = null; playBtn.textContent = 'Play'; }
+
+  function draw() {
+    slider.value = week;
+    marker.setAttribute('x', week - 1);
+    const end = weekDate(week), begin = weekDate(Math.max(0, week - win + 1));
+    end.setDate(end.getDate() + 6);
+    replace(when, h('strong', null, `${shortDate(ymd(begin))} – ${shortDate(ymd(end))}`), ' ',
+      h('a', { href: `#/m/${ymd(end).slice(0, 7)}` }, monthName(ymd(end).slice(0, 7))));
+    history.replaceState(null, '', `#/orbit?w=${ymd(weekDate(week))}`);
+    const scored = people.map((p) => ({ p, s: score(p) })).filter((x) => x.s * 4 / win >= 0.5).sort((a, b) => b.s - a.s);
+    const shown = new Set();
+    const placed = [];   // label boxes already drawn, so a name that would overlap one waits for hover
+    // names stay about 11px on screen however small the dial is drawn
+    const px = Math.min(20, Math.max(11, (11 * S) / (dial.getBoundingClientRect().width || S)));
+    dial.style.setProperty('--orbit-label', `${px.toFixed(1)}px`);
+    const fits = (b) => !placed.some((q) => b.x0 < q.x1 && q.x0 < b.x1 && Math.abs(b.y - q.y) < px + 2);
+    scored.forEach(({ p, s }, i) => {
+      const s4 = (s * 4) / win;
+      const r = radius(s4);
+      const n = nodeFor(p);
+      const x = C + r * Math.cos(p.angle), y = C + r * Math.sin(p.angle);
+      n.g.style.transform = `translate(${x}px, ${y}px)`;
+      n.g.style.opacity = 1;
+      n.dot.setAttribute('r', (2.5 + 2.2 * Math.log10(1 + s4)).toFixed(1));
+      const right = Math.cos(p.angle) >= 0;
+      n.label.setAttribute('x', right ? px * 0.7 : -px * 0.7);
+      n.label.setAttribute('y', px * 0.36);
+      n.label.setAttribute('text-anchor', right ? 'start' : 'end');
+      const wide = 0.57 * px * p.name.length + 4;
+      const box = { x0: right ? x + 6 : x - 6 - wide, x1: right ? x + 6 + wide : x - 6, y };
+      const show = i < ORBIT_LABELS && fits(box);
+      if (show) placed.push(box);
+      n.label.style.display = show ? '' : 'none';
+      n.g.classList.toggle('link', Boolean(p.slug));
+      shown.add(p.key);
+    });
+    for (const [k, n] of nodes) if (!shown.has(k)) { n.g.style.opacity = 0; n.label.style.display = 'none'; }
+    const top = scored.slice(0, 20);
+    replace(list, top.length ? hbars(top.map(({ p, s }) => ({ label: p.name, value: Math.round(s), color: orbitColor(p.primary), href: p.slug ? `#/p/${p.slug}` : '#/orbit' })))
+      : h('div', { class: 'empty' }, 'No conversations recorded in these weeks.'));
+  }
+
+  // ---- lanes: the most-talked-to people, month by month ----
+  const months = [];
+  for (let d = new Date(t0.getFullYear(), t0.getMonth(), 1); d <= weekDate(N - 1); d.setMonth(d.getMonth() + 1)) months.push(`${d.getFullYear()}-${pad2(d.getMonth() + 1)}`);
+  const mIndex = new Map(months.map((m, i) => [m, i]));
+  let laneSort = store.get('orbitLaneSort', 'first');
+  const laneBox = h('div', { class: 'scrollx' });
+  const CELL = 4, ROW = 15, LBL = 150;
+  const bins = [1, 8, 30, 100, 300];
+  const binOf = (v) => { let b = 0; for (let i = 0; i < bins.length; i++) if (v >= bins[i]) b = i + 1; return b; };
+  function drawLanes() {
+    const lane = people.slice(0, ORBIT_LANES).slice().sort((a, b) => laneSort === 'total' ? b.total - a.total : a.first.localeCompare(b.first));
+    const W = LBL + months.length * CELL + 8, H = lane.length * ROW + 22;
+    const el = svg('svg', { class: 'orbit-lanes', width: W, height: H, viewBox: `0 0 ${W} ${H}` });
+    months.forEach((m, i) => { if (m.endsWith('-01') && Number(m.slice(0, 4)) % 2 === 0) el.append(svg('text', { class: 'tick', x: LBL + i * CELL, y: H - 6 }, m.slice(0, 4)), svg('line', { class: 'grid', x1: LBL + i * CELL, x2: LBL + i * CELL, y1: 0, y2: H - 18 })); });
+    lane.forEach((p, r) => {
+      const y = r * ROW;
+      const name = svg('text', { class: 'lane-name', x: LBL - 8, y: y + 11, 'text-anchor': 'end' }, p.name.length > 22 ? p.name.slice(0, 21) + '…' : p.name);
+      el.append(p.slug ? svg('a', { href: `#/p/${p.slug}` }, name) : name);
+      const byMonth = new Map();
+      for (const [i, s] of p.w) { const m = ymd(weekDate(i)).slice(0, 7); byMonth.set(m, (byMonth.get(m) || 0) + s); }
+      for (const [m, v] of byMonth) {
+        const b = binOf(v); if (!b) continue;
+        const cell = svg('rect', { x: LBL + mIndex.get(m) * CELL, y: y + 2, width: CELL - 0.5, height: ROW - 4, rx: 1, fill: `var(--q${b})`, class: 'cell' });
+        onTip(cell, () => [h('div', { class: 'big' }, `${p.name} · ${monthName(m)}`), tipRow('interactions', fmtNum(Math.round(v)))]);
+        cell.addEventListener('click', () => { week = weekOf(`${m}-28`); draw(); dial.scrollIntoView({ behavior: 'smooth', block: 'center' }); });
+        el.append(cell);
+      }
+    });
+    replace(laneBox, el);
+  }
+  const laneChips = h('div', { class: 'chips' }, [['first', 'By first contact'], ['total', 'By total']].map(([k, label]) => h('button', { type: 'button', class: `chip${k === laneSort ? ' on' : ''}`, dataset: { k }, onclick: () => {
+    laneSort = k; store.set('orbitLaneSort', k);
+    for (const b of laneChips.children) b.classList.toggle('on', b.dataset.k === k);
+    drawLanes();
+  } }, label)));
+
+  const legend = h('div', { class: 'chips small' }, ORBIT_LEGEND.map(([c, label]) => h('span', { class: 'chip' }, h('span', { class: 'swatch round', style: `background:${orbitColor(c)}` }), label)));
+  const total = o.people.reduce((n, p) => n + p.total, 0);
+  setView(
+    head(`who was around, week by week · ${fmtNum(o.people.length)} people, ${fmtNum(Math.round(total))} interactions from texts, calls, DMs, group chats and replies`),
+    h('div', { class: 'orbit-grid' },
+      h('div', { class: 'card orbit' },
+        h('div', { class: 'orbit-controls' }, when, h('div', { class: 'spacer' }), winChips),
+        dial,
+        h('div', { class: 'orbit-scrub' }, strip, years, slider),
+        h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { type: 'button', onclick: () => step(-1), 'aria-label': 'Previous week' }, '←'), playBtn,
+          h('button', { type: 'button', onclick: () => step(1), 'aria-label': 'Next week' }, '→'), h('div', { class: 'spacer' }), legend)),
+      h('div', { class: 'card' }, h('h3', null, 'Most in touch'), list,
+        h('p', { class: 'muted small', style: 'margin:10px 0 0' }, 'An interaction is a message either way in a one-on-one thread, a text, or a reply. In group chats, other people’s messages count at ',
+          `${o.weights.group}× and only on days ${o.owner} wrote there; a call counts as ${o.weights.call}. Likes don’t count. Built ${shortDate(o.built.slice(0, 10))}.`))),
+    h('div', { class: 'card section' }, h('div', { class: 'chart-title' }, `The ${ORBIT_LANES} most talked-to, by month`, h('span', { class: 'spacer' }), laneChips), laneBox,
+      h('p', { class: 'muted small', style: 'margin:8px 0 0' }, 'Click a month to move the dial there.')));
+  draw();
+  drawLanes();
+}
+
 // Sources ----------------------------------------------------------------------------------------------
 
 async function viewSources() {
@@ -1103,6 +1310,7 @@ async function router() {
     if (a === 'd' && /^\d{4}-\d{2}-\d{2}$/.test(b)) return await viewDay(b);
     if (a === 'people') return await viewPeople();
     if (a === 'p' && b) return await viewPerson(b);
+    if (a === 'orbit') return await viewOrbit(params);
     if (a === 'sources') return await viewSources();
     if (a === 'search') return await viewSearch(params);
     if (a === 'docs') return await viewDocs();
