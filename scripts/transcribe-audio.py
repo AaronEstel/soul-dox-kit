@@ -90,11 +90,18 @@ def main():
     for f in todo:
         try:
             audio = load(f, exe)
-        except subprocess.CalledProcessError:
-            print(f'{os.path.basename(f)}: ffmpeg could not read it; skipped')
-            continue
+        except subprocess.CalledProcessError as e:
+            # a video with no sound at all (Twitter's GIFs are saved as silent .mp4s) makes ffmpeg fail with no output
+            # stream: write an empty transcript so it counts as done, like a clip with no speech
+            if b'does not contain any stream' in (e.stderr or b'') or b'matches no streams' in (e.stderr or b''):
+                audio = np.zeros(0, np.float32)
+            else:
+                print(f'{os.path.basename(f)}: ffmpeg could not read it; skipped')
+                continue
         if not len(audio):
-            print(f'{os.path.basename(f)}: no audio track; skipped')
+            with open(f + '.txt', 'w', encoding='utf-8') as out:
+                out.write('\n')
+            print(f'{os.path.basename(f)}: no audio track')
             continue
         text, lang = run(audio)
         result = {'language': lang}
