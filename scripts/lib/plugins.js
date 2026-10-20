@@ -102,7 +102,7 @@ function render(plugin, records, ctx = context()) {
       const line = scrub(format(l));
       // 'file': a day that already cites the line's source file has had its lines, however edited since
       const also = (l.seenAs || []).map(scrub);   // other text that, already in the day file, means this line is too
-      if (plugin.dedupe === 'file') return { line, key: line.replace(/ — \*Source:.*$/, ''), cites: `*Source: ${l.ref.file}*`, also };
+      if (plugin.dedupe === 'file') return { line, key: line.replace(/ — \*Source:.*$/, ''), cites: scrub(`*Source: ${l.ref.file}*`), also };
       return plugin.dedupe === 'line' || seen.get(l.label) > 1 ? { line, key: line.replace(/ — \*Source:.*$/, ''), whole: true, also } : { line, key: `**${scrub(l.label)}**`, also };
     }));
   }

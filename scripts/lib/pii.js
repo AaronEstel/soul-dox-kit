@@ -102,6 +102,8 @@ function maskPII(text) {
     .replace(/\b\d{1,6}\s+(?:[NSEWnsew]\.?\s+)?[A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+)?\s+([A-Z][a-z]+,?\s+[A-Z]{2})\s+\d{5}(?:-\d{4})?\b/g, '$1')
     .replace(/\b((?:verification|security|one-time|login|access|confirmation|booking|reservation)(?: code| number| no\.?| id)?(?: is)?\s*[:(#]*\s*#?\s*)([A-Z0-9]*\d[A-Z0-9]{3,11})\b/gi, '$1[code]')
     .replace(/\b(code: ?)[A-Z0-9]*\d[A-Z0-9]{2,9}(?:[ -][A-Z0-9]{3,6}){0,4}\b/gi, '$1[code]')
+    // booking references: "Ref: BTJW-JUFW-ZWNJ", "link ref: 3f2a…" (letters-only codes in dashed groups, or long hex)
+    .replace(/\b((?:link )?ref(?:erence)?(?: no\.?| number)?\s*[:#]\s*)(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[A-Z0-9]{3,8}(?:-[A-Z0-9]{3,8}){1,5})\b/gi, '$1[code]')
     // texted one-time codes: "Your Uber code is 1234", "purchase code 123456", "code for Earnin is 4321",
     // "SMS passcodes: 1111111 2222222 ...", "654321 is your security code"
     .replace(/\b((?:code|passcode|pin|otp)s?(?: for [\w.' -]{1,30}?)? is\s*|(?:passcode|pin|otp)s?:\s*|purchase code\s+)\d{4,8}\b/gi, '$1[code]')
