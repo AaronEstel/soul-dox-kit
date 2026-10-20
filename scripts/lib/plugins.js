@@ -9,7 +9,13 @@ const { maskPII } = require('./pii');
 const { redactDeadnames } = require('../redact-deadname');
 const { transcript, voiceTag, videoTag, caption } = require('./voice');
 
-const scrub = (s) => redactDeadnames(maskPII(s));
+// maskPII until nothing changes: one pass can uncover another identifier ("6120 W 100 N": the road number goes
+// first, then the house number), which is why a parse used to be followed by redact-pii.js
+function scrub(s) {
+  let out = maskPII(s);
+  for (let i = 0; i < 3; i++) { const again = maskPII(out); if (again === out) break; out = again; }
+  return redactDeadnames(out);
+}
 
 // Canonical names for platform handles, from meta/aliases.json
 function aliasNames() {
