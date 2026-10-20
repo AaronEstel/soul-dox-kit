@@ -99,7 +99,8 @@ function render(plugin, records, ctx = context()) {
     const seen = new Map();
     for (const l of lines) seen.set(l.label, (seen.get(l.label) || 0) + 1);
     out.set(day, lines.map((l) => {
-      const line = scrub(format(l));
+      // toWellFormed: half an emoji (text cut at a length) becomes "�", as it does once written to the file
+      const line = scrub(format(l)).toWellFormed();
       // 'file': a day that already cites the line's source file has had its lines, however edited since
       const also = (l.seenAs || []).map(scrub);   // other text that, already in the day file, means this line is too
       // replaces(old): the day's line under this label is swapped for this one when it says so (a later snapshot saw more)
