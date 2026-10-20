@@ -27,7 +27,7 @@ function threadName(title) {
 
 function dumpYear(DATA, year) {
   return new Promise((resolve, reject) => {
-    execFile(process.execPath, [DUMP, String(year)], { cwd: DATA, env: { ...process.env, SOULDOX_DATA: DATA }, maxBuffer: 1 << 30 },
+    execFile(process.execPath, [DUMP, String(year), '--all'], { cwd: DATA, env: { ...process.env, SOULDOX_DATA: DATA }, maxBuffer: 1 << 30 },
       (err, out) => err ? reject(err) : resolve(out));
   });
 }

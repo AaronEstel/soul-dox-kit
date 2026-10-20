@@ -45,20 +45,27 @@ function pointsAt(t, accountId) {
   return { reply, quotes };
 }
 
-// Liked tweets that reply to or mention `handle`, dated by their ids: [{ id, at, text, user }].
-// The like itself isn't dated in the export; most likes come soon after the tweet.
-function likedMentions(dataDir, handle, ctx) {
+// Every liked tweet in an archive: [{ id, at, approx, posted, text, user, toMe, gone }].
+// The archive doesn't say when a like was made, so a like is dated by the tweet it liked. That is usually close:
+// like.js comes in runs listed in the order the likes were made, and within a run the liked tweets are from the
+// same day or two. A tweet much older than the ones liked around it (an old thread found later) takes their date
+// instead, with approx set. toMe: it replies to or mentions `handle`.
+function likedTweets(dataDir, handle, ctx) {
   const f = path.join(dataDir, 'like.js');
   if (!fs.existsSync(f)) return [];
   const s = fs.readFileSync(f, 'utf8');
   const me = new RegExp(`@${handle}\\b`, 'i');
-  const out = [];
-  for (const { like: l } of JSON.parse(s.slice(s.indexOf('[')))) {
-    if (!l.tweetId || !me.test(l.fullText || '')) continue;
+  const likes = JSON.parse(s.slice(s.indexOf('['))).map((x) => x.like).filter((l) => l.tweetId);
+  const posted = likes.map((l) => ctx.byId.get(l.tweetId)?.at || idTime(l.tweetId));
+  const NEAR = 5, WEEK = 7 * 864e5;
+  return likes.map((l, i) => {
+    const near = [...posted.slice(Math.max(0, i - NEAR), i), ...posted.slice(i + 1, i + 1 + NEAR)].sort((a, b) => a - b);
+    const mid = near.length ? near[near.length >> 1] : posted[i];
+    const approx = mid - posted[i] > WEEK;
     const c = ctx.byId.get(l.tweetId);
-    out.push({ id: l.tweetId, at: c?.at || idTime(l.tweetId), text: c?.text || l.fullText, user: c?.user || null, gone: ctx.missing.has(l.tweetId) });
-  }
-  return out;
+    return { id: l.tweetId, at: approx ? mid : posted[i], approx, posted: posted[i], text: c?.text || l.fullText || '', user: c?.user || null,
+      toMe: me.test(l.fullText || c?.text || ''), gone: ctx.missing.has(l.tweetId) };
+  });
 }
 
 // "@a @b actual text" -> "actual text"
@@ -79,4 +86,4 @@ function cleanText(text, maxLen = 280) {
   return t;
 }
 
-module.exports = { loadTwitterContext, pointsAt, likedMentions, stripMentions, idTime, expandTco, cleanText };
+module.exports = { loadTwitterContext, pointsAt, likedTweets, stripMentions, idTime, expandTco, cleanText };

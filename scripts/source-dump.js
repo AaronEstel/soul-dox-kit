@@ -6,6 +6,7 @@
 //   node scripts/source-dump.js 2009-07            # one month
 //   node scripts/source-dump.js 2008               # whole year
 //   node scripts/source-dump.js 2009-07 --only=messenger,twitter
+//   node scripts/source-dump.js 2024 --all          # also the records too many to read (most Twitter likes)
 //
 // Every source is a plugin (sources/*.js; docs/plugins.md): those with dump: 'thread' print as conversations,
 // those with 'posts' as entries on their days. --only takes plugin ids (or a family, like messenger). Sources whose
@@ -46,7 +47,7 @@ function stamp(ms) {
 }
 
 const byDay = {};   // day → [{ms, line}]
-const { threads: pt, posts } = dumpRecords(inRange, want);
+const { threads: pt, posts } = dumpRecords(inRange, want, { all: process.argv.includes('--all') });
 for (const p of posts) {
   const { day, time } = stamp(p.ms);
   (byDay[day] ||= []).push({ ms: p.ms, line: `[${time}] ${p.text}` });

@@ -5,12 +5,13 @@
 // named by date), and a later archive of the same account adds only what the earlier ones didn't have, so lines
 // keep citing the archive they first came from. What a tweet replied to or quoted comes from
 // fetch-twitter-context.js (_raw/twitter-context/).
-// Timeline: one line per tweet (not retweets), one per DM conversation per day, and one per group DM per day.
+// Timeline: one line per tweet (not retweets), one per DM conversation per day, one per group DM per day, and one
+// per day for the likes (dated by the liked tweet; see likedTweets in lib/twitter-context.js).
 
 const fs = require('fs');
 const path = require('path');
 const { twitterNames } = require('../scripts/lib/twitter-names');
-const { loadTwitterContext, pointsAt, likedMentions, stripMentions, expandTco, cleanText } = require('../scripts/lib/twitter-context');
+const { loadTwitterContext, pointsAt, likedTweets, stripMentions, expandTco, cleanText } = require('../scripts/lib/twitter-context');
 
 const loadJS = (f) => JSON.parse(fs.readFileSync(f, 'utf8').replace(/^window\.[^\s]+ = /, ''));
 const VIDEO = /\.(mp4|mov|webm)$/i;
@@ -118,12 +119,19 @@ module.exports = {
         }
       }
 
-      for (const l of likedMentions(data, handle, context)) {
+      // every like; source-dump.js prints the liked replies and mentions, and the rest only with --all (the search
+      // index reads them; rollups get the day line's count and top names). Most likes are of people with dossiers,
+      // so printing those too would add over half again to a month's dump.
+      for (const l of likedTweets(data, handle, context)) {
         if (!first(`like:${l.id}`)) continue;
+        const who = l.user ? `@${l.user}` : 'someone (not fetched yet)';
+        const name = l.user ? ctx.aliases.name('Twitter', l.user) : null;
         yield {
           id: `${handle}:like:${l.id}`, kind: 'like', time: l.at,
-          thread: `Liked reply to @${handle} from ${l.user ? `@${l.user}` : 'someone (not fetched yet)'}`, text: l.text,
-          ref: { file, locator: `liked tweet ${l.id}` },
+          thread: l.toMe ? `Liked reply to @${handle} from ${who}` : `Liked tweet from ${who}${name ? ` (${name})` : ''}`, text: l.text,
+          detail: !l.toMe,
+          data: { handle, user: l.user, name, toMe: l.toMe, approx: l.approx },
+          ref: { file, locator: `liked tweet ${l.id}${l.approx ? ', liked later than posted (date approximate)' : ''}` },
         };
       }
 
@@ -188,9 +196,11 @@ module.exports = {
 
   lines(records) {
     const out = [];
-    const dms = new Map();
+    const dms = new Map(), likes = new Map();
     for (const r of records) {
-      if (r.kind === 'post') {
+      if (r.kind === 'like') {
+        (likes.get(r.data.handle) || likes.set(r.data.handle, []).get(r.data.handle)).push(r);
+      } else if (r.kind === 'post') {
         if (r.data.full.startsWith('RT @')) continue;
         const text = cleanText(r.data.full);
         if (text) out.push({ label: `Twitter @${r.data.handle}${r.data.replyTo ? ` (reply to @${r.data.replyTo})` : ''}`, text, ref: { file: r.ref.file } });
@@ -205,6 +215,17 @@ module.exports = {
       const n = `${rs.length} ${rs.length === 1 ? 'message' : 'messages'}`;
       if (group) out.push({ label: `Twitter group DM @${handle}`, aside: `in ${who}`, text: n, ref: { file: rs[0].ref.file } });
       else out.push({ label: `Twitter DM @${handle}`, aside: `with ${who}`, text: n, ref: { file: rs[0].ref.file } });
+    }
+    // one line per account per day: how many it liked, and whose tweets most. Authors fill in as
+    // fetch-twitter-context.js reaches them, so a later run updates the line (unless a rollup has rewritten it).
+    for (const [handle, rs] of likes) {
+      const by = new Map();
+      for (const r of rs) if (r.data.user) { const w = r.data.name || `@${r.data.user}`; by.set(w, (by.get(w) || 0) + 1); }
+      const top = [...by].sort((a, b) => b[1] - a[1]).slice(0, 3);
+      const whose = !top.length ? '' : top[0][1] > 1 ? `, most from ${top.map(([w, c]) => (c > 1 ? `${w} (${c})` : w)).join(', ')}`
+        : `, including ${top.map(([w]) => w).join(', ')}`;
+      const ours = new RegExp(`^- \\*\\*Twitter likes @${handle}\\*\\*: \\d+ tweets?(, (most from|including) [^—]*)? — \\*Source: [^*]+\\*$`);
+      out.push({ label: `Twitter likes @${handle}`, text: `${rs.length} ${rs.length === 1 ? 'tweet' : 'tweets'}${whose}`, ref: { file: rs[0].ref.file }, replaces: (old) => ours.test(old) });
     }
     return out;
   },

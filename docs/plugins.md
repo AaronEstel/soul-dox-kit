@@ -67,6 +67,8 @@ name for a handle or `null`.
   ref: { file: '_raw/example/data.json', locator: 'chat 42, message 1871' },   // required: where it came from
   // ref.also: ['_raw/…']   other cited files it belongs with (the viewer shows it for those too)
   // shadowed: true         another record holds this one more fully: lines count it, readers skip it
+  // detail: true           one of too many to read (most Twitter likes): source-dump.js prints it only with --all,
+  //                        which the search index uses, so rollups read the day line instead
 }
 ```
 

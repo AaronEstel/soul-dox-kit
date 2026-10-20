@@ -231,7 +231,8 @@ const msOf = (r) =>(Number.isFinite(r.time) ? r.time : Date.parse(`${r.day}T12:0
 
 // source-dump.js: the records of `dump: 'thread'` plugins in a time range as conversations, and of `dump: 'posts'`
 // plugins as entries that each stand alone (a post, a note, a review). -> { threads: [{ title, msgs }], posts }
-function dumpRecords(inRange, want = () => true) {
+// A record marked `detail` (one of thousands of likes) is left out unless `all` (the search index asks for it).
+function dumpRecords(inRange, want = () => true, { all = false } = {}) {
   const ctx = context();
   const threads = [], posts = [];
   for (const p of findPlugins().values()) {
@@ -239,7 +240,7 @@ function dumpRecords(inRange, want = () => true) {
     const byThread = new Map();
     for (const r of readRecords(p, ctx)) {
       const mode = dumpMode(p, r);
-      if (!mode || r.shadowed) continue;   // shadowed: another record has this one, more fully
+      if (!mode || r.shadowed || (r.detail && !all)) continue;   // shadowed: another record has this one, more fully
       const ms = msOf(r);
       if (!inRange(ms)) continue;
       const t = r.thread || p.name || p.id;
