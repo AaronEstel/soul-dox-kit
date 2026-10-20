@@ -74,9 +74,18 @@ const format = (l) => `- ${Number.isFinite(l.time) ? `[${hhmm(l.time)}] ` : ''}*
 // short run of text, and a verb beside it may have lost its -s, so word-final s is dropped on both sides.
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const unS = (s) => s.replace(/(\w)(?:es|s)\b/g, '$1');
+// A rollup may also have added a summary after the original text (" (her graduation)", " — …"), so the entry cut
+// just before such an addition, after its last bracket, is tried as well.
 function correctedEntries(existing) {
-  return existing.split(/\n(?=- (?:\[[^\]\n]*\] )?\*\*)/).filter((e) => /\[[^\]\n]*\]/.test(e))
-    .map((e) => new RegExp(`^${e.split(' — *Source:')[0].split(/\[[^\]\n]*\]/).map((p) => esc(unS(p))).join('[^\\n]{0,40}?')}`));
+  const out = [];
+  for (const e of existing.split(/\n(?=- (?:\[[^\]\n]*\] )?\*\*)/).filter((x) => /\[[^\]\n]*\]/.test(x))) {
+    const body = e.split(' — *Source:')[0];
+    const last = body.lastIndexOf(']');
+    const cuts = [body];
+    for (const m of body.slice(last).matchAll(/ \(| — /g)) cuts.push(body.slice(0, last + m.index));
+    for (const c of cuts) out.push(new RegExp(`^${c.split(/\[[^\]\n]*\]/).map((p) => esc(unS(p))).join('[^\\n]{0,40}?')}`));
+  }
+  return out;
 }
 
 // day -> [{ line, key }], masked
