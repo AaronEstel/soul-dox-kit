@@ -93,6 +93,12 @@ function maskPII(text) {
     // Google My Activity search and Maps lines only: addresses typed without a street suffix ("1200 maple
     // springfield", "455 Main, Springfield"): drop the house number when a street word is followed by a comma or a nearby city
     .replace(new RegExp(`\\b\\d{2,6}\\s+(?=(?:[NSEWnsew]\\.?\\s+)?(?!(?:best|top|hour|hours|cheap|internet|things|ways|art|day|days|year|years|minute|minutes|mile|miles|steps)\\b)[A-Za-z]+(?:\\s+[A-Za-z]+)?(?:\\s*,${LOCAL_PLACES ? `|\\s+(?:${LOCAL_PLACES})\\b` : ''}))`, 'gi'), (m, off, s) => (/^- \*\*(Google (searches|Images searches|Maps|AI Mode|Shopping|Travel|Flights)|Opened from Google|Gmail searches)\b/.test(s) && s.includes('Takeout/My Activity/') ? '' : m))
+    // Google Maps search lines only: a search term (or a part of one after a comma) that starts with a house number
+    // ("123 west main", "Auto Parts, 45678 M-40, Springfield", "300 CR 12 N"): drop the number, unless a unit or a
+    // counting word follows it ("500 calories")
+    .replace(/(["]|, )\d{3,6} (?=[A-Za-z])(?!(?:best|top|hours?|minutes?|miles?|days?|years?|steps|calories|kcal|mg|lbs?|degrees|dollars|bucks|ways|things|people|zip|area|code|acres?)\b)/gi, (m, lead, off, s) => (/^- \*\*Google Maps\*\*/.test(s) && s.includes('Takeout/My Activity/') ? lead : m))
+    // county parcel numbers ("017-1003-011415")
+    .replace(/\b\d{3}-\d{4}-\d{6}\b/g, '[parcel number]')
     // The owner's and family's streets (config.pii.streetNames) turn up with no suffix ("5207 maple
     // springfield"): drop the house number
     .replace(STREET_NAMES ? new RegExp(`\\b\\d{2,6}\\s+(?=(?:[NSEWnsew]\\.?\\s+)?(?:${STREET_NAMES})\\b)`, 'gi') : NEVER, '')
