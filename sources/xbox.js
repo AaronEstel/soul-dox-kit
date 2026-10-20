@@ -1,0 +1,66 @@
+// Xbox profile data, pulled from xbox.com in the owner's signed-in browser with the same Xbox Live calls the profile
+// page makes (the Microsoft privacy export has no achievements): _raw/xbox/xbox-profile.json, with titles (every
+// game on the account and when it was last played) and achievements (unlock times, UTC). Xbox 360 achievements
+// earned offline carry no real time (year 0001) and are left out. Timeline: a line a day for achievements, and one
+// per game on the day it was last played.
+
+const fs = require('fs');
+const path = require('path');
+
+const file = (ctx) => path.join(ctx.RAW, 'xbox', 'xbox-profile.json');
+const list = (arr, max = 6) => {
+  const u = [...new Set(arr)], shown = u.slice(0, max), more = u.length - shown.length;
+  if (more > 0) return `${shown.join(', ')} and ${more} more`;
+  return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : shown[0] || '';
+};
+const platform = (devices) => ((devices || []).includes('Xbox360') ? 'Xbox 360' : (devices || []).length === 1 && devices[0] === 'PC' ? 'PC' : 'Xbox');
+
+module.exports = {
+  id: 'xbox',
+  name: 'Xbox',
+  describe: 'saved from xbox.com in your signed-in browser into _raw/xbox/xbox-profile.json',
+  folder: 'xbox',
+  detect: (ctx) => fs.existsSync(file(ctx)),
+  dedupe: 'line',
+  dump: false,
+
+  *read(ctx) {
+    const data = JSON.parse(fs.readFileSync(file(ctx), 'utf8'));
+    const ref = { file: ctx.rel(file(ctx)) };
+    for (const [id, t] of Object.entries(data.achievements || {})) {
+      for (const [i, a] of (t.unlocked || []).entries()) {
+        const ms = Date.parse(a.time || '');
+        if (!ms || new Date(ms).getUTCFullYear() < 2000) continue;
+        yield { id: `ach:${id}:${i}`, kind: 'achievement', time: ms, text: String(a.name || '').replace(/\s+/g, ' ').trim(),
+          data: { game: t.platform === 'Xbox360' ? `${t.name} (Xbox 360)` : t.name, gs: Number(a.gs) || 0 }, ref };
+      }
+    }
+    for (const [i, t] of (data.titles || []).entries()) {
+      const ms = Date.parse(t.titleHistory?.lastTimePlayed || '');
+      if (!ms) continue;
+      const a = t.achievement || {};
+      yield { id: `played:${i}`, kind: 'lastplayed', time: ms, text: t.name,
+        data: { platform: platform(t.devices), score: a.currentGamerscore ? ` — ${a.currentGamerscore} G${a.totalGamerscore ? ` of ${a.totalGamerscore}` : ''}` : '', minutes: t.minutesPlayed }, ref };
+    }
+  },
+
+  lines(records, ctx) {
+    const clock = new Intl.DateTimeFormat('en-US', { timeZone: ctx.config.timezone, hour: 'numeric', minute: '2-digit' });
+    const out = [];
+    const games = new Map();
+    for (const r of records.filter((r) => r.kind === 'achievement')) {
+      const g = games.get(r.data.game) || games.set(r.data.game, { names: [], gs: 0, first: r.time }).get(r.data.game);
+      g.names.push(r.text); g.gs += r.data.gs; g.first = Math.min(g.first, r.time);
+    }
+    if (games.size) {
+      const parts = [...games].sort((a, b) => a[1].first - b[1].first).map(([game, g]) => `${game} — ${list(g.names)}${g.gs ? ` (${g.gs} G)` : ''}, from ${clock.format(new Date(g.first))}`);
+      out.push({ label: 'Xbox achievements', text: parts.join('; '), ref: records[0].ref });
+    }
+    for (const r of records.filter((r) => r.kind === 'lastplayed')) {
+      // minutesPlayed counts time the game was running, idle and Quick Resume included
+      const m = r.data.minutes;
+      out.push({ label: 'Xbox (last played)', text: `${r.text} (${r.data.platform})${r.data.score}${m ? ` — ${m >= 60 ? `${Math.round(m / 60)} h` : `${m} min`} on record` : ''}`, ref: r.ref });
+    }
+    return out;
+  },
+};
