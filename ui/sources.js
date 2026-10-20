@@ -226,7 +226,9 @@ function loadedPlugins(rel) {
   const ctx = pluginContext();
   for (const p of plugins.values()) {
     if (p.viewer === false) continue;   // the viewer has a better reader of its own (Gmail's mbox)
-    if (p.folder && rel && !rel.startsWith(`${p.folder.replace(/\/$/, '')}/`)) continue;
+    // folder: a path under _raw/, a list of them, or a function of ctx giving them (folders set in the config)
+    const folders = [].concat(typeof p.folder === 'function' ? p.folder(ctx) : p.folder || []).filter(Boolean);
+    if (folders.length && rel && !folders.some((f) => rel.startsWith(`${f.replace(/\/$/, '')}/`))) continue;
     if (p.detect && !p.detect(ctx)) continue;
     let hit = pluginRecords.get(p.id);
     if (!hit || hit.sig !== filesSig(ctx.RAW, hit.files)) {

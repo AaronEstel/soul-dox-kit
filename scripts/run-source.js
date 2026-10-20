@@ -26,7 +26,7 @@ function run(id, { dry = false, check = false, records = false } = {}) {
   const rs = readRecords(p, ctx);
   if (records) { for (const r of rs) console.log(JSON.stringify(r)); return null; }
   const byDay = render(p, rs, ctx);
-  const res = write(byDay, { dry: dry || check });
+  const res = write(byDay, { dry: dry || check, present: p.present });
   const lines = [...byDay.values()].reduce((n, xs) => n + xs.length, 0);
   // anything else the plugin keeps besides day lines (Keep's long notes as memory documents)
   const extra = p.finish && !dry && !check ? p.finish(rs, ctx) : null;

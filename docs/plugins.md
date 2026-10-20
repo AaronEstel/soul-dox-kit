@@ -22,7 +22,8 @@ module.exports = {
   id: 'example',                       // short, lowercase; also the --only name in source-dump.js
   name: 'Example',
   describe: 'Settings → Privacy → Download your data; unzip into _raw/example/',
-  folder: 'example',                   // where under _raw/ its files are: the viewer reads it only for those
+  folder: 'example',                   // where under _raw/ its files are (a list, or (ctx) => list from the config):
+                                       // the viewer reads it only for files there
   detect: (ctx) => fs.existsSync(path.join(ctx.RAW, 'example', 'data.json')),
 
   // Every record in the export. An array or a generator; synchronous.
@@ -94,6 +95,12 @@ of a note whose end rollups rewrite, or the same minute's line under a contact's
 line there (a later browser snapshot that saw more of the day), or a string to put that instead (the old line
 with its counts updated, keeping a rollup's summary after them). A line with no `label` is written as its text
 alone.
+
+When a line can be recorded somewhere its day file doesn't show, the plugin can test that itself with
+`present(line, { day, read, cited, shift })`: `line` is the line object with its rendered text in `line.line`,
+`read(day)` any day file's text, `cited(file)` whether the timeline cites a file (or a folder holding it) anywhere,
+and `shift(day, n)` a neighbouring day. Old documents use it (a save already cited on another day), and old blogs
+(a post recorded on the day before or after, since archive copies were dated by day).
 
 Lines are masked until masking changes nothing (one pass can uncover another identifier) and normalised as the
 file will store them, so text cut through an emoji still matches once written.

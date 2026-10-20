@@ -15,6 +15,7 @@ module.exports = {
   id: 'texts',
   name: 'Texts and calls',
   describe: 'phones: config.devices.lgSms and config.devices.smsExports (see lib/lg-sms.js and lib/android-sms.js)',
+  folder: (ctx) => [...((ctx.config.devices || {}).smsExports || []).map((x) => x.rel), (ctx.config.devices || {}).lgSms],
   detect: () => true,
   dedupe: 'label',
   dump: 'posts',

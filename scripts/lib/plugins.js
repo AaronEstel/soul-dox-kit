@@ -105,7 +105,12 @@ function render(plugin, records, ctx = context()) {
     // dedupe 'label' recognizes a line by its label, unless the label comes twice that day: then by the whole line
     const seen = new Map();
     for (const l of lines) seen.set(l.label, (seen.get(l.label) || 0) + 1);
-    out.set(day, lines.map((l) => {
+    out.set(day, lines.map((l) => ({ ...keyed(l, seen), src: l })));
+  }
+  return out;
+
+  function keyed(l, seen) {
+    {
       // toWellFormed: half an emoji (text cut at a length) becomes "�", as it does once written to the file
       const line = scrub(format(l)).toWellFormed();
       // 'file': a day that already cites the line's source file has had its lines, however edited since
@@ -114,15 +119,37 @@ function render(plugin, records, ctx = context()) {
       if (l.replaces) return { line, key: `**${scrub(l.label)}**`, replaces: l.replaces, also };
       if (plugin.dedupe === 'file') return { line, key: line.replace(/ — \*Source:.*$/, ''), cites: scrub(`*Source: ${l.ref.file}*`), also };
       return plugin.dedupe === 'line' || seen.get(l.label) > 1 ? { line, key: line.replace(/ — \*Source:.*$/, ''), whole: true, also } : { line, key: `**${scrub(l.label)}**`, also };
-    }));
+    }
   }
-  return out;
+}
+
+// For a plugin's present() hook: any day file's text, and whether the timeline cites a file (or a folder holding it)
+function timelineLookup() {
+  const DAILY = path.join(DATA, 'timeline', 'daily');
+  const days = new Map();
+  let cites = null;
+  const read = (d) => { if (!days.has(d)) { const f = path.join(DAILY, `${d}.md`); days.set(d, fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : ''); } return days.get(d); };
+  const cited = (rel) => {
+    if (!cites) {
+      cites = new Set();
+      for (const f of fs.existsSync(DAILY) ? fs.readdirSync(DAILY) : []) {
+        for (const m of read(f.slice(0, 10)).matchAll(/Source: _raw\/([^*]+?)\s*\*/g)) for (const s of m[1].split(/;\s*_raw\//)) cites.add(s.trim());
+      }
+    }
+    const r = rel.replace(/^_raw\//, '');
+    return cites.has(r) || [...cites].some((c) => c.endsWith('/') && r.startsWith(c));
+  };
+  const shift = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
+  return { read, cited, shift };
 }
 
 // Adds each line whose key isn't in its day file yet, above any ## Notes, and swaps the lines a newer one replaces.
 // -> { added, replaced, present, created, files, fresh }
-function write(byDay, { dry = false } = {}) {
+// present(line, { day, read, cited, shift }): a plugin's own test for lines its other dedupe can't see (a document
+// already cited on another day, a blog post recorded on the day before)
+function write(byDay, { dry = false, present: isPresent = null } = {}) {
   const DAILY = path.join(DATA, 'timeline', 'daily');
+  const look = isPresent ? timelineLookup() : null;
   let added = 0, replaced = 0, present = 0, created = 0, files = 0;
   const fresh = [];
   for (const [day, all] of byDay) {
@@ -144,7 +171,8 @@ function write(byDay, { dry = false } = {}) {
     let corrected = null;
     const fixed = (key) => (corrected ||= existing ? correctedEntries(existing) : []).some((re) => re.test(unS(key)));
     const todo = lines.filter((l) => {
-      if ((existing && (existing.includes(l.key) || (l.cites && existing.includes(l.cites)) || (l.also || []).some((a) => existing.includes(a)))) || seen.has(l.key) || (l.whole && fixed(l.key))) { present++; return false; }
+      if ((existing && (existing.includes(l.key) || (l.cites && existing.includes(l.cites)) || (l.also || []).some((a) => existing.includes(a)))) || seen.has(l.key) || (l.whole && fixed(l.key))
+        || (isPresent && isPresent({ ...l.src, line: l.line }, { day, ...look }))) { present++; return false; }
       seen.add(l.key);
       return true;
     }).map((l) => l.line);

@@ -15,6 +15,7 @@ module.exports = {
   id: 'recordings',
   name: 'Voice recordings',
   describe: 'recorder folders copied from phones and cameras, listed in config.recordings',
+  folder: (ctx) => (ctx.config.recordings || []).map((r) => r.dir),
   detect: (ctx) => (ctx.config.recordings || []).length > 0,
   dedupe: 'label',
   dump: 'posts',
