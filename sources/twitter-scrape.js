@@ -71,7 +71,7 @@ module.exports = {
       } else {
         const name = ctx.aliases.name('Twitter', handle);
         yield { ...base, id: `scrape:reply:${t.id_str}`, kind: 'reply', thread: `Reply to @${t.in_reply_to_screen_name || ctx.config.owner.name} from @${handle}`,
-          author: name || `@${handle}`, text: `${stripMentions(text)}${context}`, data: { handle } };
+          author: name || undefined, text: `${stripMentions(text)}${context}`, data: { handle } };
       }
     }
   },

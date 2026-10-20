@@ -13,7 +13,8 @@
 // files for those. Links fetch-links.js has read get their title and description after them. Times are shown in
 // config.timezone.
 
-const { dumpRecords } = require('./lib/plugins');
+const { dumpRecords, withPluginFlags } = require('./lib/plugins');
+withPluginFlags();
 const { loadStore: loadLinks, annotate } = require('./lib/links');
 const { DATA } = require('./lib/paths');
 const config = require('./lib/config');

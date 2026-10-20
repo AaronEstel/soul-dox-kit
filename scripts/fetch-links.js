@@ -18,7 +18,8 @@
 const fs = require('fs');
 const path = require('path');
 const { DATA } = require('./lib/paths');
-const { findPlugins, context: pluginContext, readRecords, dayOf } = require('./lib/plugins');
+const { findPlugins, withPluginFlags, context: pluginContext, readRecords, dayOf } = require('./lib/plugins');
+withPluginFlags();
 const { linksIn, loadStore,saveStore, readPage, GONE, GENERIC, scrub, normalize, decode } = require('./lib/links');
 const { messageChunks } = require('./lib/message-chunks');
 

@@ -54,6 +54,16 @@ function findPlugins() {
   return out;
 }
 
+// A plugin that needs Node flags (node:sqlite wants --experimental-sqlite in Node 22) can only be read by a process
+// started with them. A script that reads every plugin calls this first: if this process lacks any of those flags,
+// it runs the same script again with them, waits, and exits with its status.
+function withPluginFlags() {
+  const flags = [...new Set([...findPlugins().values()].flatMap((p) => p.node || []))].filter((f) => !process.execArgv.includes(f));
+  if (!flags.length) return;
+  const r = require('child_process').spawnSync(process.execPath, [...process.execArgv, ...flags, ...process.argv.slice(1)], { stdio: 'inherit' });
+  process.exit(r.status ?? 1);
+}
+
 const dayOf = (r) => r.day || new Date(r.time).toISOString().slice(0, 10);
 
 function check(r, plugin, seen) {
@@ -269,4 +279,4 @@ function media(want = () => true) {
   return out;
 }
 
-module.exports = { findPlugins, context, readRecords, render, write, dumpRecords, dumpThreads, media, attachmentTag, recordText, dayOf, scrub };
+module.exports = { findPlugins, withPluginFlags, context, readRecords, render, write, dumpRecords, dumpThreads, media, attachmentTag, recordText, dayOf, scrub };

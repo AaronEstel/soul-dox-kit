@@ -18,7 +18,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { media, scrub } = require('./lib/plugins');
+const { media, scrub, withPluginFlags } = require('./lib/plugins');
+withPluginFlags();
 
 const args = process.argv.slice(2);
 const val = (flag) => { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] : null; };

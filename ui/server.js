@@ -14,6 +14,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
+require('../scripts/lib/plugins').withPluginFlags();   // plugins that read SQLite need node's flag for it
 const { createStore, diffLines } = require('./index');
 const state = require('./state');
 const { createSources } = require('./sources');
