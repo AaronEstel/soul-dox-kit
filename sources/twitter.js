@@ -222,9 +222,11 @@ module.exports = {
       const by = new Map();
       for (const r of rs) if (r.data.user) { const w = r.data.name || `@${r.data.user}`; by.set(w, (by.get(w) || 0) + 1); }
       const top = [...by].sort((a, b) => b[1] - a[1]).slice(0, 3);
+      // "from" when every author is named; "including" when some aren't known (deleted, or not fetched yet)
+      const all = by.size <= 3 && [...by.values()].reduce((a, b) => a + b, 0) === rs.length;
       const whose = !top.length ? '' : top[0][1] > 1 ? `, most from ${top.map(([w, c]) => (c > 1 ? `${w} (${c})` : w)).join(', ')}`
-        : `, including ${top.map(([w]) => w).join(', ')}`;
-      const ours = new RegExp(`^- \\*\\*Twitter likes @${handle}\\*\\*: \\d+ tweets?(, (most from|including) [^—]*)? — \\*Source: [^*]+\\*$`);
+        : `, ${all ? 'from' : 'including'} ${top.map(([w]) => w).join(', ')}`;
+      const ours = new RegExp(`^- \\*\\*Twitter likes @${handle}\\*\\*: \\d+ tweets?(, (most from|including|from) [^—]*)? — \\*Source: [^*]+\\*$`);
       out.push({ label: `Twitter likes @${handle}`, text: `${rs.length} ${rs.length === 1 ? 'tweet' : 'tweets'}${whose}`, ref: { file: rs[0].ref.file }, replaces: (old) => ours.test(old) });
     }
     return out;
