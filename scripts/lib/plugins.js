@@ -74,7 +74,8 @@ function readRecords(plugin, ctx = context()) {
 }
 
 const hhmm = (ms) => new Date(ms).toISOString().slice(11, 16);
-const format = (l) => `- ${Number.isFinite(l.time) ? `[${hhmm(l.time)}] ` : ''}**${l.label}**${l.aside ? ` (${l.aside})` : ''}${l.after || ''}${l.text ? `: ${l.text}` : ''} — *Source: ${l.ref.file}*`;
+// a line with no label is just its text (TikTok's lines were written that way)
+const format = (l) => (!l.label ? `- ${l.text} — *Source: ${l.ref.file}*` : `- ${Number.isFinite(l.time) ? `[${hhmm(l.time)}] ` : ''}**${l.label}**${l.aside ? ` (${l.aside})` : ''}${l.after || ''}${l.text ? `: ${l.text}` : ''} — *Source: ${l.ref.file}*`);
 
 // A line rollups have corrected still counts as there: a pronoun put in brackets ("[they get]") stands for any
 // short run of text, and a verb beside it may have lost its -s, so word-final s is dropped on both sides.
