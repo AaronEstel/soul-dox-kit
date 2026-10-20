@@ -225,6 +225,7 @@ function loadedPlugins(rel) {
   try { plugins = findPlugins(); } catch { return out; }
   const ctx = pluginContext();
   for (const p of plugins.values()) {
+    if (p.viewer === false) continue;   // the viewer has a better reader of its own (Gmail's mbox)
     if (p.folder && rel && !rel.startsWith(`${p.folder.replace(/\/$/, '')}/`)) continue;
     if (p.detect && !p.detect(ctx)) continue;
     let hit = pluginRecords.get(p.id);

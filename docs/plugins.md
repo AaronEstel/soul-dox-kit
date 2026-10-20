@@ -103,7 +103,8 @@ file will store them, so text cut through an emoji still matches once written.
 `read()` is synchronous. A source whose export has to be streamed (a multi-gigabyte mailbox) or decoded with an
 async library keeps a separate extract step that saves what matters into `_raw/<source>/` (Claude Code's
 `parse-claude-code.js` saves prompts from the transcripts, then runs the plugin), and the plugin reads that. A
-plugin that needs Node flags lists them (`node: ['--experimental-sqlite']` for `node:sqlite`), and
+plugin whose cited file the viewer already reads better (Gmail's mbox, Discord's game sessions) sets
+`viewer: false`. A plugin that needs Node flags lists them (`node: ['--experimental-sqlite']` for `node:sqlite`), and
 `run-source.js` restarts itself with them. Conversations usually get one
 line per thread per day; activity (searches, achievements, plays) usually gets one line per kind per day.
 

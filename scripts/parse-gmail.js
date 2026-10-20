@@ -1,166 +1,71 @@
 #!/usr/bin/env node
-// Parse Gmail mbox into daily timeline entries.
-// Extracts subject, sender, date for each email. Skips Spam and Trash.
+// Gmail, from Google Takeout's mbox (_raw/google/extracted/Takeout/Mail/All mail Including Spam and Trash.mbox).
+// The mbox is gigabytes, so this streams it once and saves each message's date, sender, recipient, subject and
+// whether it was sent (spam and trash left out) to _raw/gmail/headers.jsonl; sources/gmail.js writes the day lines
+// from that. A later run rescans only when the mbox is newer than what was saved (--rescan forces it).
+//
+// Usage: node scripts/parse-gmail.js [--rescan] [--dry|--check]
 
 const fs = require('fs');
-const { maskPII } = require('./lib/pii');
-const readline = require('readline');
 const path = require('path');
-const { DATA, RAW } = require('./lib/paths');
+const readline = require('readline');
+const { RAW } = require('./lib/paths');
 
 const MBOX = path.join(RAW, 'google/extracted/Takeout/Mail/All mail Including Spam and Trash.mbox');
-const TIMELINE_DIR = path.join(DATA, 'timeline/daily');
-const SRC = '_raw/google/extracted/Takeout/Mail/All mail Including Spam and Trash.mbox';
+const OUT = path.join(RAW, 'gmail', 'headers.jsonl');
 
-function appendLines(filePath, dateStr, newLines) {
-  if (!newLines.length) return 'noop';
-  if (!fs.existsSync(filePath)) {
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    fs.writeFileSync(filePath, `# ${dateStr}\n\n## Events\n${newLines.join('\n')}\n`);
-    return 'created';
-  }
-  const existing = fs.readFileSync(filePath, 'utf8');
-  const toAdd = newLines.map(maskPII).filter(l => !existing.includes(l));
-  if (!toAdd.length) return 'skipped';
-  fs.writeFileSync(filePath, existing.trimEnd() + '\n' + toAdd.join('\n') + '\n');
-  return 'updated';
-}
-
-// Decode MIME encoded-words: =?UTF-8?B?...?= or =?UTF-8?Q?...?=
+// MIME encoded words: =?UTF-8?B?...?= or =?UTF-8?Q?...?=
 function decodeMime(s) {
   if (!s) return '';
-  return s.replace(/=\?([^?]+)\?([BbQq])\?([^?]*)\?=/g, (_, _charset, enc, text) => {
+  return s.replace(/=\?([^?]+)\?([BbQq])\?([^?]*)\?=/g, (_, _cs, enc, text) => {
     try {
       if (enc.toUpperCase() === 'B') return Buffer.from(text, 'base64').toString('utf8');
-      return text.replace(/_/g, ' ').replace(/=([0-9A-Fa-f]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+      return text.replace(/_/g, ' ').replace(/=([0-9A-Fa-f]{2})/g, (__, h) => String.fromCharCode(parseInt(h, 16)));
     } catch { return text; }
   }).trim();
 }
-
-// Extract display name or email from From: header value
-function parseFrom(from) {
-  if (!from) return '';
-  const named = from.match(/"([^"]+)"\s*</) || from.match(/^([^<"@,]+?)\s*</);
+// a From/To header's display name, else its address
+function nameOf(v) {
+  if (!v) return '';
+  const named = v.match(/"([^"]+)"\s*</) || v.match(/^([^<"@,]+?)\s*</);
   if (named) return named[1].trim();
-  const email = from.match(/<([^>]+)>/) || from.match(/([^\s,]+@[^\s,]+)/);
-  return email ? email[1].trim() : from.trim();
+  const email = v.match(/<([^>]+)>/) || v.match(/([^\s,]+@[^\s,]+)/);
+  return email ? email[1].trim() : v.trim();
 }
 
-// RFC 2822 date → "YYYY-MM-DD" (UTC)
-function parseDate(s) {
-  if (!s) return null;
-  const d = new Date(s.trim());
-  if (isNaN(d.getTime())) return null;
-  return d.toISOString().slice(0, 10);
+async function scan() {
+  const out = fs.createWriteStream(`${OUT}.tmp`);
+  let n = 0, skipped = 0, head = {}, key = null, inHead = false;
+  const done = () => {
+    if (!Object.keys(head).length) return;
+    const labels = (head['x-gmail-labels'] || '').toLowerCase();
+    const ms = Date.parse((head.date || '').trim());
+    if (labels.includes('spam') || labels.includes('trash') || !Number.isFinite(ms)) { skipped++; return; }
+    out.write(`${JSON.stringify({ ms, sent: labels.includes('sent'), from: decodeMime(nameOf(head.from)), to: decodeMime(nameOf(head.to)), subject: decodeMime(head.subject || '(no subject)').slice(0, 100) })}\n`);
+    n++;
+  };
+  const rl = readline.createInterface({ input: fs.createReadStream(MBOX), crlfDelay: Infinity });
+  for await (const line of rl) {
+    if (/^From \S+ \w{3} \w{3}/.test(line)) { if (inHead) done(); head = {}; key = null; inHead = true; continue; }
+    if (!inHead) continue;
+    if (line === '') { done(); head = {}; key = null; inHead = false; continue; }
+    if ((line[0] === ' ' || line[0] === '\t') && key) { head[key] += ` ${line.trim()}`; continue; }
+    const c = line.indexOf(':');
+    if (c > 0) {
+      key = line.slice(0, c).toLowerCase();
+      if (['date', 'from', 'to', 'subject', 'x-gmail-labels'].includes(key)) head[key] = line.slice(c + 1).trimStart(); else key = null;
+    }
+  }
+  if (inHead) done();
+  await new Promise((r) => out.end(r));
+  fs.renameSync(`${OUT}.tmp`, OUT);
+  console.log(`Gmail: saved ${n} messages' headers (${skipped} spam, trash or undated left out) to _raw/gmail/headers.jsonl`);
 }
 
-// -----------------------------------------------------------------------
-// Stream the mbox
-// -----------------------------------------------------------------------
-const byDate = {}; // date → { received: [{from, subject}], sent: [{to, subject}] }
-
-let total = 0, skipped = 0;
-let curHeaders = {};
-let curHeaderKey = null;
-let inHeaders = false;
-
-function processMessage(headers) {
-  const labels = (headers['x-gmail-labels'] || '').toLowerCase();
-  if (labels.includes('spam') || labels.includes('trash')) { skipped++; return; }
-
-  const isSent = labels.includes('sent');
-  const date = parseDate(headers['date']);
-  // Gmail opened in April 2004; earlier Date headers are spam with forged dates.
-  if (!date || date < '2004-04-01') { skipped++; return; }
-
-  const subject = decodeMime(headers['subject'] || '(no subject)').slice(0, 100);
-  const from = decodeMime(parseFrom(headers['from'] || ''));
-  const to = decodeMime(parseFrom(headers['to'] || ''));
-
-  if (!byDate[date]) byDate[date] = { received: [], sent: [] };
-  if (isSent) {
-    byDate[date].sent.push({ to, subject });
-  } else {
-    byDate[date].received.push({ from, subject });
-  }
-  total++;
-}
-
-const rl = readline.createInterface({
-  input: fs.createReadStream(MBOX),
-  crlfDelay: Infinity,
-});
-
-rl.on('line', (line) => {
-  // mbox message separator
-  if (/^From \S+ \w{3} \w{3}/.test(line)) {
-    if (inHeaders && Object.keys(curHeaders).length) processMessage(curHeaders);
-    curHeaders = {};
-    curHeaderKey = null;
-    inHeaders = true;
-    return;
-  }
-
-  if (!inHeaders) return;
-
-  // End of headers
-  if (line === '') {
-    if (Object.keys(curHeaders).length) processMessage(curHeaders);
-    curHeaders = {};
-    curHeaderKey = null;
-    inHeaders = false;
-    return;
-  }
-
-  // Folded header continuation
-  if ((line[0] === ' ' || line[0] === '\t') && curHeaderKey) {
-    curHeaders[curHeaderKey] += ' ' + line.trim();
-    return;
-  }
-
-  // New header
-  const colon = line.indexOf(':');
-  if (colon > 0) {
-    curHeaderKey = line.slice(0, colon).toLowerCase();
-    const val = line.slice(colon + 1).trimStart();
-    // Only keep headers we care about
-    if (['date', 'from', 'to', 'subject', 'x-gmail-labels'].includes(curHeaderKey)) {
-      curHeaders[curHeaderKey] = val;
-    } else {
-      curHeaderKey = null;
-    }
-  }
-});
-
-rl.on('close', () => {
-  // Handle last message if file ends without blank line
-  if (inHeaders && Object.keys(curHeaders).length) processMessage(curHeaders);
-
-  console.log(`Processed: ${total} emails, skipped: ${skipped}`);
-  console.log(`Dates: ${Object.keys(byDate).length}`);
-
-  let created = 0, updated = 0, skippedFiles = 0;
-
-  for (const [date, data] of Object.entries(byDate).sort()) {
-    const lines = [];
-
-    if (data.received.length) {
-      const show = data.received.slice(0, 3).map(e => `${e.from} — "${e.subject}"`).join(' · ');
-      const more = data.received.length > 3 ? ` (+${data.received.length - 3} more)` : '';
-      lines.push(`- **Gmail**: ${data.received.length} received — ${show}${more} — *Source: ${SRC}*`);
-    }
-
-    if (data.sent.length) {
-      const show = data.sent.slice(0, 3).map(e => `"${e.subject}"`).join(' · ');
-      const more = data.sent.length > 3 ? ` (+${data.sent.length - 3} more)` : '';
-      lines.push(`- **Gmail (sent)**: ${data.sent.length} sent — ${show}${more} — *Source: ${SRC}*`);
-    }
-
-    const result = appendLines(path.join(TIMELINE_DIR, `${date}.md`), date, lines);
-    if (result === 'created') created++;
-    else if (result === 'updated') updated++;
-    else skippedFiles++;
-  }
-
-  console.log(`Created: ${created}, Updated: ${updated}, Skipped: ${skippedFiles}`);
-});
+(async () => {
+  if (!fs.existsSync(MBOX)) { console.log(`no Gmail export at ${MBOX}`); return; }
+  fs.mkdirSync(path.dirname(OUT), { recursive: true });
+  const stale = !fs.existsSync(OUT) || fs.statSync(OUT).mtimeMs < fs.statSync(MBOX).mtimeMs;
+  if (stale || process.argv.includes('--rescan')) await scan();
+  require('./run-source').run('gmail', { dry: process.argv.includes('--dry'), check: process.argv.includes('--check') });
+})().catch((e) => { console.error(e); process.exit(1); });
