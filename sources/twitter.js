@@ -1,8 +1,11 @@
 // Twitter/X archives (Settings → Your account → Download an archive of your data), each unzipped under
-// _raw/twitter/ (one folder per account; the handle comes from its data/account.js). Records: the account's
-// tweets and replies, the replies and mentions it liked (dated by the liked tweet), and its direct messages.
-// What a tweet replied to or quoted comes from fetch-twitter-context.js (_raw/twitter-context/).
-// Timeline: one line per tweet (not retweets), and one per DM conversation per day.
+// _raw/twitter/ (one folder per archive; the handle comes from its data/account.js). Records: the account's
+// tweets and replies (a long post's full text from note-tweet.js), the replies and mentions it liked (dated by
+// the liked tweet), and its direct messages, one-to-one and group. Archives are read oldest first (folders are
+// named by date), and a later archive of the same account adds only what the earlier ones didn't have, so lines
+// keep citing the archive they first came from. What a tweet replied to or quoted comes from
+// fetch-twitter-context.js (_raw/twitter-context/).
+// Timeline: one line per tweet (not retweets), one per DM conversation per day, and one per group DM per day.
 
 const fs = require('fs');
 const path = require('path');
@@ -22,7 +25,48 @@ function mediaById(dir) {
   }
   return m;
 }
+// a DM's text with its links expanded; an attached photo's link to the DM's media page is left out (the attachment shows it)
+const dmText = (m) => expandTco(m.text, { entities: { urls: (m.urls || []).map((u) => ({ url: u.url, expanded_url: u.expanded })) } }).replace(/\s*https:\/\/(?:twitter|x)\.com\/messages\/media\/\d+/g, '').trim();
 const asAttachment = (p) => ({ type: VIDEO.test(p) ? 'video' : 'photo', path: p });
+
+// note-tweet.js: the full text of posts longer than 280 characters, whose tweets.js copy is cut short. The two
+// aren't linked by id; a note is created in the same second as its tweet, and the tweet's text starts the note's.
+function noteTexts(data) {
+  const f = path.join(data, 'note-tweet.js');
+  if (!fs.existsSync(f)) return () => null;
+  const bySecond = new Map();
+  for (const { noteTweet: n } of loadJS(f)) {
+    const s = Math.floor(Date.parse(n.createdAt) / 1000);
+    (bySecond.get(s) || bySecond.set(s, []).get(s)).push(n.core?.text || '');
+  }
+  const start = (s) => s.replace(/^(?:@\w+\s+)+/, '').replace(/https:\/\/t\.co\/\S+/g, '').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim().slice(0, 40);
+  return (t) => {
+    const s = Math.floor(Date.parse(t.created_at) / 1000);
+    const cands = [s, s - 1, s + 1].flatMap((k) => bySecond.get(k) || []);
+    return cands.find((n) => start(n) && start(n) === start(t.full_text || '')) || null;
+  };
+}
+
+// A group DM's name at a given time (groups get renamed), or its members when it has none yet
+function groupNamer(entries, names, owner) {
+  const updates = [], members = new Set();
+  for (const { messages } of entries) {
+    for (const m of messages || []) {
+      if (m.conversationNameUpdate) updates.push({ at: Date.parse(m.conversationNameUpdate.createdAt), name: m.conversationNameUpdate.name });
+      if (m.messageCreate) members.add(m.messageCreate.senderId);
+      for (const k of ['participantsJoin', 'joinConversation']) for (const id of m[k]?.userIds || m[k]?.participantsSnapshot || []) members.add(id);
+    }
+  }
+  updates.sort((a, b) => a.at - b.at);
+  const others = [...members].filter((id) => id !== owner);
+  const shown = others.map((id) => names.nameOf(id)).filter(Boolean).slice(0, 3), rest = others.length - shown.length;
+  const people = shown.length ? `${shown.join(', ')}${rest > 0 ? ` and ${rest} other${rest > 1 ? 's' : ''}` : ''}` : others.length ? `${others.length} people` : 'a group with no one else in it';
+  return (ms) => {
+    let name = null;
+    for (const u of updates) if (u.at <= ms) name = u.name;
+    return name ? `"${name}"` : people;
+  };
+}
 
 module.exports = {
   id: 'twitter',
@@ -42,22 +86,28 @@ module.exports = {
       if (c) return `@${c.user} (${fmt.format(new Date(c.at))}): ${stripMentions(c.text).replace(/\n+/g, ' ')}`;
       return context.missing.has(id) ? '[deleted or protected]' : null;
     };
-    for (const d of fs.readdirSync(dir)) {
+    const had = new Map();   // account id -> ids an earlier archive already gave (tweets, likes, messages)
+    for (const d of fs.readdirSync(dir).sort()) {
       const data = path.join(dir, d, 'data');
       if (!fs.existsSync(path.join(data, 'account.js'))) continue;
       const acct = loadJS(path.join(data, 'account.js'))[0].account;
       const handle = acct.username;
       const file = `_raw/twitter/${d}/ (${handle})`;   // the viewer reads the whole archive folder
       const names = twitterNames(data);
+      const seen = had.get(acct.accountId) || had.set(acct.accountId, new Set()).get(acct.accountId);
+      const first = (key) => !seen.has(key) && seen.add(key);
 
       if (fs.existsSync(path.join(data, 'tweets.js'))) {
         const media = mediaById(path.join(data, 'tweets_media'));
+        const note = noteTexts(data);
         for (const { tweet: t } of loadJS(path.join(data, 'tweets.js'))) {
+          if (!first(`tweet:${t.id_str}`)) continue;
           const to = t.in_reply_to_screen_name ? ` (reply to @${t.in_reply_to_screen_name})` : '';
           const { reply, quotes } = pointsAt(t, acct.accountId);
           const context = [reply && shown(reply) && `\n    ↳ replying to ${shown(reply)}`, ...quotes.map((q) => shown(q) && `\n    ↳ quoting ${shown(q)}`)].filter(Boolean).join('');
           const attachments = (media.get(t.id_str) || []).map(asAttachment);
-          let text = expandTco(t.full_text, t);
+          const long = note(t);
+          let text = long ? `${(t.full_text.match(/^(?:@\w+\s+)+/) || [''])[0]}${long}` : expandTco(t.full_text, t);
           if (attachments.length) text = text.replace(/\s*\[media\]\s*/g, ' ').trim();   // shown as the attachments instead
           yield {
             id: `${handle}:tweet:${t.id_str}`, kind: 'post', time: Date.parse(t.created_at),
@@ -69,6 +119,7 @@ module.exports = {
       }
 
       for (const l of likedMentions(data, handle, context)) {
+        if (!first(`like:${l.id}`)) continue;
         yield {
           id: `${handle}:like:${l.id}`, kind: 'like', time: l.at,
           thread: `Liked reply to @${handle} from ${l.user ? `@${l.user}` : 'someone (not fetched yet)'}`, text: l.text,
@@ -88,18 +139,47 @@ module.exports = {
             threadOf.set(c.conversationId, `Twitter DM @${handle} with ${label}${n > 1 ? ` #${n}` : ''}`);
           }
           for (const { messageCreate: m } of c.messages || []) {
-            if (!m || !m.createdAt) continue;
+            if (!m || !m.createdAt || !first(`dm:${m.id}`)) continue;
             const ms = Date.parse(m.createdAt);
             if (Number.isNaN(ms)) continue;
             yield {
               id: `${handle}:dm:${m.id}`, kind: 'message', time: ms,
               thread: threadOf.get(c.conversationId),
               author: m.senderId === acct.accountId ? `@${handle}` : names.nameOf(m.senderId) || 'unknown account',
-              text: expandTco(m.text, { entities: { urls: (m.urls || []).map((u) => ({ url: u.url, expanded_url: u.expanded })) } }),
+              text: dmText(m),
               attachments: (media.get(m.id) || []).map(asAttachment),
               data: { handle, with: label, conversation: entry },
               ref: { file, locator: `conversation ${c.conversationId}, message ${m.id}` },
             };
+          }
+        }
+      }
+
+      if (fs.existsSync(path.join(data, 'direct-messages-group.js'))) {
+        const media = mediaById(path.join(data, 'direct_messages_group_media'));
+        const byId = new Map();   // one group can be listed as several entries
+        for (const { dmConversation: c } of loadJS(path.join(data, 'direct-messages-group.js'))) (byId.get(c.conversationId) || byId.set(c.conversationId, []).get(c.conversationId)).push(c);
+        for (const [id, entries] of byId) {
+          const nameAt = groupNamer(entries, names, acct.accountId);
+          // a group the owner never wrote in is nearly always spam they were added to (job, crypto and "investment"
+          // groups): kept as records, out of the timeline and source-dump.js
+          const spoke = entries.some((c) => (c.messages || []).some((m) => m.messageCreate?.senderId === acct.accountId));
+          for (const c of entries) {
+            for (const { messageCreate: m } of c.messages || []) {
+              if (!m || !m.createdAt || !first(`dm:${m.id}`)) continue;
+              const ms = Date.parse(m.createdAt);
+              if (Number.isNaN(ms)) continue;
+              const group = nameAt(ms);
+              yield {
+                id: `${handle}:groupdm:${m.id}`, kind: 'message', time: ms,
+                thread: `Twitter group DM @${handle} in ${group}`,
+                author: m.senderId === acct.accountId ? `@${handle}` : names.nameOf(m.senderId) || 'unknown account',
+                text: dmText(m),
+                attachments: (media.get(m.id) || []).map(asAttachment), shadowed: !spoke,
+                data: { handle, group, groupId: id },
+                ref: { file, locator: `group conversation ${id}, message ${m.id}` },
+              };
+            }
           }
         }
       }
@@ -114,14 +194,17 @@ module.exports = {
         if (r.data.full.startsWith('RT @')) continue;
         const text = cleanText(r.data.full);
         if (text) out.push({ label: `Twitter @${r.data.handle}${r.data.replyTo ? ` (reply to @${r.data.replyTo})` : ''}`, text, ref: { file: r.ref.file } });
-      } else if (r.kind === 'message') {
-        const k = `${r.data.handle}\t${r.data.with}\t${r.data.conversation}`;   // one line per conversation, even when two share a name
+      } else if (r.kind === 'message' && !(r.data.groupId && r.shadowed)) {
+        // one line per conversation, even when two share a name
+        const k = r.data.groupId ? `g\t${r.data.handle}\t${r.data.group}\t${r.data.groupId}` : `\t${r.data.handle}\t${r.data.with}\t${r.data.conversation}`;
         (dms.get(k) || dms.set(k, []).get(k)).push(r);
       }
     }
     for (const [k, rs] of dms) {
-      const [handle, who] = k.split('\t');
-      out.push({ label: `Twitter DM @${handle}`, aside: `with ${who}`, text: `${rs.length} ${rs.length === 1 ? 'message' : 'messages'}`, ref: { file: rs[0].ref.file } });
+      const [group, handle, who] = k.split('\t');
+      const n = `${rs.length} ${rs.length === 1 ? 'message' : 'messages'}`;
+      if (group) out.push({ label: `Twitter group DM @${handle}`, aside: `in ${who}`, text: n, ref: { file: rs[0].ref.file } });
+      else out.push({ label: `Twitter DM @${handle}`, aside: `with ${who}`, text: n, ref: { file: rs[0].ref.file } });
     }
     return out;
   },

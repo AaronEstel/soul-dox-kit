@@ -19,7 +19,9 @@ module.exports = {
 
   *read(ctx) {
     const dir = path.join(ctx.RAW, 'twitter');
-    for (const d of fs.readdirSync(dir)) {
+    // archives oldest first; a later archive adds only the messages the earlier ones didn't have
+    const had = new Set(), started = new Set();
+    for (const d of fs.readdirSync(dir).sort()) {
       const f = path.join(dir, d, 'data', 'grok-chat-item.js');
       if (!fs.existsSync(f)) continue;
       const src = ctx.rel(f);
@@ -31,8 +33,10 @@ module.exports = {
         if (!c.ask && g.sender?.name === 'User') c.ask = g.message;
         if (g.sender?.name === 'Agent' && g.attachments?.length && g.message?.includes('generated an image')) { const m = g.message.match(/prompt:\s*'([^']+)'/); if (m) c.images.push(m[1]); }
       }
-      const started = new Set();
       for (const [i, g] of items.entries()) {
+        const key = `${g.chatId}|${g.createdAt}|${g.sender?.name}|${(g.message || '').slice(0, 80)}`;
+        if (had.has(key)) continue;
+        had.add(key);
         const first = !started.has(g.chatId);
         started.add(g.chatId);
         yield {
