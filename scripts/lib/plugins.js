@@ -102,6 +102,8 @@ function render(plugin, records, ctx = context()) {
       const line = scrub(format(l));
       // 'file': a day that already cites the line's source file has had its lines, however edited since
       const also = (l.seenAs || []).map(scrub);   // other text that, already in the day file, means this line is too
+      // replaces(old): the day's line under this label is swapped for this one when it says so (a later snapshot saw more)
+      if (l.replaces) return { line, key: `**${scrub(l.label)}**`, replaces: l.replaces, also };
       if (plugin.dedupe === 'file') return { line, key: line.replace(/ — \*Source:.*$/, ''), cites: scrub(`*Source: ${l.ref.file}*`), also };
       return plugin.dedupe === 'line' || seen.get(l.label) > 1 ? { line, key: line.replace(/ — \*Source:.*$/, ''), whole: true, also } : { line, key: `**${scrub(l.label)}**`, also };
     }));
@@ -109,14 +111,24 @@ function render(plugin, records, ctx = context()) {
   return out;
 }
 
-// Adds each line whose key isn't in its day file yet, above any ## Notes. -> { added, present, created, files }
+// Adds each line whose key isn't in its day file yet, above any ## Notes, and swaps the lines a newer one replaces.
+// -> { added, replaced, present, created, files, fresh }
 function write(byDay, { dry = false } = {}) {
   const DAILY = path.join(DATA, 'timeline', 'daily');
-  let added = 0, present = 0, created = 0, files = 0;
+  let added = 0, replaced = 0, present = 0, created = 0, files = 0;
   const fresh = [];
-  for (const [day, lines] of byDay) {
+  for (const [day, all] of byDay) {
     const file = path.join(DAILY, `${day}.md`);
-    const existing = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+    let existing = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+    let swapped = false;
+    const lines = all.filter((l) => {
+      if (!l.replaces || !existing) return true;
+      const old = existing.split('\n').find((x) => x.startsWith('- ') && x.includes(l.key));
+      if (!old) return true;
+      present++;
+      if (old !== l.line && l.replaces(old)) { existing = existing.replace(old, l.line); swapped = true; replaced++; fresh.push(`${day} ${l.line} (replacing a line)`); }
+      return false;
+    });
     const seen = new Set();
     let corrected = null;
     const fixed = (key) => (corrected ||= existing ? correctedEntries(existing) : []).some((re) => re.test(unS(key)));
@@ -125,7 +137,7 @@ function write(byDay, { dry = false } = {}) {
       seen.add(l.key);
       return true;
     }).map((l) => l.line);
-    if (!todo.length) continue;
+    if (!todo.length) { if (swapped && !dry) fs.writeFileSync(file, existing); continue; }
     added += todo.length; files++;
     fresh.push(...todo.map((l) => `${day} ${l}`));
     if (dry) continue;
@@ -134,7 +146,7 @@ function write(byDay, { dry = false } = {}) {
     fs.writeFileSync(file, at < 0 ? `${existing.trimEnd()}\n${todo.join('\n')}\n`
       : `${existing.slice(0, at).trimEnd()}\n${todo.join('\n')}\n${existing.slice(at)}`);
   }
-  return { added, present, created, files, fresh };
+  return { added, replaced, present, created, files, fresh };
 }
 
 // An attachment as readers show it: a voice note or video with its transcript, a photo with its caption, else

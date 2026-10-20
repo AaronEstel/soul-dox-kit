@@ -1,0 +1,65 @@
+// Google Fit, from Google Takeout (_raw/google/extracted/Takeout/Fit/): Daily activity metrics/YYYY-MM-DD.csv
+// (steps, distance, calories, move minutes in 15-minute rows) and All Sessions/*.json (sleep and workouts).
+// Timeline: a line a day for activity (days with under 100 steps and 5 active minutes are left out), one for sleep,
+// and one per kind of workout.
+
+const fs = require('fs');
+const path = require('path');
+
+const dir = (ctx) => path.join(ctx.RAW, 'google', 'extracted', 'Takeout', 'Fit');
+const fmt = (s) => { const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h ? `${h}h ${m}m` : `${m}m`; };
+
+module.exports = {
+  id: 'google-fit',
+  name: 'Google Fit',
+  describe: 'Google Takeout → Fit; unzip into _raw/google/extracted/',
+  folder: 'google/extracted/Takeout/Fit',
+  detect: (ctx) => fs.existsSync(dir(ctx)),
+  dedupe: 'line',
+  dump: false,
+
+  *read(ctx) {
+    const daily = path.join(dir(ctx), 'Daily activity metrics');
+    for (const f of fs.existsSync(daily) ? fs.readdirSync(daily).filter((f) => /^\d{4}-\d{2}-\d{2}\.csv$/.test(f)).sort() : []) {
+      let steps = 0, cals = 0, dist = 0, move = 0;
+      for (const line of fs.readFileSync(path.join(daily, f), 'utf8').split('\n').slice(1)) {
+        const c = line.split(',');
+        steps += parseFloat(c[14]) || 0; cals += parseFloat(c[3]) || 0; dist += parseFloat(c[4]) || 0; move += parseFloat(c[2]) || 0;
+      }
+      yield { id: `day:${f}`, kind: 'activity', day: f.slice(0, 10), data: { steps: Math.round(steps), cals: Math.round(cals), dist: Math.round(dist), move: Math.round(move) }, ref: { file: ctx.rel(path.join(daily, f)) } };
+    }
+    const sess = path.join(dir(ctx), 'All Sessions');
+    for (const f of fs.existsSync(sess) ? fs.readdirSync(sess).filter((f) => f.endsWith('.json')).sort() : []) {
+      const s = JSON.parse(fs.readFileSync(path.join(sess, f), 'utf8'));
+      const secs = s.duration ? parseFloat(s.duration) : 0;
+      if (secs < 60) continue;
+      // the file name starts with the session's (UTC) start, which is the day it's filed on
+      yield { id: `session:${f}`, kind: s.fitnessActivity === 'sleep' ? 'sleep' : 'workout', day: f.slice(0, 10), data: { type: s.fitnessActivity, secs }, ref: { file: ctx.rel(path.join(sess, f)) } };
+    }
+  },
+
+  lines(records, ctx) {
+    const out = [];
+    for (const r of records.filter((r) => r.kind === 'activity')) {
+      const { steps, cals, dist, move } = r.data;
+      if (steps < 100 && move < 5) continue;
+      const parts = [`${steps.toLocaleString()} steps`];
+      if (dist > 200) parts.push(`${(dist / 1000).toFixed(1)}km`);
+      if (move > 0) parts.push(`${move} active min`);
+      if (cals > 0) parts.push(`${cals} kcal`);
+      out.push({ label: 'Google Fit', text: parts.join(', '), ref: r.ref });
+    }
+    const sleep = records.filter((r) => r.kind === 'sleep').at(-1);   // the day's last sleep session, as before
+    if (sleep) out.push({ label: 'Google Fit (sleep)', text: `${(sleep.data.secs / 3600).toFixed(1)}h sleep`, ref: sleep.ref });
+    const byType = new Map();
+    for (const r of records.filter((r) => r.kind === 'workout')) {
+      const t = byType.get(r.data.type) || byType.set(r.data.type, { n: 0, secs: 0 }).get(r.data.type);
+      t.n++; t.secs += r.data.secs;
+    }
+    for (const [type, { n, secs }] of byType) {
+      const name = type.charAt(0).toUpperCase() + type.slice(1);
+      out.push({ label: 'Google Fit (workout)', text: n > 1 ? `${n}× ${name.toLowerCase()} (${fmt(secs)} total)` : `${name} (${fmt(secs)})`, ref: { file: `${ctx.rel(path.join(dir(ctx), 'All Sessions'))}/` } });
+    }
+    return out;
+  },
+};
