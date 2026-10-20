@@ -9,6 +9,8 @@
 //   missing.jsonl  deleted, protected or suspended: { id, why, at, status, reason }
 //
 // Work goes in priority order (--only picks tiers):
+//   scraped  tweets listed in _raw/twitter-scrape/ids-*.txt, one id per line: ones posted since the last
+//            archive, collected from search pages when no new archive comes (sources/twitter-scrape.js)
 //   known    tweets he replied to or quoted by people in meta/aliases.json
 //   to-me    liked tweets that reply to or mention him
 //   parents  everything else he replied to or quoted
@@ -37,7 +39,7 @@ const TWEETS = path.join(OUT, 'tweets.jsonl');
 const MISSING = path.join(OUT, 'missing.jsonl');
 
 const arg = (name, def) => { const a = process.argv.find((x) => x.startsWith(`--${name}=`)); return a ? a.slice(name.length + 3) : def; };
-const ONLY = arg('only', 'known,to-me,parents,likes').split(',');
+const ONLY = arg('only', 'scraped,known,to-me,parents,likes').split(',');
 const LIMIT = Number(arg('limit', Infinity));
 const DELAY = Number(arg('delay', 2000));
 
@@ -54,7 +56,13 @@ const readIds = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').s
 // ── build the queue from every account in the export ──
 function buildQueue() {
   const known = new Set(Object.keys(aliasNames(path.join(DATA, 'meta/aliases.json'))));
-  const tiers = { known: new Map(), 'to-me': new Map(), parents: new Map(), likes: new Map() };
+  const tiers = { scraped: new Map(), known: new Map(), 'to-me': new Map(), parents: new Map(), likes: new Map() };
+  const scrapeDir = path.join(RAW, 'twitter-scrape');
+  for (const f of fs.existsSync(scrapeDir) ? fs.readdirSync(scrapeDir) : []) {
+    const m = f.match(/^ids-(.+)\.txt$/);
+    if (!m) continue;
+    for (const id of fs.readFileSync(path.join(scrapeDir, f), 'utf8').split(/\s+/)) if (/^\d+$/.test(id)) tiers.scraped.set(id, `scraped (${m[1]})`);
+  }
   const own = new Set();
   const twDir = path.join(RAW, 'twitter');
   const accounts = [];
@@ -88,7 +96,7 @@ function buildQueue() {
   }
   const done = new Set([...readIds(TWEETS), ...readIds(MISSING)]);
   const queue = [];
-  for (const tier of ['known', 'to-me', 'parents', 'likes']) {
+  for (const tier of ['scraped', 'known', 'to-me', 'parents', 'likes']) {
     if (!ONLY.includes(tier)) continue;
     for (const [id, why] of tiers[tier]) if (!done.has(id)) queue.push({ id, why, tier });
     // later tiers may repeat an id from an earlier one

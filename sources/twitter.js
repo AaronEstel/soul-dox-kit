@@ -7,25 +7,10 @@
 const fs = require('fs');
 const path = require('path');
 const { twitterNames } = require('../scripts/lib/twitter-names');
-const { loadTwitterContext, pointsAt, likedMentions, stripMentions } = require('../scripts/lib/twitter-context');
+const { loadTwitterContext, pointsAt, likedMentions, stripMentions, expandTco, cleanText } = require('../scripts/lib/twitter-context');
 
 const loadJS = (f) => JSON.parse(fs.readFileSync(f, 'utf8').replace(/^window\.[^\s]+ = /, ''));
 const VIDEO = /\.(mp4|mov|webm)$/i;
-
-// t.co short links -> where they point (the export lists them); attached photos and videos -> [media]
-function expandTco(text, t) {
-  let out = text || '';
-  for (const u of t.entities?.urls || []) if (u.url && u.expanded_url) out = out.split(u.url).join(u.expanded_url);
-  for (const m of [...(t.entities?.media || []), ...(t.extended_entities?.media || [])]) if (m.url) out = out.split(m.url).join('[media]');
-  return out.replace(/(\[media\]\s*)+/g, '[media] ').trim();
-}
-
-// The timeline's version of a tweet: no t.co links, at most 280 characters
-function cleanText(text, maxLen = 280) {
-  let t = text.replace(/\s*https:\/\/t\.co\/\S+/g, '').trim();
-  if (t.length > maxLen) t = t.slice(0, maxLen).replace(/\s+\S*$/, '') + '…';
-  return t;
-}
 
 // "<id>-<name>" files in a media folder -> Map(id -> [paths])
 function mediaById(dir) {

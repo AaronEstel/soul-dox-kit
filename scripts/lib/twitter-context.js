@@ -64,4 +64,19 @@ function likedMentions(dataDir, handle, ctx) {
 // "@a @b actual text" -> "actual text"
 const stripMentions = (text) => text.replace(/^(?:@\w+\s+)+/, '');
 
-module.exports = { loadTwitterContext, pointsAt, likedMentions, stripMentions, idTime };
+// t.co short links -> where they point (a tweet lists them); attached photos and videos -> [media]
+function expandTco(text, t) {
+  let out = text || '';
+  for (const u of t.entities?.urls || []) if (u.url && u.expanded_url) out = out.split(u.url).join(u.expanded_url);
+  for (const m of [...(t.entities?.media || []), ...(t.extended_entities?.media || [])]) if (m.url) out = out.split(m.url).join('[media]');
+  return out.replace(/(\[media\]\s*)+/g, '[media] ').trim();
+}
+
+// The timeline's version of a tweet: no t.co links, at most 280 characters
+function cleanText(text, maxLen = 280) {
+  let t = text.replace(/\s*https:\/\/t\.co\/\S+/g, '').trim();
+  if (t.length > maxLen) t = t.slice(0, maxLen).replace(/\s+\S*$/, '') + '…';
+  return t;
+}
+
+module.exports = { loadTwitterContext, pointsAt, likedMentions, stripMentions, idTime, expandTco, cleanText };
