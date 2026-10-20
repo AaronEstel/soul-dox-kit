@@ -21,7 +21,6 @@
 const fs   = require('fs');
 const path = require('path');
 const { dumpRecords } = require('./lib/plugins');
-const { loadClaudeCode } = require('./lib/claude-code');
 const { DATA } = require('./lib/paths');
 const config = require('./lib/config');
 
@@ -89,27 +88,6 @@ function add(ms, line) {
     });
   }
   for (const p of posts) add(p.ms, p.text);
-}
-
-// ── Claude Code: what the owner typed in each project's sessions (saved by parse-claude-code.js) ──
-if (want('claude-code')) {
-  const { prompts, sessions } = loadClaudeCode(RAW);
-  const byProject = {};
-  for (const p of prompts) {
-    const ms = Date.parse(p.ts);
-    if (inRange(ms)) (byProject[p.project] ||= []).push({ ...p, ms });
-  }
-  for (const [project, list] of Object.entries(byProject)) {
-    threads.push({
-      title: `Claude Code: ${project}`,
-      msgs: list.map(p => {
-        const { day, time } = stamp(p.ms);
-        const title = sessions[p.session]?.title;
-        const text = p.text.length > 4000 ? `${p.text.slice(0, 4000)} …[${p.text.length - 4000} more chars]` : p.text;
-        return { ms: p.ms, line: `${day} ${time} ${config.owner.name}${title ? ` ("${title}")` : ''}: ${text}` };
-      }),
-    });
-  }
 }
 
 // ── Old documents (config.documents; see lib/documents.js): each one's text on the day of its last save, a

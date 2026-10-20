@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Parse local Claude Code transcripts into per-project-per-day stubs in timeline/daily/.
+// Save what the owner typed in local Claude Code transcripts, then add the day lines (sources/claude-code.js).
 //   ~/.claude/projects/<project>/<session>.jsonl   (one JSON object per line; often hundreds of MB)
 //
 // Only what the owner typed is kept: task notifications, messages from other sessions, compaction
@@ -16,8 +16,6 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const readline = require('readline');
-const { maskPII } = require('./lib/pii');
-const { redactDeadnames } = require('./redact-deadname');
 const { loadClaudeCode, projectOf } = require('./lib/claude-code');
 const { DATA } = require('./lib/paths');
 
@@ -104,59 +102,6 @@ async function scanFile(file, folder, prompts, titles) {
   for (const p of found) prompts.set(p.uuid, { ...p, project });
 }
 
-// First sentence or so of a prompt, for the daily stub.
-function snippet(text, max = 150) {
-  let t = text.replace(/@"?[^"\s]*[\\/]([^"\\/\s]+)"?/g, '[file: $1]').replace(/<pasted_content[^>]*>[\s\S]*?<\/pasted_content>/g, '[pasted text]')
-    .replace(/(\(\w+\)\s*)?[\w.-]+@[\w.-]+:[^\s$#]*[$#]/g, '$') // shell prompts in pasted terminal output
-    .replace(/\s+/g, ' ').trim();
-  if (t.length <= max) return t;
-  const cut = t.slice(0, max);
-  const end = cut.search(/[.!?](\s|$)(?![\s\S]*[.!?](\s|$))/);
-  return end > 50 ? cut.slice(0, end + 1) : cut.replace(/\s+\S*$/, '') + '…';
-}
-
-// A day's line for one project: counts, then each session's title and the first real prompt that day.
-function stubLine(project, list, sessions) {
-  const bySession = new Map();
-  for (const p of list) (bySession.get(p.session) || bySession.set(p.session, []).get(p.session)).push(p);
-  const parts = [];
-  for (const [sid, ps] of bySession) {
-    const first = ps.find((p) => p.text.length >= 25 && !p.text.startsWith('/')) || ps[0];
-    const title = sessions[sid]?.title;
-    parts.push(`${title ? `"${title}": ` : ''}${snippet(first.text)}`);
-  }
-  const n = list.length, s = bySession.size;
-  return `- **Claude Code (${project})**: ${n} ${n === 1 ? 'prompt' : 'prompts'} in ${s} ${s === 1 ? 'session' : 'sessions'} — ${parts.join('; ')} — *Source: ${SRC} (${project})*`;
-}
-
-// Add the line, or if the project already has a line that day, update its counts and keep the rest
-// (it may carry a summary added during a rollup).
-function writeDay(filePath, dateStr, line, project) {
-  line = redactDeadnames(maskPII(line));
-  if (!fs.existsSync(filePath)) {
-    fs.writeFileSync(filePath, `# ${dateStr}\n\n## Events\n${line}\n`);
-    return 'created';
-  }
-  const existing = fs.readFileSync(filePath, 'utf8');
-  const label = `- **Claude Code (${project})**: `;
-  const at = existing.indexOf(label);
-  if (at >= 0) {
-    const eol = existing.indexOf('\n', at);
-    const old = existing.slice(at, eol < 0 ? undefined : eol);
-    const counts = line.match(/^- \*\*[^*]+\*\*: (\d+ prompts? in \d+ sessions?)/)[1];
-    const updated = old.replace(/\d+ prompts? in \d+ sessions?/, counts);
-    if (updated === old) return 'skipped';
-    fs.writeFileSync(filePath, existing.slice(0, at) + updated + (eol < 0 ? '' : existing.slice(eol)));
-    return 'updated';
-  }
-  // keep new events above any ## Notes section
-  const notes = existing.search(/\n## Notes\b/);
-  const out = notes < 0 ? existing.trimEnd() + '\n' + line + '\n'
-    : existing.slice(0, notes).trimEnd() + '\n' + line + '\n' + existing.slice(notes);
-  fs.writeFileSync(filePath, out);
-  return 'updated';
-}
-
 async function main() {
   // Start from what earlier runs saved, so prompts from deleted transcripts stay.
   const saved = loadClaudeCode(RAW);
@@ -200,21 +145,9 @@ async function main() {
     console.log(`--rewrite: cleared Claude Code stubs from ${n} day files`);
   }
 
-  const byDay = {};
-  for (const p of all) ((byDay[p.ts.slice(0, 10)] ||= {})[p.project] ||= []).push(p);
-  const tally = { created: 0, updated: 0, skipped: 0 };
-  let stubs = 0;
-  for (const d of Object.keys(byDay).sort()) {
-    for (const [project, list] of Object.entries(byDay[d]).sort()) {
-      const line = stubLine(project, list, sessions);
-      for (let i = 0; ; i++) {
-        try { tally[writeDay(path.join(TIMELINE_DIR, `${d}.md`), d, line, project)]++; break; } catch (e) { if (i >= 4) throw e; } // Windows: transient UNKNOWN
-      }
-      stubs++;
-    }
-  }
   console.log(`${files} transcripts → ${all.length} prompts (${saved.prompts.length} saved before) in ${Object.keys(sessions).length} sessions`);
-  console.log(`${stubs} project-day stubs over ${Object.keys(byDay).length} dates — Created: ${tally.created}, Updated: ${tally.updated}, Skipped: ${tally.skipped}`);
+  // the day lines come from the source plugin, which reads what was just saved
+  require('./run-source').run('claude-code', { dry: process.argv.includes('--dry'), check: process.argv.includes('--check') });
 }
 
 if (require.main === module) main().catch((e) => { console.error(e); process.exit(1); });

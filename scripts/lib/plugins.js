@@ -134,7 +134,10 @@ function write(byDay, { dry = false } = {}) {
       const old = existing.split('\n').find((x) => x.startsWith('- ') && x.includes(l.key));
       if (!old) return true;
       present++;
-      if (old !== l.line && l.replaces(old)) { existing = existing.replace(old, l.line); swapped = true; replaced++; fresh.push(`${day} ${l.line} (replacing a line)`); }
+      // replaces(old) says yes (true: this line instead) or gives the line to put there (old, with its counts updated)
+      const r = old !== l.line && l.replaces(old);
+      const next = typeof r === 'string' ? scrub(r) : r ? l.line : old;
+      if (next !== old) { existing = existing.replace(old, next); swapped = true; replaced++; fresh.push(`${day} ${next} (replacing a line)`); }
       return false;
     });
     const seen = new Set();

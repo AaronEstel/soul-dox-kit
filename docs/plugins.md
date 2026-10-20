@@ -89,7 +89,22 @@ The timeline has one Markdown line per thing worth a glance:
 objects: the bold label, what follows it, the source to cite, an optional time shown as `[HH:MM]`, and text placed
 right after the label, in parentheses (`aside`: `**Twitter DM @me** (with Sam): 3 messages`) or as is (`after`).
 A line may also list `seenAs`: other text that, found in the day file, means the line is already there (the start
-of a note whose end rollups rewrite, or the same minute's line under a contact's old name). Conversations usually get one
+of a note whose end rollups rewrite, or the same minute's line under a contact's old name). A line with
+`replaces(oldLine)` updates the day's line under its label instead of being skipped: return `true` to put the new
+line there (a later browser snapshot that saw more of the day), or a string to put that instead (the old line
+with its counts updated, keeping a rollup's summary after them). A line with no `label` is written as its text
+alone.
+
+Lines are masked until masking changes nothing (one pass can uncover another identifier) and normalised as the
+file will store them, so text cut through an emoji still matches once written.
+
+## Exports that need more than a synchronous read
+
+`read()` is synchronous. A source whose export has to be streamed (a multi-gigabyte mailbox) or decoded with an
+async library keeps a separate extract step that saves what matters into `_raw/<source>/` (Claude Code's
+`parse-claude-code.js` saves prompts from the transcripts, then runs the plugin), and the plugin reads that. A
+plugin that needs Node flags lists them (`node: ['--experimental-sqlite']` for `node:sqlite`), and
+`run-source.js` restarts itself with them. Conversations usually get one
 line per thread per day; activity (searches, achievements, plays) usually gets one line per kind per day.
 
 **Keep labels stable.** Rollups add a summary after a line's label, and later runs recognize the line by its label
