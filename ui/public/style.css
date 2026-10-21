@@ -387,4 +387,20 @@ details.plain > summary { cursor: pointer; color: var(--ink-2); }
 .orbit-lanes .grid { stroke: var(--grid); }
 .orbit-lanes .cell { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { .orbit-dial g.p { transition: none; } }
+/* Reviews: an image beside the options to choose between */
+.review-item { display: grid; grid-template-columns: minmax(0, 360px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.review-item + .review-item { margin-top: 14px; }
+@media (max-width: 760px) { .review-item { grid-template-columns: minmax(0, 1fr); } }
+.review-media { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.review-media img { width: 100%; max-height: 460px; object-fit: contain; background: var(--surface-2); border-radius: 8px; }
+.review-context { white-space: pre-line; overflow-wrap: anywhere; }
+.review-side { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.review-opts { display: flex; flex-direction: column; gap: 8px; }
+.review-opt { text-align: left; display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; background: var(--surface); border: 1px solid var(--grid); border-radius: 8px; color: var(--ink); min-height: 0; }
+.review-opt:hover { border-color: var(--axis); }
+.review-opt.on { border-color: var(--s3); box-shadow: inset 3px 0 0 var(--s3); background: var(--surface-2); }
+.review-opt-head { display: flex; justify-content: space-between; gap: 8px; }
+.review-text { line-height: 1.45; overflow-wrap: anywhere; }
+.review-detail { overflow-wrap: anywhere; }
+.review-side textarea { width: 100%; font: inherit; background: var(--surface); color: var(--ink); border: 1px solid var(--grid); border-radius: 8px; padding: 8px 10px; resize: vertical; }
 @media print { #top, #tip, #toast { display: none; } .card { border: none; box-shadow: none; } }

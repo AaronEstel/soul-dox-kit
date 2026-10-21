@@ -1029,6 +1029,62 @@ async function viewOrbit(params) {
   drawLanes();
 }
 
+// Reviews ----------------------------------------------------------------------------------------------
+// Side-by-side comparisons an agent leaves for the reader (ui/server.js, "Reviews"): pick the best option for each
+// item, or none, and add a note. Picks save as they're made, per reader, for the agent to read back.
+
+async function viewReviews() {
+  setNav('review'); setTitle('Reviews');
+  const list = await api('/api/reviews');
+  setView(h('div', { class: 'pnav' }, h('h1', null, 'Reviews', h('span', { class: 'sub' }, 'comparisons waiting for your judgment'))),
+    list.length ? h('div', { class: 'card' }, list.map((r) => h('div', { class: 'mention' }, h('a', { href: `#/review/${r.name}` }, r.title), h('span', { class: 'muted small' }, ` ${plural(r.items, 'item')}`))))
+      : h('div', { class: 'card empty' }, 'Nothing to review.'));
+}
+
+async function viewReview(name) {
+  setNav('review');
+  const r = await api(`/api/review/${name}`);
+  setTitle(r.title);
+  const picks = r.picks || {};
+  const counts = () => {
+    const done = r.items.filter((it) => picks[it.id] && picks[it.id].choice).length;
+    const tally = {};
+    for (const it of r.items) { const c = picks[it.id] && picks[it.id].choice; if (c) tally[c] = (tally[c] || 0) + 1; }
+    return `${done} of ${r.items.length} picked${done ? ' · ' + Object.entries(tally).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(', ') : ''}`;
+  };
+  const progress = h('span', { class: 'sub' }, counts());
+  const save = async (it, patch) => {
+    picks[it.id] = { ...(picks[it.id] || {}), ...patch };
+    try { await post(`/api/review/${name}/pick`, { item: it.id, choice: picks[it.id].choice || null, note: picks[it.id].note || '' }); progress.textContent = counts(); }
+    catch (e) { toast(`Not saved: ${e.message}`); }
+  };
+  const card = (it, i) => {
+    const opts = h('div', { class: 'review-opts' });
+    const draw = () => replace(opts, [...r.options, 'none'].map((o) => {
+      const res = it.results[o];
+      if (o !== 'none' && !res) return null;
+      const on = picks[it.id] && picks[it.id].choice === o;
+      return h('button', { type: 'button', class: `review-opt${on ? ' on' : ''}`, 'aria-pressed': on ? 'true' : 'false', onclick: () => { save(it, { choice: on ? null : o }); draw(); } },
+        h('div', { class: 'review-opt-head' }, h('strong', null, o === 'none' ? 'None of these are right' : o), res && res.seconds != null ? h('span', { class: 'muted small' }, `${res.seconds}s`) : null),
+        res ? h('div', { class: 'review-text' }, res.text || h('em', { class: 'muted' }, '(empty)')) : null,
+        res && res.detail ? h('div', { class: 'review-detail muted small' }, res.detail) : null);
+    }));
+    draw();
+    const note = h('textarea', { id: `note-${it.id}`, rows: 2, placeholder: 'Notes (what it got wrong, what matters here)…', onchange: (e) => save(it, { note: e.target.value }) });
+    note.value = (picks[it.id] && picks[it.id].note) || '';
+    return h('div', { class: 'card review-item', id: `item-${it.id}` },
+      h('div', { class: 'review-media' },
+        h('a', { href: `/api/review/${name}/file/${it.file}`, target: '_blank', rel: 'noopener' }, h('img', { src: `/api/review/${name}/file/${it.file}`, alt: it.label, loading: i < 2 ? 'eager' : 'lazy' })),
+        h('div', { class: 'small' }, h('strong', null, `${i + 1}. ${it.label}`)),
+        it.context ? h('div', { class: 'review-context muted small' }, it.context) : null),
+      h('div', { class: 'review-side' }, opts, note));
+  };
+  setView(h('div', { class: 'crumbs' }, h('a', { href: '#/review' }, 'Reviews'), ' › ', r.title),
+    h('div', { class: 'pnav' }, h('h1', null, r.title, progress)),
+    r.intro ? h('p', { class: 'muted', style: 'max-width:70ch;margin-top:0' }, r.intro) : null,
+    r.items.map(card));
+}
+
 // Sources ----------------------------------------------------------------------------------------------
 
 async function viewSources() {
@@ -1311,6 +1367,8 @@ async function router() {
     if (a === 'people') return await viewPeople();
     if (a === 'p' && b) return await viewPerson(b);
     if (a === 'orbit') return await viewOrbit(params);
+    if (a === 'review' && !b) return await viewReviews();
+    if (a === 'review' && b) return await viewReview(b);
     if (a === 'sources') return await viewSources();
     if (a === 'search') return await viewSearch(params);
     if (a === 'docs') return await viewDocs();

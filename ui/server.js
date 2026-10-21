@@ -161,6 +161,11 @@ async function api(req, res, url) {
   const reads = state.loadReads(user);
 
   if (req.method === 'POST') {
+    let m0;
+    if ((m0 = p.match(/^\/api\/review\/([\w.-]+)\/pick$/))) {
+      const { item, choice = null, note = '' } = await readJson(req);
+      return send(res, 200, savePick(m0[1], user, String(item), choice, String(note).slice(0, 2000)));
+    }
     if (p === '/api/reindex') { const S = store.reindex(); return send(res, 200, { ok: true, days: S.dates.length, buildMs: S.buildMs }); }
     if (p === '/api/read') {
       const { id } = await readJson(req);
@@ -207,6 +212,9 @@ async function api(req, res, url) {
     return found(res, store.person(m[1], { offset, limit, reads }));
   }
   if (p === '/api/orbit') return send(res, 200, orbitData());
+  if (p === '/api/reviews') return send(res, 200, listReviews());
+  if ((m = p.match(/^\/api\/review\/([\w.-]+)$/))) return found(res, reviewData(m[1], user));
+  if ((m = p.match(/^\/api\/review\/([\w.-]+)\/file\/([\w.-]+\.(?:jpe?g|png|webp|gif))$/i))) return serveReviewFile(res, m[1], m[2]);
   if (p === '/api/sources') return send(res, 200, store.familiesByMonth());
   if (p === '/api/status') return send(res, 200, store.status());
   if (p === '/api/docs') return send(res, 200, store.docs());
@@ -258,6 +266,43 @@ async function api(req, res, url) {
   }
   throw httpError(404, 'Not found');
 }
+// Reviews: side-by-side comparisons an agent leaves for the reader to judge (caption models, say). Each lives in
+// <index>/reviews/<name>/ as review.json plus its images, and each reader's picks go to picks-<user>.json there,
+// for the agent to read back. review.json: { title, intro, options: [names], items: [{ id, file, label, context,
+// results: { option: { text, detail, seconds } } }] }
+const REVIEWS = () => path.join(require('../scripts/lib/paths').INDEX, 'reviews');
+function listReviews() {
+  if (!fs.existsSync(REVIEWS())) return [];
+  return fs.readdirSync(REVIEWS()).filter((d) => fs.existsSync(path.join(REVIEWS(), d, 'review.json'))).map((d) => {
+    const r = JSON.parse(fs.readFileSync(path.join(REVIEWS(), d, 'review.json'), 'utf8'));
+    return { name: d, title: r.title, items: (r.items || []).length };
+  });
+}
+function reviewData(name, user) {
+  const dir = path.join(REVIEWS(), name);
+  if (!fs.existsSync(path.join(dir, 'review.json'))) return null;
+  const r = JSON.parse(fs.readFileSync(path.join(dir, 'review.json'), 'utf8'));
+  const picks = path.join(dir, `picks-${user}.json`);
+  r.picks = fs.existsSync(picks) ? JSON.parse(fs.readFileSync(picks, 'utf8')) : {};
+  return r;
+}
+function savePick(name, user, item, choice, note) {
+  const dir = path.join(REVIEWS(), name);
+  if (!fs.existsSync(path.join(dir, 'review.json'))) throw httpError(404, 'Not found');
+  const file = path.join(dir, `picks-${user}.json`);
+  const picks = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+  picks[item] = { choice, note, at: new Date().toISOString() };
+  fs.writeFileSync(file, JSON.stringify(picks, null, 1));
+  return { ok: true };
+}
+function serveReviewFile(res, name, file) {
+  const f = path.join(REVIEWS(), name, file);
+  if (!f.startsWith(path.join(REVIEWS(), name) + path.sep) || !fs.existsSync(f)) throw httpError(404, 'Not found');
+  const type = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif' }[path.extname(f).toLowerCase()];
+  res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'private, max-age=3600' });
+  res.end(fs.readFileSync(f));
+}
+
 // Who was around week by week, from scripts/orbit.js (in the search index folder); re-read when it changes
 let orbitCache = { mtime: 0, data: null };
 function orbitData() {
