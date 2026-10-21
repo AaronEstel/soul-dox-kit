@@ -55,15 +55,20 @@ function request(url, method = 'GET') {
   });
 }
 
-async function assetActive(id) {
-  const { status, body } = await request(`${IMMICH_URL}/api/assets/${id}`);
-  if (status !== 200) return false;
-  try {
-    const asset = JSON.parse(body);
-    return !asset.isTrashed;
-  } catch {
-    return true; // parse failure → assume active
+// Every asset id that is live (not trashed), read once from the search API: one request per 1,000 assets instead of
+// one per group member, and no group gets misread as resolved because a single lookup failed.
+async function liveAssetIds() {
+  const live = new Set();
+  for (let page = 1; page; ) {
+    const r = await fetch(`${IMMICH_URL}/api/search/metadata`, { method: 'POST', headers: { 'x-api-key': API_KEY, 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ page, size: 1000 }) });
+    if (!r.ok) throw new Error(`POST /api/search/metadata → ${r.status}`);
+    const { assets } = await r.json();
+    for (const a of assets.items) if (!a.isTrashed) live.add(a.id);
+    page = assets.nextPage ? Number(assets.nextPage) : 0;
+    process.stderr.write(`\r  ${live.size} live assets`);
   }
+  process.stderr.write('\n');
+  return live;
 }
 
 async function main() {
@@ -79,17 +84,19 @@ async function main() {
   if (!immichMap.assets) immichMap.assets = {};
   if (!immichMap.deletedDuplicates) immichMap.deletedDuplicates = {};
 
-  let resolved = 0, skipped = 0;
+  let resolved = 0, skipped = 0, repointed = 0;
+  const live = await liveAssetIds();
+  if (live.size === 0) throw new Error('no live assets returned; not touching the map');
+  // source file -> asset id, reversed, so a removed copy's map entries can be pointed at the copy that was kept
+  const relsOf = new Map();
+  for (const [rel, id] of Object.entries(immichMap.assets)) (relsOf.get(id) || relsOf.set(id, []).get(id)).push(rel);
 
   for (const group of snapshot.groups) {
     const assets = group.assets || [];
     if (assets.length < 2) continue;
 
     // Check which assets still exist
-    const checks = await Promise.all(assets.map(async a => ({
-      ...a,
-      active: await assetActive(a.id),
-    })));
+    const checks = assets.map(a => ({ ...a, active: live.has(a.id) }));
 
     const surviving = checks.filter(a => a.active);
     const deleted = checks.filter(a => !a.active);
@@ -114,13 +121,15 @@ async function main() {
         originalFileName: d.originalFileName || null,
         resolvedDate: new Date().toISOString().slice(0, 10),
       };
-      console.log(`  ${d.originalFileName || d.id} → kept: ${keptId}`);
+      // the source files that pointed at the removed copy now point at the kept one
+      for (const rel of relsOf.get(d.id) || []) { immichMap.assets[rel] = keptId; repointed++; }
     }
     resolved++;
   }
 
+  fs.copyFileSync(mapPath, mapPath.replace(/\.json$/, `.before-dedupe-${new Date().toISOString().slice(0, 10)}.json`));
   fs.writeFileSync(mapPath, JSON.stringify(immichMap, null, 2));
-  console.log(`\nResolved ${resolved} group(s), skipped ${skipped} (unresolved or missing)`);
+  console.log(`\nResolved ${resolved} group(s), skipped ${skipped} (unresolved or missing); ${repointed} source files now point at the kept copy`);
   console.log(`Map saved to ${mapPath}`);
 
   if (Object.keys(immichMap.deletedDuplicates).length > 0) {

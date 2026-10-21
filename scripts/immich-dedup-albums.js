@@ -59,11 +59,20 @@ async function getAllAlbums() {
   return JSON.parse(body);
 }
 
-async function getAlbumAssets(albumId) {
-  const { body, status } = await apiRequest(`/api/albums/${albumId}`);
-  if (status !== 200) throw new Error(`GET /api/albums/${albumId} → ${status}`);
-  const album = JSON.parse(body);
-  return (album.assets || []).map(a => a.id);
+// Immich v3 dropped `assets` from the album response, so album contents come from POST /api/search/metadata
+// (works on v2 too). An album that reports assets but returns none stops the run, so a lookup failure can never
+// make an album look empty and get deleted.
+async function getAlbumAssets(albumId, expectedCount = 0) {
+  const ids = [];
+  for (let page = 1; page; ) {
+    const { body, status } = await apiRequest('/api/search/metadata', 'POST', { albumIds: [albumId], page, size: 1000 });
+    if (status !== 200) throw new Error(`POST /api/search/metadata (album ${albumId}) → ${status}: ${body.slice(0, 200)}`);
+    const { assets } = JSON.parse(body);
+    for (const a of assets.items || []) ids.push(a.id);
+    page = assets.nextPage ? Number(assets.nextPage) : 0;
+  }
+  if (expectedCount > 0 && ids.length === 0) throw new Error(`album ${albumId} reports ${expectedCount} assets but the search returned none; stopping`);
+  return ids;
 }
 
 async function addAssets(albumId, assetIds) {
@@ -125,7 +134,7 @@ async function main() {
       // Fetch full asset lists for losers
       let moved = 0;
       for (const loser of losers) {
-        const assetIds = await getAlbumAssets(loser.id);
+        const assetIds = await getAlbumAssets(loser.id, loser.assetCount ?? 0);
         await addAssets(winner.id, assetIds);
         moved += assetIds.length;
         await deleteAlbum(loser.id);

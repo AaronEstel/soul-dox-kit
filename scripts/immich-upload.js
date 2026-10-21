@@ -126,8 +126,7 @@ function uploadAsset(filePath, deviceAssetId, mimeType, timestamp) {
     const field = (name, value) =>
       Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`);
     const body = Buffer.concat([
-      field('deviceAssetId', deviceAssetId),
-      field('deviceId', 'soul-dox-ingest'),
+      // Immich v3 removed deviceAssetId/deviceId from uploads; deviceAssetId is still used locally as the map key.
       field('fileCreatedAt', timestamp),
       field('fileModifiedAt', timestamp),
       Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="assetData"; filename="${filename}"\r\nContent-Type: ${mimeType}\r\n\r\n`),
