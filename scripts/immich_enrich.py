@@ -26,13 +26,17 @@ import argparse, base64, csv, fcntl, io, json, os, re, sqlite3, sys, threading, 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-TAGS_V, CAPTION_V = 1, 1
+TAGS_V, CAPTION_V = 2, 1   # tags v2: AI, AI/<model>, AI/LoRA/<name>
 STATE = Path(os.environ.get('SOULDOX_STATE', Path.home() / '.local/share/souldox'))
 WD14_REPO = os.environ.get('WD14_REPO', 'SmilingWolf/wd-eva02-large-tagger-v3')
 GENERAL_T, CHARACTER_T, MAX_GENERAL = 0.35, 0.85, 40
 OLLAMA = os.environ.get('OLLAMA_URL', 'http://localhost:11434')
 VLM = os.environ.get('CAPTION_MODEL', 'qwen3-vl:30b-a3b-instruct')
 AI_TAGS = {'generated-image', 'generated-video', 'Gemini/generated', 'dalle'}
+# Upload tags that name the service an AI image came from, and DeviantArt tags that mark AI art
+SERVICE_TAGS = {'dalle': 'DALL-E', 'Gemini/generated': 'Gemini', 'grok-imagine': 'Grok Imagine', 'grok-aurora': 'Grok Aurora', 'google-flow': 'Google Flow'}
+AI_ART_TAGS = {'deviantart/ai', 'deviantart/aiart', 'deviantart/aigenerated', 'deviantart/aigeneratedart', 'deviantart/aiartwork', 'deviantart/aiartcommunity'}
+AI_FOLDERS = ('/mnt/outputs/',)   # external-library folders that hold only generated images
 
 def log(msg):
     line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}"
@@ -171,6 +175,38 @@ def prompt_from_png(chunks):
         return max(texts, key=len) if texts else None
     return None
 
+def base_name(f):
+    """'SDXL/juggernautXL_v9.safetensors' -> 'juggernautXL_v9' (no slashes: Immich reads them as tag levels)"""
+    return re.sub(r'\.(safetensors|ckpt|pt|pth|gguf|bin)$', '', str(f).replace('\\', '/').split('/')[-1], flags=re.I).strip()
+
+def models_from_png(chunks):
+    """(checkpoints, LoRAs) named in an A1111 or ComfyUI PNG."""
+    models, loras = set(), set()
+    p = chunks.get('parameters')
+    if p:
+        m = re.search(r'(?:^|, |\n)Model: ([^,\n]+)', p)
+        if m: models.add(base_name(m.group(1)))
+        loras.update(base_name(x) for x in re.findall(r'<lora:([^:>]+)', p))
+        m = re.search(r'Lora hashes: "([^"]+)"', p)
+        if m: loras.update(base_name(x.split(':')[0]) for x in m.group(1).split(','))
+    if 'prompt' in chunks:
+        try: g = json.loads(chunks['prompt'])
+        except ValueError: g = {}
+        for n in g.values() if isinstance(g, dict) else []:
+            kind, ins = n.get('class_type', ''), n.get('inputs') or {}
+            for k in ('ckpt_name', 'unet_name'):
+                if isinstance(ins.get(k), str) and ('Checkpoint' in kind or 'UNET' in kind or 'Unet' in kind): models.add(base_name(ins[k]))
+            if 'Lora' in kind and isinstance(ins.get('lora_name'), str): loras.add(base_name(ins['lora_name']))
+    return sorted(m for m in models if m), sorted(l for l in loras if l)
+
+def ai_info(path, cur_tags, chunks):
+    """Whether an image is AI-generated, and which models, LoRAs or service made it."""
+    models, loras = models_from_png(chunks) if chunks else ([], [])
+    services = sorted({v for k, v in SERVICE_TAGS.items() if k in cur_tags and (k != 'google-flow' or 'generated-image' in cur_tags)})
+    is_ai = bool(path.startswith(AI_FOLDERS) or cur_tags & AI_TAGS or cur_tags & AI_ART_TAGS or models or loras or services
+                 or (chunks and ('parameters' in chunks or 'prompt' in chunks)))
+    return is_ai, models + services, loras
+
 # ---- models -------------------------------------------------------------------------------------------------------
 
 class WD14:
@@ -220,9 +256,9 @@ def caption(img_bytes, ctx, hint):
 
 # ---- per asset ----------------------------------------------------------------------------------------------------
 
-def fetch(a, want_caption, albums_of):
+def fetch(a, want_caption, albums_of, has_record):
     """Everything an asset needs from Immich, in a worker thread."""
-    out = {'a': a}
+    out = {'a': a, 'chunks': {}}
     s, out['detail'] = api('GET', f"/api/assets/{a['id']}")
     if s != 200: return None
     s, prev = api('GET', f"/api/assets/{a['id']}/thumbnail?size=preview", raw=True)
@@ -230,10 +266,15 @@ def fetch(a, want_caption, albums_of):
     out['preview'] = prev
     path = a.get('originalPath', '')
     if path.lower().endswith('.png') and path.startswith('/mnt/'):
-        s, head = api('GET', f"/api/assets/{a['id']}/original", raw=True, headers={'Range': 'bytes=0-1048575'})
-        out['prompt'] = prompt_from_png(png_text(head)) if s in (200, 206) else None
-    s, meta = api('GET', f"/api/assets/{a['id']}/metadata")
-    out['record'] = next((m['value'] for m in (meta or []) if isinstance(m, dict) and m.get('key') == 'souldox'), {}) if s == 200 else {}
+        # the text chunks (prompt, workflow) come before the image data
+        s, head = api('GET', f"/api/assets/{a['id']}/original", raw=True, headers={'Range': 'bytes=0-524287'})
+        if s in (200, 206): out['chunks'] = png_text(head)
+        out['prompt'] = prompt_from_png(out['chunks'])
+    # the existing record matters only for what an earlier caption pass wrote
+    out['record'] = {}
+    if has_record:
+        s, meta = api('GET', f"/api/assets/{a['id']}/metadata")
+        if s == 200: out['record'] = next((m['value'] for m in (meta or []) if isinstance(m, dict) and m.get('key') == 'souldox'), {})
     if want_caption:
         s, ocr = api('GET', f"/api/assets/{a['id']}/ocr")
         out['ocr'] = ' '.join(o.get('text', '') for o in (ocr or []) if isinstance(o, dict)).strip() if s == 200 else ''
@@ -289,13 +330,13 @@ def main():
     tags, albums = Tags(args.dry), Albums(args.dry)
     albums_of = album_membership() if any(t[2] for t in todo) else {}
     done = errors = 0; t0 = time.time()
-    AHEAD = 48   # assets fetched ahead of the GPU; bounded so previews don't pile up in memory
-    with ThreadPoolExecutor(8) as pool:
+    AHEAD = 96   # assets fetched ahead of the GPU; bounded so previews don't pile up in memory
+    with ThreadPoolExecutor(24) as pool:
         queue = []
         for i in range(len(todo)):
             while len(queue) < AHEAD and i + len(queue) < len(todo):
                 a_, nt_, nc_ = todo[i + len(queue)]
-                queue.append((pool.submit(fetch, a_, nc_, albums_of), a_, nt_, nc_))
+                queue.append((pool.submit(fetch, a_, nc_, albums_of, seen.get(a_['id'], (0, 0, None))[1] > 0), a_, nt_, nc_))
             fut, a, need_tags, need_cap = queue.pop(0)
             try:
                 f = fut.result()
@@ -311,6 +352,10 @@ def main():
                 if prompt: rec['prompt'] = prompt
                 new_desc = None
                 names = [tag_name(t) for t in w['general'] if '/' not in t] + [f"rating:{w['rating']}"] + [f"Character/{char_name(c)}" for c in w['characters'] if '/' not in c]
+                is_ai, models, loras = ai_info(a.get('originalPath', ''), cur_tags, f.get('chunks'))
+                if is_ai or prompt:
+                    names += ['AI'] + [f'AI/{m}' for m in models] + [f'AI/LoRA/{l}' for l in loras]
+                    rec['ai'] = {'models': models, 'loras': loras}
                 if need_tags:
                     tags.add(names, a['id'])
                     if a.get('originalPath', '').startswith('/mnt/'): albums.add(a['originalPath'], a['id'])
@@ -322,7 +367,7 @@ def main():
                     rec.update({'caption': cap, 'tags': ctags, 'caption_v': CAPTION_V, 'model': VLM, 'captioned': time.strftime('%Y-%m-%d')})
                     if cap and not desc and not new_desc: new_desc = cap
                 if args.dry:
-                    if done < 5: log(f"  {a['originalFileName']}: {w['rating']}, {', '.join(w['general'][:8])}{' | prompt: ' + prompt[:80] if prompt else ''}{' | ' + rec.get('caption', '')[:160] if need_cap and not prompt else ''}")
+                    if done < 12: log(f"  {a['originalFileName']}: {w['rating']}, {', '.join(w['general'][:6])}{' | ' + ', '.join(n for n in names if n.startswith('AI')) if is_ai or prompt else ''}{' | prompt: ' + prompt[:60] if prompt else ''}{' | ' + rec.get('caption', '')[:160] if need_cap and not prompt else ''}")
                 else:
                     api('PUT', '/api/assets/metadata', {'items': [{'assetId': a['id'], 'key': 'souldox', 'value': rec}]})
                     if new_desc: api('PUT', f"/api/assets/{a['id']}", {'description': new_desc})
