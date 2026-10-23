@@ -78,24 +78,27 @@ def all_assets():
 # ---- tags in Immich: name -> id, created on first use; assignments batched per tag ---------------------------------
 
 class Tags:
+    """Immich writes tags into each asset's XMP sidecar and re-reads its metadata: one job per call per asset. So all
+    of an asset's tags go in one call (PUT /api/tags/assets), never one call per tag across many assets."""
     def __init__(self, dry):
         self.dry, self.ids, self.pending, self.lock = dry, {}, {}, threading.Lock()
         s, j = api('GET', '/api/tags')
         for t in j or []: self.ids[t['value']] = t['id']
     def add(self, names, asset_id):
-        with self.lock:
-            for n in names: self.pending.setdefault(n, set()).add(asset_id)
+        with self.lock: self.pending.setdefault(asset_id, set()).update(names)
     def flush(self):
         with self.lock: pending, self.pending = self.pending, {}
         if self.dry or not pending: return
-        new = [n for n in pending if n not in self.ids]
+        new = sorted({n for names in pending.values() for n in names if n not in self.ids})
         for i in range(0, len(new), 500):
             s, j = api('PUT', '/api/tags', {'tags': new[i:i + 500]})
             if s == 200:
                 for t in j: self.ids[t['value']] = t['id']
-        for n, ids in pending.items():
-            tid = self.ids.get(n)
-            if tid: api('PUT', f'/api/tags/{tid}/assets', {'ids': list(ids)})
+        def one(item):
+            asset_id, names = item
+            tag_ids = [self.ids[n] for n in names if n in self.ids]
+            if tag_ids: api('PUT', '/api/tags/assets', {'tagIds': tag_ids, 'assetIds': [asset_id]})
+        with ThreadPoolExecutor(8) as p: list(p.map(one, pending.items()))
 
 class Albums:
     """Album per external-library folder (path relative to the mount, e.g. "outputs/comfy/sb_mt") and its parents."""
