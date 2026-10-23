@@ -67,6 +67,7 @@ const server = http.createServer(async (req, res) => {
 });
 server.listen(8080, '127.0.0.1', () => {
   console.log(`Waiting for DeviantArt on http://localhost:8080/callback (scope: ${scope})`);
+  console.log(`If no browser tab opens, open this:\n${authUrl}`);
   exec(`${process.platform === 'win32' ? 'start ""' : process.platform === 'darwin' ? 'open' : 'xdg-open'} "${authUrl}"`);
 });
 setTimeout(() => { console.error('gave up waiting (10 minutes)'); process.exit(1); }, 10 * 60 * 1000).unref();
