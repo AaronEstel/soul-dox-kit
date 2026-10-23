@@ -339,7 +339,8 @@ def main():
         for i in range(len(todo)):
             while len(queue) < AHEAD and i + len(queue) < len(todo):
                 a_, nt_, nc_ = todo[i + len(queue)]
-                queue.append((pool.submit(fetch, a_, nc_, albums_of, seen.get(a_['id'], (0, 0, None))[1] > 0), a_, nt_, nc_))
+                # the record is always read: even a new asset may already carry hand edits ("removed")
+                queue.append((pool.submit(fetch, a_, nc_, albums_of, True), a_, nt_, nc_))
             fut, a, need_tags, need_cap = queue.pop(0)
             try:
                 f = fut.result()
@@ -351,6 +352,10 @@ def main():
                 desc = ((d.get('exifInfo') or {}).get('description') or '').strip()
                 prompt = f.get('prompt') or (desc if desc and cur_tags & AI_TAGS else None)
                 rec = dict(f['record'] or {})
+                # tags taken off by hand (the viewer's tag pages record them in "removed") stay off
+                removed = set(rec.get('removed') or [])
+                w['general'] = [t for t in w['general'] if tag_name(t) not in removed]
+                w['characters'] = [c for c in w['characters'] if f"Character/{char_name(c)}" not in removed]
                 rec.update({'rating': w['rating'], 'booru': w['general'], 'characters': w['characters'], 'tags_v': TAGS_V, 'tagger': WD14_REPO})
                 if prompt: rec['prompt'] = prompt
                 new_desc = None
@@ -359,6 +364,7 @@ def main():
                 if is_ai or prompt:
                     names += ['AI'] + [f'AI/{m}' for m in models] + [f'AI/LoRA/{l}' for l in loras]
                     rec['ai'] = {'models': models, 'loras': loras}
+                names = [n for n in names if n not in removed]
                 if need_tags:
                     tags.add(names, a['id'])
                     if a.get('originalPath', '').startswith('/mnt/'): albums.add(a['originalPath'], a['id'])

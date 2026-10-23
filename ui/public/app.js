@@ -4,6 +4,7 @@
 //   #/m/2019-06       month (calendar + summary)  #/sources       sources over time + rollup status
 //   #/d/2019-06-09    one day                     #/search?q=…    full-text search
 //   #/orbit?w=…       who was around, week by week
+//   #/tags            Immich's tags                #/tag?t=<tag>   the photos under one tag (weed out wrong ones)
 //   #/docs  #/doc/<path>                           memory / life / meta documents
 'use strict';
 
@@ -711,40 +712,170 @@ function photosSection(date) {
   return wrap;
 }
 
-function lightbox(items, i, web) {
+// A photo at a time, with what's known about it. Items without details (tag pages list bare assets) fetch them
+// when shown. Each tag chip links to its tag page, and its × takes the tag off this photo. `opts.onUntag(tag, id)`
+// hears about removals; `opts.selected`/`opts.toggle` add a select button (tag pages).
+const tagHref = (t) => `#/tag?t=${encodeURIComponent(t)}`;
+async function untagPhotos(tag, ids) {
+  const r = await post('/api/photos/untag', { tag, ids });
+  toast(`Took “${tag}” off ${plural(r.removed, 'photo')}`);
+  return r;
+}
+function lightbox(items, i, web, opts = {}) {
   const box = h('div', { class: 'lightbox', role: 'dialog', 'aria-modal': 'true' });
-  const close = () => { box.remove(); document.removeEventListener('keydown', key, true); document.body.style.overflow = ''; };
+  const close = () => { box.remove(); document.removeEventListener('keydown', key, true); window.removeEventListener('hashchange', close); document.body.style.overflow = ''; };
   const go = (d) => { i = (i + d + items.length) % items.length; draw(); };
   const key = (e) => {
-    if (e.key === 'Escape') close(); else if (e.key === 'ArrowLeft') go(-1); else if (e.key === 'ArrowRight') go(1); else return;
+    if (e.key === 'Escape') close(); else if (e.key === 'ArrowLeft') go(-1); else if (e.key === 'ArrowRight') go(1);
+    else if (e.key === 'x' && opts.toggle) { opts.toggle(items[i].id); draw(); } else return;
     e.preventDefault(); e.stopImmediatePropagation();
   };
   const draw = () => {
     const p = items[i];
+    if (!p.people && !p.loading) {
+      p.loading = true;
+      api(`/api/photos/asset/${p.id}`).then((d) => { Object.assign(p, d); if (box.isConnected && items[i] === p) draw(); }).catch(() => {}).finally(() => { p.loading = false; });
+    }
     const field = (label, ...v) => (v.flat().filter(Boolean).length ? h('div', { class: 'lf' }, h('span', { class: 'muted' }, label), h('span', null, ...v)) : null);
+    const list = (x) => (x || []).join(', ');
+    const tagChip = (t) => h('span', { class: 'chip small tagchip' }, h('a', { href: tagHref(t) }, t),
+      h('button', { type: 'button', class: 'x', title: `Take “${t}” off this photo`, 'aria-label': `Remove tag ${t}`, onclick: async (e) => {
+        e.currentTarget.disabled = true;
+        try { await untagPhotos(t, [p.id]); p.tags = p.tags.filter((x) => x !== t); opts.onUntag?.(t, p.id); } catch (err) { toast(err.message); }
+        if (box.isConnected) draw();
+      } }, '×'));
+    const sel = opts.toggle ? opts.selected(p.id) : false;
     replace(box,
       h('div', { class: 'lbimg', onclick: (e) => { if (e.target === e.currentTarget) close(); } },
-        h('img', { src: `/api/photos/thumb/${p.id}?size=preview`, alt: p.caption || p.name }),
+        h('img', { src: `/api/photos/thumb/${p.id}?size=preview`, alt: p.caption || p.name || '' }),
         items.length > 1 ? h('button', { type: 'button', class: 'lbnav prev', 'aria-label': 'Previous', onclick: () => go(-1) }, '‹') : null,
         items.length > 1 ? h('button', { type: 'button', class: 'lbnav next', 'aria-label': 'Next', onclick: () => go(1) }, '›') : null),
       h('div', { class: 'lbinfo' },
         h('div', { class: 'row', style: 'gap:8px;align-items:baseline' },
-          h('b', null, p.time || ''), h('span', { class: 'muted small', style: 'flex:1;min-width:0;overflow-wrap:anywhere' }, p.name),
+          h('b', null, p.date && opts.showDate ? h('a', { href: `#/d/${p.date}` }, `${shortDate(p.date)} ${p.time || ''}`) : p.time || ''),
+          h('span', { class: 'muted small', style: 'flex:1;min-width:0;overflow-wrap:anywhere' }, p.name),
           h('span', { class: 'muted small' }, `${i + 1} / ${items.length}`),
+          opts.toggle ? h('button', { type: 'button', class: `chip ${sel ? 'on' : ''}`, title: 'Select (x)', onclick: () => { opts.toggle(p.id); draw(); } }, sel ? '✓ selected' : 'select') : null,
           h('button', { type: 'button', class: 'chip', onclick: close, 'aria-label': 'Close' }, '✕')),
-        p.caption ? h('p', { style: 'margin:6px 0' }, p.caption) : null,
-        p.description && p.description !== p.prompt && p.description !== p.caption ? h('p', { class: 'ink2', style: 'margin:6px 0;white-space:pre-wrap' }, p.description) : null,
-        field('From', p.from.join(', ')), field('Source', p.source.join(', ')),
-        field('People', p.people.join(', ')), field('Characters', p.characters.join(', ')),
-        p.duration ? field('Video', p.duration) : null,
-        p.prompt ? h('details', { class: 'plain small' }, h('summary', null, 'prompt'), h('div', { style: 'white-space:pre-wrap;overflow-wrap:anywhere' }, p.prompt)) : null,
-        p.tags.length ? h('div', { class: 'chips', style: 'margin-top:6px' }, p.tags.map((t) => h('span', { class: 'chip small' }, t))) : null,
+        !p.people ? h('p', { class: 'muted small', style: 'margin:6px 0' }, 'Loading…') : [
+          p.caption ? h('p', { style: 'margin:6px 0' }, p.caption) : null,
+          p.description && p.description !== p.prompt && p.description !== p.caption ? h('p', { class: 'ink2', style: 'margin:6px 0;white-space:pre-wrap' }, p.description) : null,
+          field('From', list(p.from)), field('Source', list(p.source)),
+          field('People', list(p.people)), field('Characters', list(p.characters)),
+          p.duration ? field('Video', p.duration) : null,
+          p.prompt ? h('details', { class: 'plain small' }, h('summary', null, 'prompt'), h('div', { style: 'white-space:pre-wrap;overflow-wrap:anywhere' }, p.prompt)) : null,
+          p.tags.length ? h('div', { class: 'chips', style: 'margin-top:6px' }, p.tags.map(tagChip)) : null],
         h('div', { style: 'margin-top:8px' }, h('a', { href: `${web}/photos/${p.id}`, target: '_blank', rel: 'noopener' }, p.duration ? 'Play in Immich ↗' : 'Open in Immich ↗'))));
   };
   draw();
   document.addEventListener('keydown', key, true);
+  window.addEventListener('hashchange', close);
   document.body.style.overflow = 'hidden';
   document.body.append(box);
+}
+
+// ---- tag pages --------------------------------------------------------------------------------------------------
+// #/tags lists Immich's tags with how many photos carry each; #/tag?t=<tag> shows those photos to weed out the ones
+// the tagger got wrong: tap to select (shift-click selects a run), the corner button opens the photo, and the bar at
+// the bottom takes the tag off everything selected.
+
+const TAG_GROUPS = [['all', 'All', () => true], ['general', 'General', (t) => !/[/:]/.test(t) && t !== 'AI'], ['character', 'Characters', (t) => t.startsWith('Character/')],
+  ['ai', 'AI', (t) => t === 'AI' || t.startsWith('AI/')], ['rating', 'Ratings', (t) => t.startsWith('rating:')],
+  ['from', 'From / Source', (t) => /^(From|Source)\//.test(t)], ['other', 'Other', (t) => /\//.test(t) && !/^(Character|AI|From|Source)\//.test(t)]];
+async function viewTags(params) {
+  setNav('tags'); setTitle('Tags');
+  const r = await api('/api/photos/tags');
+  if (!r.configured) return setView(h('h1', null, 'Tags'), h('div', { class: 'empty' }, 'Immich isn’t set up for the viewer (IMMICH_URL and IMMICH_API_KEY in the archive’s .env).'));
+  let group = params.get('g') || store.get('tagGroup', 'general'), q = params.get('q') || '';
+  const input = h('input', { type: 'search', class: 'tagq', placeholder: 'Filter tags…', value: q, 'aria-label': 'Filter tags', autocapitalize: 'off' });
+  const chips = h('div', { class: 'chips' });
+  const out = h('div', { class: 'taglist' });
+  const LIMIT = 400;
+  const draw = () => {
+    const test = TAG_GROUPS.find((g) => g[0] === group)?.[2] || (() => true);
+    const ql = q.trim().toLowerCase();
+    const list = r.tags.filter((t) => test(t.value) && (!ql || t.value.toLowerCase().includes(ql)))
+      .sort((a, b) => (b.n ?? -1) - (a.n ?? -1) || a.value.localeCompare(b.value));
+    replace(chips, TAG_GROUPS.map(([k, label]) => h('button', { type: 'button', class: `chip ${k === group ? 'on' : ''}`, onclick: () => { group = k; store.set('tagGroup', k); draw(); } }, label)));
+    replace(out, list.slice(0, LIMIT).map((t) => h('a', { class: 'chip', href: tagHref(t.value) }, t.value, t.n !== null ? h('span', { class: 'n' }, fmtNum(t.n)) : null)),
+      list.length > LIMIT ? h('p', { class: 'muted small' }, `${fmtNum(list.length - LIMIT)} more; filter to narrow it down.`) : null,
+      !list.length ? h('p', { class: 'muted' }, 'No tags match.') : null);
+  };
+  input.addEventListener('input', () => { q = input.value; history.replaceState(null, '', `#/tags${q ? `?q=${encodeURIComponent(q)}` : ''}`); draw(); });
+  draw();
+  setView(h('div', { class: 'pnav' }, h('h1', null, 'Tags', h('span', { class: 'sub' }, `${fmtNum(r.tags.length)} in Immich`))),
+    r.counting ? h('p', { class: 'muted small' }, 'Counting the photos under each tag (a couple of minutes); reload for the numbers.') : null,
+    h('div', { class: 'row', style: 'gap:8px;margin:6px 0 10px' }, input, chips),
+    h('div', { class: 'card' }, out));
+  input.focus();
+}
+
+async function viewTag(tag) {
+  setNav('tags'); setTitle(tag);
+  const first = await api(`/api/photos/tag?value=${encodeURIComponent(tag)}&page=1`);
+  const items = [...first.items];
+  let next = first.nextPage, total = first.total, last = -1, busy = false, confirming = false;
+  const sel = new Set();
+  const grid = h('div', { class: 'pgrid big' });
+  const sub = h('span', { class: 'sub' });
+  const bar = h('div', { class: 'selbar', hidden: true });
+  const more = h('div', { class: 'muted small', style: 'margin-top:10px;text-align:center' });
+  const selected = (id) => sel.has(id);
+  const toggle = (id, on = !sel.has(id)) => { on ? sel.add(id) : sel.delete(id); const el = grid.querySelector(`[data-id="${id}"]`); if (el) el.classList.toggle('sel', on); drawBar(); };
+  const drop = (ids) => {
+    for (const id of ids) { sel.delete(id); const k = items.findIndex((p) => p.id === id); if (k >= 0) items.splice(k, 1); grid.querySelector(`[data-id="${id}"]`)?.remove(); }
+    if (total !== null) total = Math.max(0, total - ids.length);
+    drawHead(); drawBar();
+  };
+  const open = (p) => lightbox(items, items.indexOf(p), first.web, { showDate: true, selected, toggle, onUntag: (t, id) => { if (t === tag) drop([id]); } });
+  const tile = (p) => h('div', { class: 'pthumb', role: 'button', tabindex: 0, 'aria-pressed': 'false', dataset: { id: p.id }, title: `${p.date} ${p.time} · ${p.name}`,
+    onclick: (e) => {
+      const k = items.indexOf(p);
+      if (e.shiftKey && last >= 0) { const [a, b] = [Math.min(last, k), Math.max(last, k)]; const on = !sel.has(p.id); for (const x of items.slice(a, b + 1)) toggle(x.id, on); }
+      else toggle(p.id);
+      last = k;
+    },
+    onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(p.id); } } },
+    h('img', { src: `/api/photos/thumb/${p.id}`, alt: p.name, loading: 'lazy' }),
+    p.duration ? h('span', { class: 'dur' }, '▶ ', p.duration) : null,
+    h('span', { class: 'check', 'aria-hidden': 'true' }, '✓'),
+    h('button', { type: 'button', class: 'zoom', title: 'Open', 'aria-label': 'Open photo', onclick: (e) => { e.stopPropagation(); open(p); } }, '⤢'));
+  const drawHead = () => { sub.textContent = total !== null ? `${plural(total, 'photo')}` : ''; };
+  const drawBar = () => {
+    bar.hidden = !sel.size;
+    if (!sel.size) confirming = false;
+    replace(bar,
+      h('span', null, `${fmtNum(sel.size)} selected`),
+      h('button', { type: 'button', class: 'chip', onclick: () => { for (const id of [...sel]) toggle(id, false); } }, 'clear'),
+      h('span', { style: 'flex:1' }),
+      h('button', { type: 'button', class: `danger${confirming ? ' armed' : ''}`, disabled: busy, onclick: async () => {
+        if (!confirming) { confirming = true; return drawBar(); }
+        busy = true; drawBar();
+        const ids = [...sel];
+        try { await untagPhotos(tag, ids); drop(ids); } catch (err) { toast(err.message); }
+        busy = false; confirming = false; drawBar();
+      } }, busy ? 'Removing…' : confirming ? `Yes, take “${tag}” off ${plural(sel.size, 'photo')}` : `Remove “${tag}”`));
+  };
+  const loadMore = async () => {
+    if (!next || busy) return;
+    busy = true; more.textContent = 'Loading…';
+    try {
+      const r = await api(`/api/photos/tag?value=${encodeURIComponent(tag)}&page=${next}`);
+      const fresh = r.items.filter((p) => !items.some((x) => x.id === p.id));
+      items.push(...fresh); append(grid, fresh.map(tile)); next = r.nextPage;
+    } catch (err) { toast(err.message); }
+    busy = false; more.textContent = next ? '' : items.length ? 'That’s all of them.' : '';
+  };
+  append(grid, items.map(tile));
+  drawHead(); drawBar();
+  more.textContent = next ? '' : items.length ? 'That’s all of them.' : 'No photos carry this tag.';
+  const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) loadMore(); }, { rootMargin: '600px' });
+  io.observe(more);
+  window.addEventListener('hashchange', () => io.disconnect(), { once: true });
+  setView(h('div', { class: 'crumbs' }, h('a', { href: '#/tags' }, 'Tags'), ' › ', tag),
+    h('div', { class: 'pnav' }, h('h1', null, tag, sub)),
+    h('p', { class: 'muted small', style: 'margin:0 0 10px' }, 'Tap photos to select them (shift-click selects a run), ⤢ opens one. The tag comes off in Immich and stays off when the tagger runs again.'),
+    grid, more, bar);
 }
 
 function renderEvent(e, date) {
@@ -1435,6 +1566,8 @@ async function router() {
     if (a === 'people') return await viewPeople();
     if (a === 'p' && b) return await viewPerson(b);
     if (a === 'orbit') return await viewOrbit(params);
+    if (a === 'tags') return await viewTags(params);
+    if (a === 'tag' && params.get('t')) return await viewTag(params.get('t'));
     if (a === 'review' && !b) return await viewReviews();
     if (a === 'review' && b) return await viewReview(b);
     if (a === 'sources') return await viewSources();

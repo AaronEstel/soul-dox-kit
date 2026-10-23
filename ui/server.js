@@ -166,6 +166,11 @@ async function api(req, res, url) {
       const { item, choice = null, note = '' } = await readJson(req);
       return send(res, 200, savePick(m0[1], user, String(item), choice, String(note).slice(0, 2000)));
     }
+    if (p === '/api/photos/untag') {
+      const { tag, ids } = await readJson(req);
+      if (typeof tag !== 'string' || !Array.isArray(ids) || ids.length > 2000) throw httpError(400, 'Give a tag and up to 2000 photo ids');
+      return send(res, 200, await untag(tag, ids.map(String), user));
+    }
     if (p === '/api/reindex') { const S = store.reindex(); return send(res, 200, { ok: true, days: S.dates.length, buildMs: S.buildMs }); }
     if (p === '/api/read') {
       const { id } = await readJson(req);
@@ -214,6 +219,9 @@ async function api(req, res, url) {
   if (p === '/api/orbit') return send(res, 200, orbitData());
   if ((m = p.match(/^\/api\/photos\/day\/(\d{4}-\d{2}-\d{2})$/))) return send(res, 200, await photosOfDay(m[1]));
   if ((m = p.match(/^\/api\/photos\/thumb\/([0-9a-f-]{36})$/))) return proxyThumb(res, m[1], q.get('size') === 'preview' ? 'preview' : 'thumbnail');
+  if ((m = p.match(/^\/api\/photos\/asset\/([0-9a-f-]{36})$/))) return send(res, 200, await assetDetails({ id: m[1] }));
+  if (p === '/api/photos/tags') return send(res, 200, await tagIndex());
+  if (p === '/api/photos/tag') return send(res, 200, await tagAssets(q.get('value') || '', Math.max(1, Number(q.get('page')) || 1)));
   if (p === '/api/reviews') return send(res, 200, listReviews());
   if ((m = p.match(/^\/api\/review\/([\w.-]+)$/))) return found(res, reviewData(m[1], user));
   if ((m = p.match(/^\/api\/review\/([\w.-]+)\/file\/([\w.-]+\.(?:jpe?g|png|webp|gif))$/i))) return serveReviewFile(res, m[1], m[2]);
@@ -294,33 +302,115 @@ async function photosOfDay(date) {
     found.push(...j.assets.items.filter((a) => (a.localDateTime || '').slice(0, 10) === date && !a.isTrashed && a.visibility !== 'hidden'));
     page = j.assets.nextPage ? Number(j.assets.nextPage) : 0;
   }
-  const AI = /^(AI|generated-image|generated-video|dalle|Gemini\/generated)$/;
-  const details = async (a) => {
-    let full = a, meta = [];
-    try { full = await (await immich(`/api/assets/${a.id}`)).json(); } catch {}
-    try { meta = await (await immich(`/api/assets/${a.id}/metadata`)).json(); } catch {}
-    const rec = (Array.isArray(meta) ? meta.find((x) => x.key === 'souldox') : null)?.value || {};
-    const tags = (full.tags || []).map((t) => t.value);
-    const lib = (a.originalPath || '').startsWith('/mnt/');
-    const kind = tags.some((t) => AI.test(t)) || (a.originalPath || '').startsWith('/mnt/outputs/') ? 'ai' : lib ? 'library' : 'photo';
-    return {
-      id: a.id, type: a.type, time: (a.localDateTime || '').slice(11, 16), name: a.originalFileName, kind,
-      duration: a.type === 'VIDEO' && a.duration ? clock(a.duration) : null,
-      people: (full.people || []).map((p) => p.name).filter(Boolean),
-      description: ((full.exifInfo || a.exifInfo || {}).description || '').trim(),
-      caption: rec.caption || '', rating: rec.rating || null,
-      tags: (rec.tags && rec.tags.length ? rec.tags : (rec.booru || []).map((t) => t.replace(/_/g, ' '))).slice(0, 14),
-      characters: rec.characters || [], prompt: rec.prompt || '',
-      from: tags.filter((t) => t.startsWith('From/')).map((t) => t.slice(5)),
-      source: tags.filter((t) => t.startsWith('Source/')).map((t) => t.slice(7)),
-    };
-  };
   const items = [];
-  for (let i = 0; i < found.length; i += 12) items.push(...await Promise.all(found.slice(i, i + 12).map(details)));
+  for (let i = 0; i < found.length; i += 12) items.push(...await Promise.all(found.slice(i, i + 12).map((a) => assetDetails(a))));
   items.sort((x, y) => x.time.localeCompare(y.time));
-  const data = { configured: true, web: (process.env.IMMICH_WEB_URL || url).replace(/\/$/, ''), items };
+  const data = { configured: true, web: immichWeb(), items };
   photoCache.set(date, { at: Date.now(), data });
   return data;
+}
+const immichWeb = () => (process.env.IMMICH_WEB_URL || IMMICH().url).replace(/\/$/, '');
+const AI_TAG = /^(AI|generated-image|generated-video|dalle|Gemini\/generated)$/;
+function assetKind(a, tags) {
+  const p = a.originalPath || '';
+  return tags.some((t) => AI_TAG.test(t)) || p.startsWith('/mnt/outputs/') ? 'ai' : p.startsWith('/mnt/') ? 'library' : 'photo';
+}
+const brief = (a) => ({ id: a.id, type: a.type, date: (a.localDateTime || '').slice(0, 10), time: (a.localDateTime || '').slice(11, 16), name: a.originalFileName,
+  duration: a.type === 'VIDEO' && a.duration ? clock(a.duration) : null });
+async function souldoxRecord(id) {
+  const meta = await (await immich(`/api/assets/${id}/metadata`)).json().catch(() => []);
+  return (Array.isArray(meta) ? meta.find((x) => x.key === 'souldox') : null)?.value || null;
+}
+// Everything the lightbox shows about one asset. `a` may be a search result or just { id }.
+async function assetDetails(a) {
+  let full = a, rec = null;
+  try { full = await (await immich(`/api/assets/${a.id}`)).json(); } catch {}
+  try { rec = await souldoxRecord(a.id); } catch {}
+  rec = rec || {};
+  const tags = (full.tags || []).map((t) => t.value);
+  return {
+    ...brief(full), kind: assetKind(full, tags),
+    people: (full.people || []).map((p) => p.name).filter(Boolean),
+    description: ((full.exifInfo || a.exifInfo || {}).description || '').trim(),
+    caption: rec.caption || '', rating: rec.rating || null,
+    tags: tags.filter((t) => !/^(From|Source)\//.test(t)).sort((x, y) => /\//.test(x) - /\//.test(y) || x.localeCompare(y)),
+    captionTags: rec.tags || [],
+    characters: rec.characters || [], prompt: rec.prompt || '',
+    from: tags.filter((t) => t.startsWith('From/')).map((t) => t.slice(5)),
+    source: tags.filter((t) => t.startsWith('Source/')).map((t) => t.slice(7)),
+  };
+}
+
+// Tag pages: browse what carries an Immich tag and take it off the photos it doesn't fit. A removal is also written
+// into each asset's "souldox" record (as "removed", and out of "booru"/"characters"), so immich_enrich.py never puts
+// the tag back, and appended to <index>/tag-removals.jsonl.
+let tagList = null;   // { at, tags: [{ id, value }] }
+async function immichTags() {
+  if (tagList && Date.now() - tagList.at < 5 * 60 * 1000) return tagList.tags;
+  const all = await (await immich('/api/tags')).json();
+  tagList = { at: Date.now(), tags: all.filter((t) => t.value && t.value.trim()).map((t) => ({ id: t.id, value: t.value })) };
+  return tagList.tags;
+}
+const TAG_COUNTS = () => path.join(require('../scripts/lib/paths').INDEX, 'immich-tag-counts.json');
+let tagCounts = null, counting = null;
+function loadTagCounts() {
+  if (!tagCounts) try { tagCounts = JSON.parse(fs.readFileSync(TAG_COUNTS(), 'utf8')); } catch { tagCounts = { at: 0, counts: {} }; }
+  if (!counting && Date.now() - tagCounts.at > 12 * 3600e3) counting = countTags().catch((e) => log(`tag counts: ${e.message}`)).finally(() => { counting = null; });
+  return tagCounts;
+}
+// One statistics call per tag (~40 ms each), six at a time; a couple of minutes for ~10k tags.
+async function countTags() {
+  const tags = await immichTags(), counts = {};
+  for (let i = 0; i < tags.length; i += 6) {
+    await Promise.all(tags.slice(i, i + 6).map(async (t) => {
+      try { counts[t.value] = (await (await immich('/api/search/statistics', { method: 'POST', body: JSON.stringify({ tagIds: [t.id] }) })).json()).total; } catch {}
+    }));
+  }
+  tagCounts = { at: Date.now(), counts };
+  fs.writeFileSync(TAG_COUNTS(), JSON.stringify(tagCounts));
+  log(`counted ${tags.length} Immich tags`);
+}
+async function tagIndex() {
+  if (!IMMICH().url || !IMMICH().key) return { configured: false, tags: [] };
+  const tags = await immichTags(), { counts, at } = loadTagCounts();
+  return { configured: true, counting: Boolean(counting), countedAt: at || null, tags: tags.map((t) => ({ value: t.value, n: counts[t.value] ?? null })) };
+}
+// a tag made in Immich since the list was fetched: fetch it again before giving up
+async function findTag(value) {
+  let tag = (await immichTags()).find((t) => t.value === value);
+  if (!tag) { tagList = null; tag = (await immichTags()).find((t) => t.value === value); }
+  return tag;
+}
+async function tagAssets(value, page) {
+  const tag = await findTag(value);
+  if (!tag) throw httpError(404, 'No such tag');
+  const j = await (await immich('/api/search/metadata', { method: 'POST', body: JSON.stringify({ tagIds: [tag.id], page, size: 250, order: 'desc' }) })).json();
+  const stats = page === 1 ? await (await immich('/api/search/statistics', { method: 'POST', body: JSON.stringify({ tagIds: [tag.id] }) })).json().catch(() => ({})) : {};
+  return { tag: value, total: stats.total ?? null, web: immichWeb(), nextPage: j.assets.nextPage ? Number(j.assets.nextPage) : null,
+    items: j.assets.items.filter((a) => !a.isTrashed).map((a) => ({ ...brief(a), kind: assetKind(a, []) })) };
+}
+const sameTag = (raw, value) => raw.replace(/_/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase() === value.toLowerCase();
+async function untag(value, ids, user) {
+  const tag = await findTag(value);
+  if (!tag) throw httpError(404, 'No such tag');
+  ids = [...new Set(ids.filter((id) => /^[0-9a-f-]{36}$/.test(id)))];
+  if (!ids.length) throw httpError(400, 'No photos given');
+  await immich(`/api/tags/${tag.id}/assets`, { method: 'DELETE', body: JSON.stringify({ ids }) });
+  const items = [];
+  for (let i = 0; i < ids.length; i += 8) {
+    items.push(...await Promise.all(ids.slice(i, i + 8).map(async (id) => {
+      const rec = { ...((await souldoxRecord(id).catch(() => null)) || {}) };
+      rec.removed = [...new Set([...(rec.removed || []), value])];
+      if (rec.booru) rec.booru = rec.booru.filter((b) => !sameTag(b, value));
+      if (rec.characters && value.startsWith('Character/')) rec.characters = rec.characters.filter((c) => !sameTag(c, value.slice(10)));
+      return { assetId: id, key: 'souldox', value: rec };
+    })));
+  }
+  for (let i = 0; i < items.length; i += 100) await immich('/api/assets/metadata', { method: 'PUT', body: JSON.stringify({ items: items.slice(i, i + 100) }) });
+  fs.appendFileSync(path.join(require('../scripts/lib/paths').INDEX, 'tag-removals.jsonl'), JSON.stringify({ at: new Date().toISOString(), user, tag: value, ids }) + '\n');
+  if (tagCounts && typeof tagCounts.counts[value] === 'number') tagCounts.counts[value] = Math.max(0, tagCounts.counts[value] - ids.length);
+  photoCache.clear();
+  return { ok: true, removed: ids.length };
 }
 // Immich v3 gives durations in milliseconds (older versions as "H:MM:SS.ffffff")
 function clock(d) {

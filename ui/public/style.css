@@ -422,4 +422,26 @@ details.plain > summary { cursor: pointer; color: var(--ink-2); }
 .lightbox .lf { display: flex; gap: 8px; font-size: 13px; }
 .lightbox .lf > span:first-child { min-width: 72px; }
 .lightbox .ink2 { color: var(--ink-2); }
+.tagchip { gap: 2px; padding-right: 4px; }
+.tagchip a { color: inherit; }
+.tagchip .x { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0 4px; font-size: 14px; line-height: 1; min-height: 0; }
+.tagchip .x:hover { color: var(--critical); }
+
+/* Tag pages */
+.tagq { flex: 1 1 220px; max-width: 360px; font: inherit; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--grid); background: var(--surface); color: var(--ink); }
+.taglist { display: flex; flex-wrap: wrap; gap: 6px; }
+.pgrid.big { grid-template-columns: repeat(auto-fill, minmax(min(132px, 28vw), 1fr)); }
+.pgrid .pthumb { cursor: pointer; }
+.pthumb .check { position: absolute; left: 6px; top: 6px; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 13px;
+  color: transparent; border: 2px solid rgba(255,255,255,.85); background: rgba(0,0,0,.25); }
+.pthumb.sel { outline: 3px solid var(--s1); outline-offset: -3px; }
+.pthumb.sel img { opacity: .75; }
+.pthumb.sel .check { color: #fff; background: var(--s1); border-color: var(--s1); }
+.pthumb .zoom { position: absolute; right: 4px; top: 4px; border: 0; border-radius: 6px; background: rgba(0,0,0,.5); color: #fff; font-size: 15px; line-height: 1; padding: 5px 7px; cursor: zoom-in; min-height: 0; }
+.selbar { position: sticky; bottom: calc(env(safe-area-inset-bottom) + 10px); margin-top: 12px; display: flex; align-items: center; gap: 10px; padding: 10px 14px;
+  background: var(--surface); border: 1px solid var(--axis); border-radius: var(--radius); box-shadow: 0 4px 16px rgba(0,0,0,.18); z-index: 5; }
+.selbar[hidden] { display: none; }
+.selbar .danger { font: inherit; border: 1px solid var(--critical); color: var(--critical); background: none; border-radius: 99px; padding: 5px 14px; cursor: pointer; }
+.selbar .danger.armed { background: var(--critical); color: #fff; }
+.selbar .danger:disabled { opacity: .6; cursor: progress; }
 @media print { #top, #tip, #toast { display: none; } .card { border: none; box-shadow: none; } }
