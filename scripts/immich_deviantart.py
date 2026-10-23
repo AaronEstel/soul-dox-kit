@@ -94,8 +94,7 @@ class DeviantArt:
         return t['access_token']
 
     def get(self, path, **params):
-        params['access_token'] = self.token()
-        return request(f'{DA}/api/v1/oauth2{path}?{urllib.parse.urlencode(params)}', headers={'User-Agent': 'SoulDox/1.0'})
+        return request(f'{DA}/api/v1/oauth2{path}?{urllib.parse.urlencode(params)}', headers={'Authorization': f'Bearer {self.token()}', 'User-Agent': 'SoulDox/1.0'})
 
     def stash_submit(self, title, tags, name, data, mime):
         """Sta.sh upload (multipart/form-data); the item stays private until published on the site."""
@@ -104,14 +103,14 @@ class DeviantArt:
         parts += [f'--{b}\r\nContent-Disposition: form-data; name="tags[]"\r\n\r\n{t}\r\n'.encode() for t in tags]
         parts.append(f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\nContent-Type: {mime}\r\n\r\n'.encode() + data + b'\r\n')
         parts.append(f'--{b}--\r\n'.encode())
-        return request(f'{DA}/api/v1/oauth2/stash/submit?access_token={self.token()}', 'POST', b''.join(parts),
-                       {'Content-Type': f'multipart/form-data; boundary={b}', 'User-Agent': 'SoulDox/1.0'}, tries=2)
+        return request(f'{DA}/api/v1/oauth2/stash/submit', 'POST', b''.join(parts),
+                       {'Authorization': f'Bearer {self.token()}', 'Content-Type': f'multipart/form-data; boundary={b}', 'User-Agent': 'SoulDox/1.0'}, tries=2)
 
 def dhash(data):
     from PIL import Image
     im = Image.open(io.BytesIO(data))
     w, h = im.size
-    px = list(im.convert('L').resize((9, 8), Image.LANCZOS).getdata())
+    px = im.convert('L').resize((9, 8), Image.LANCZOS).tobytes()
     bits = 0
     for r in range(8):
         for c in range(8): bits = (bits << 1) | (px[r * 9 + c] > px[r * 9 + c + 1])
