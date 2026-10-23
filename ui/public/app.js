@@ -669,6 +669,7 @@ async function viewDay(date) {
     h('div', { class: 'row', style: 'gap:6px 14px' },
       d.people.length ? h('div', { class: 'chips' }, d.people.map((p) => h('a', { class: 'chip', href: `#/p/${p.slug}`, title: `${p.mentions} mention${p.mentions === 1 ? '' : 's'}` }, p.name, h('span', { class: 'n' }, p.mentions)))) : null,
       d.sameDay.length ? h('div', { class: 'row small muted', style: 'gap:4px' }, 'Same day in', d.sameDay.map((x) => h('a', { href: `#/d/${x}` }, x.slice(0, 4)))) : null),
+    photosSection(date),
     filters,
     h('div', { class: 'card' }, body,
       d.notes ? h('div', { class: 'section' }, renderMd(d.notes)) : null,
@@ -677,6 +678,73 @@ async function viewDay(date) {
     h('p', { class: 'muted small', style: 'margin-top:10px' }, h('span', { class: 'kbd' }, '←'), ' ', h('span', { class: 'kbd' }, '→'), ' previous / next recorded day'));
   state.keys = { prev: d.prev && `#/${d.prev.id}`, next: d.next && `#/${d.next.id}` };
   state.pageId = `d/${date}`;
+}
+
+// ---- photos from Immich ----------------------------------------------------------------------------------------
+// What Immich holds from the day, sorted by time. AI outputs and other library folders (saved art, training
+// images) are hidden until their chip is turned on; the choice is remembered.
+
+const PHOTO_KINDS = [['photo', 'photos'], ['ai', 'AI'], ['library', 'library']];
+function photosSection(date) {
+  const wrap = h('div', { class: 'card photos', hidden: true });
+  const shown = new Set(store.get('photoKinds', ['photo']));
+  let all = false;
+  api(`/api/photos/day/${date}`).then((r) => {
+    if (!r.configured || !r.items.length || state.pageId !== `d/${date}`) return;
+    const count = (k) => r.items.filter((p) => p.kind === k).length;
+    const draw = () => {
+      const items = r.items.filter((p) => shown.has(p.kind));
+      const clip = !all && items.length > 12;   // about three rows until "show all"
+      replace(wrap,
+        h('div', { class: 'row', style: 'gap:6px;align-items:center;margin-bottom:8px' },
+          h('h3', { style: 'margin:0 8px 0 0;font-size:15px' }, 'Photos'),
+          PHOTO_KINDS.filter(([k]) => count(k)).map(([k, label]) => h('button', { type: 'button', class: `chip ${shown.has(k) ? 'on' : 'off'}`, 'aria-pressed': shown.has(k),
+            onclick: () => { shown.has(k) ? shown.delete(k) : shown.add(k); store.set('photoKinds', [...shown]); draw(); } }, label, h('span', { class: 'n' }, count(k))))),
+        items.length ? h('div', { class: `pgrid${clip ? ' clip' : ''}` }, items.map((p, i) => h('button', { type: 'button', class: 'pthumb', title: [p.time, p.people.join(', '), p.caption].filter(Boolean).join(' · '), onclick: () => lightbox(items, i, r.web) },
+          h('img', { src: `/api/photos/thumb/${p.id}`, alt: p.caption || p.name, loading: 'lazy' }),
+          p.duration ? h('span', { class: 'dur' }, '▶ ', p.duration) : null))) : h('p', { class: 'muted small', style: 'margin:0' }, 'All hidden by the chips above.'),
+        clip ? h('button', { type: 'button', class: 'chip', style: 'margin-top:8px', onclick: () => { all = true; draw(); } }, `show all ${items.length}`) : null);
+    };
+    draw();
+    wrap.hidden = false;
+  }).catch(() => {});
+  return wrap;
+}
+
+function lightbox(items, i, web) {
+  const box = h('div', { class: 'lightbox', role: 'dialog', 'aria-modal': 'true' });
+  const close = () => { box.remove(); document.removeEventListener('keydown', key, true); document.body.style.overflow = ''; };
+  const go = (d) => { i = (i + d + items.length) % items.length; draw(); };
+  const key = (e) => {
+    if (e.key === 'Escape') close(); else if (e.key === 'ArrowLeft') go(-1); else if (e.key === 'ArrowRight') go(1); else return;
+    e.preventDefault(); e.stopImmediatePropagation();
+  };
+  const draw = () => {
+    const p = items[i];
+    const field = (label, ...v) => (v.flat().filter(Boolean).length ? h('div', { class: 'lf' }, h('span', { class: 'muted' }, label), h('span', null, ...v)) : null);
+    replace(box,
+      h('div', { class: 'lbimg', onclick: (e) => { if (e.target === e.currentTarget) close(); } },
+        h('img', { src: `/api/photos/thumb/${p.id}?size=preview`, alt: p.caption || p.name }),
+        items.length > 1 ? h('button', { type: 'button', class: 'lbnav prev', 'aria-label': 'Previous', onclick: () => go(-1) }, '‹') : null,
+        items.length > 1 ? h('button', { type: 'button', class: 'lbnav next', 'aria-label': 'Next', onclick: () => go(1) }, '›') : null),
+      h('div', { class: 'lbinfo' },
+        h('div', { class: 'row', style: 'gap:8px;align-items:baseline' },
+          h('b', null, p.time || ''), h('span', { class: 'muted small', style: 'flex:1;min-width:0;overflow-wrap:anywhere' }, p.name),
+          h('span', { class: 'muted small' }, `${i + 1} / ${items.length}`),
+          h('button', { type: 'button', class: 'chip', onclick: close, 'aria-label': 'Close' }, '✕')),
+        p.caption ? h('p', { style: 'margin:6px 0' }, p.caption) : null,
+        p.description && p.description !== p.prompt && p.description !== p.caption ? h('p', { class: 'ink2', style: 'margin:6px 0;white-space:pre-wrap' }, p.description) : null,
+        field('From', p.from.join(', ')), field('Source', p.source.join(', ')),
+        field('People', p.people.join(', ')), field('Characters', p.characters.join(', ')),
+        p.duration ? field('Video', p.duration) : null,
+        p.prompt ? h('details', { class: 'plain small' }, h('summary', null, 'prompt'), h('div', { style: 'white-space:pre-wrap;overflow-wrap:anywhere' }, p.prompt)) : null,
+        p.tags.length ? h('div', { class: 'chips', style: 'margin-top:6px' }, p.tags.map((t) => h('span', { class: 'chip small' }, t))) : null,
+        h('div', { style: 'margin-top:8px' }, h('a', { href: `${web}/photos/${p.id}`, target: '_blank', rel: 'noopener' }, p.duration ? 'Play in Immich ↗' : 'Open in Immich ↗'))));
+  };
+  draw();
+  document.addEventListener('keydown', key, true);
+  document.body.style.overflow = 'hidden';
+  document.body.append(box);
 }
 
 function renderEvent(e, date) {

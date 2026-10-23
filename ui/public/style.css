@@ -403,4 +403,23 @@ details.plain > summary { cursor: pointer; color: var(--ink-2); }
 .review-text { line-height: 1.45; overflow-wrap: anywhere; }
 .review-detail { overflow-wrap: anywhere; }
 .review-side textarea { width: 100%; font: inherit; background: var(--surface); color: var(--ink); border: 1px solid var(--grid); border-radius: 8px; padding: 8px 10px; resize: vertical; }
+
+/* Day page photos (from Immich) and their lightbox */
+.card.photos[hidden] { display: none; }
+.card.photos { margin-top: 12px; }
+.pgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 4px; }
+.pgrid.clip { max-height: 336px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 80%, transparent); mask-image: linear-gradient(#000 80%, transparent); }
+.pthumb { position: relative; padding: 0; border: 0; background: var(--surface-2); aspect-ratio: 1; overflow: hidden; border-radius: 4px; cursor: zoom-in; min-height: 0; }
+.pthumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.pthumb .dur { position: absolute; right: 4px; bottom: 4px; font-size: 11px; color: #fff; background: rgba(0,0,0,.6); padding: 0 5px; border-radius: 4px; }
+.lightbox { position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,.88); display: flex; flex-direction: column; }
+.lightbox .lbimg { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 12px; }
+.lightbox .lbimg img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.lightbox .lbnav { position: absolute; top: 50%; transform: translateY(-50%); font-size: 34px; line-height: 1; padding: 6px 12px; border: 0; border-radius: 8px; background: rgba(0,0,0,.4); color: #fff; cursor: pointer; }
+.lightbox .lbnav.prev { left: 8px; }
+.lightbox .lbnav.next { right: 8px; }
+.lightbox .lbinfo { background: var(--surface); color: var(--ink); padding: 10px 16px calc(env(safe-area-inset-bottom) + 12px); max-height: 40vh; overflow-y: auto; font-size: 14px; }
+.lightbox .lf { display: flex; gap: 8px; font-size: 13px; }
+.lightbox .lf > span:first-child { min-width: 72px; }
+.lightbox .ink2 { color: var(--ink-2); }
 @media print { #top, #tip, #toast { display: none; } .card { border: none; box-shadow: none; } }

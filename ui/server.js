@@ -212,6 +212,8 @@ async function api(req, res, url) {
     return found(res, store.person(m[1], { offset, limit, reads }));
   }
   if (p === '/api/orbit') return send(res, 200, orbitData());
+  if ((m = p.match(/^\/api\/photos\/day\/(\d{4}-\d{2}-\d{2})$/))) return send(res, 200, await photosOfDay(m[1]));
+  if ((m = p.match(/^\/api\/photos\/thumb\/([0-9a-f-]{36})$/))) return proxyThumb(res, m[1], q.get('size') === 'preview' ? 'preview' : 'thumbnail');
   if (p === '/api/reviews') return send(res, 200, listReviews());
   if ((m = p.match(/^\/api\/review\/([\w.-]+)$/))) return found(res, reviewData(m[1], user));
   if ((m = p.match(/^\/api\/review\/([\w.-]+)\/file\/([\w.-]+\.(?:jpe?g|png|webp|gif))$/i))) return serveReviewFile(res, m[1], m[2]);
@@ -266,6 +268,73 @@ async function api(req, res, url) {
   }
   throw httpError(404, 'Not found');
 }
+// Photos: what Immich has from a day (IMMICH_URL and IMMICH_API_KEY from the data repo's .env; IMMICH_WEB_URL, if
+// set, is the address for "open in Immich" links). Each asset is a photo (the owner's photos and conversation media),
+// AI (tagged AI or generated, or in the outputs library), or library (other external-library folders, such as saved
+// art). Captions come from the "souldox" metadata the enrich pipeline writes.
+const IMMICH = () => ({ url: (process.env.IMMICH_URL || '').replace(/\/$/, ''), key: process.env.IMMICH_API_KEY || '' });
+const photoCache = new Map();   // date -> { at, data }
+async function immich(pathname, opts = {}) {
+  const { url, key } = IMMICH();
+  const r = await fetch(url + pathname, { ...opts, headers: { 'x-api-key': key, 'Content-Type': 'application/json', Accept: 'application/json', ...(opts.headers || {}) } });
+  if (!r.ok) throw httpError(r.status === 404 ? 404 : 502, `Immich ${pathname} → ${r.status}`);
+  return r;
+}
+async function photosOfDay(date) {
+  const { url, key } = IMMICH();
+  if (!url || !key) return { configured: false, items: [] };
+  const hit = photoCache.get(date);
+  if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.data;
+  // a window wider than the day in any time zone, then the asset's own local date decides
+  const d = new Date(`${date}T12:00:00Z`);
+  const takenAfter = new Date(d.getTime() - 36 * 3600e3).toISOString(), takenBefore = new Date(d.getTime() + 36 * 3600e3).toISOString();
+  const found = [];
+  for (let page = 1; page && page < 10; ) {
+    const j = await (await immich('/api/search/metadata', { method: 'POST', body: JSON.stringify({ takenAfter, takenBefore, page, size: 1000, withExif: true }) })).json();
+    found.push(...j.assets.items.filter((a) => (a.localDateTime || '').slice(0, 10) === date && !a.isTrashed && a.visibility !== 'hidden'));
+    page = j.assets.nextPage ? Number(j.assets.nextPage) : 0;
+  }
+  const AI = /^(AI|generated-image|generated-video|dalle|Gemini\/generated)$/;
+  const details = async (a) => {
+    let full = a, meta = [];
+    try { full = await (await immich(`/api/assets/${a.id}`)).json(); } catch {}
+    try { meta = await (await immich(`/api/assets/${a.id}/metadata`)).json(); } catch {}
+    const rec = (Array.isArray(meta) ? meta.find((x) => x.key === 'souldox') : null)?.value || {};
+    const tags = (full.tags || []).map((t) => t.value);
+    const lib = (a.originalPath || '').startsWith('/mnt/');
+    const kind = tags.some((t) => AI.test(t)) || (a.originalPath || '').startsWith('/mnt/outputs/') ? 'ai' : lib ? 'library' : 'photo';
+    return {
+      id: a.id, type: a.type, time: (a.localDateTime || '').slice(11, 16), name: a.originalFileName, kind,
+      duration: a.type === 'VIDEO' && a.duration ? clock(a.duration) : null,
+      people: (full.people || []).map((p) => p.name).filter(Boolean),
+      description: ((full.exifInfo || a.exifInfo || {}).description || '').trim(),
+      caption: rec.caption || '', rating: rec.rating || null,
+      tags: (rec.tags && rec.tags.length ? rec.tags : (rec.booru || []).map((t) => t.replace(/_/g, ' '))).slice(0, 14),
+      characters: rec.characters || [], prompt: rec.prompt || '',
+      from: tags.filter((t) => t.startsWith('From/')).map((t) => t.slice(5)),
+      source: tags.filter((t) => t.startsWith('Source/')).map((t) => t.slice(7)),
+    };
+  };
+  const items = [];
+  for (let i = 0; i < found.length; i += 12) items.push(...await Promise.all(found.slice(i, i + 12).map(details)));
+  items.sort((x, y) => x.time.localeCompare(y.time));
+  const data = { configured: true, web: (process.env.IMMICH_WEB_URL || url).replace(/\/$/, ''), items };
+  photoCache.set(date, { at: Date.now(), data });
+  return data;
+}
+// Immich v3 gives durations in milliseconds (older versions as "H:MM:SS.ffffff")
+function clock(d) {
+  let sec = typeof d === 'number' ? d / 1000 : String(d).split(':').reduce((t, x) => t * 60 + Number(x), 0);
+  sec = Math.round(sec);
+  const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, r = String(sec % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${r}` : `${m}:${r}`;
+}
+async function proxyThumb(res, id, size) {
+  const r = await immich(`/api/assets/${id}/thumbnail?size=${size}`, { headers: { Accept: 'image/*' } });
+  res.writeHead(200, { 'Content-Type': r.headers.get('content-type') || 'image/jpeg', 'Cache-Control': 'private, max-age=86400' });
+  res.end(Buffer.from(await r.arrayBuffer()));
+}
+
 // Reviews: side-by-side comparisons an agent leaves for the reader to judge (caption models, say). Each lives in
 // <index>/reviews/<name>/ as review.json plus its images, and each reader's picks go to picks-<user>.json there,
 // for the agent to read back. review.json: { title, intro, options: [names], items: [{ id, file, label, context,
