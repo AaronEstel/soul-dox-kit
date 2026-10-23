@@ -142,6 +142,12 @@ async function getToken() {
     }
   }
 
+  // A scheduled run can't click "Authorize"; say so and stop instead of waiting on a browser forever.
+  if (process.argv.includes('--unattended')) {
+    console.error('DeviantArt login needs renewing (no token, the scope changed, or the refresh was refused). Run node scripts/fetch-deviantart.js --incremental by hand once.');
+    process.exit(3);
+  }
+
   // Full authorization code flow with PKCE
   return new Promise((resolve, reject) => {
     const { verifier, challenge } = generatePKCE();
@@ -401,7 +407,7 @@ async function main() {
   console.log('  node scripts/parse-deviantart.js          — ingest into timeline');
   console.log('  node scripts/fetch-deviantart-tags.js     — fetch per-deviation tags (slow, resumable)');
   console.log('  node scripts/build-deviantart-metadata.js — download images for Immich');
-  console.log('\nFlags: --incremental (new deviations only), --force (re-fetch everything)');
+  console.log('\nFlags: --incremental (new deviations only), --force (re-fetch everything), --unattended (never open a browser to log in; exit 3 instead)');
 }
 
 main().catch(e => { console.error('\nError:', e.message); process.exit(1); });
