@@ -201,9 +201,13 @@ def main():
     try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError: return
     if not KEY: sys.exit('No IMMICH_API_KEY (see ~/.config/souldox/immich.env)')
+    # Immich treats "Post/deviantart" and "Post/DeviantArt" as two tags; any capitalization counts
     ids = tag_ids(list(TRIGGERS))
+    s, every = immich('GET', '/api/tags')
+    want = {k.lower() for k in TRIGGERS}
+    ids.update({t['value']: t['id'] for t in (every if s == 200 else []) if t['value'].lower() in want})
     todo = {}
-    for name in TRIGGERS:
+    for name in ids:
         for a in tagged(ids[name]): todo.setdefault(a['id'], a)
     if not todo and not args.refresh_gallery: return
     da = DeviantArt()
@@ -217,7 +221,7 @@ def main():
         s, a = immich('GET', f'/api/assets/{asset_id}')
         if s != 200: log(f'  {asset_id}: asset → {s}'); continue
         tags = [t['value'] for t in a.get('tags') or []]
-        anyway = 'Post/DeviantArt/anyway' in tags
+        anyway = any(t.lower() == 'post/deviantart/anyway' for t in tags)
         rec = record(asset_id)
         out, info = 'failed', {}
         try:
@@ -245,8 +249,8 @@ def main():
         immich('PUT', '/api/assets/metadata', {'items': [{'assetId': asset_id, 'key': 'souldox', 'value': rec}]})
         immich('PUT', '/api/tags/assets', {'tagIds': [results[f'Posted/DeviantArt/{out}']], 'assetIds': [asset_id]})
         if out != 'failed':
-            for name in TRIGGERS:
-                if name in tags: immich('DELETE', f'/api/tags/{ids[name]}/assets', {'ids': [asset_id]})
+            for name, tid in ids.items():
+                if name in tags: immich('DELETE', f'/api/tags/{tid}/assets', {'ids': [asset_id]})
         log(f"  {a['originalFileName']}: {out} {json.dumps(info)[:300]}")
 
 if __name__ == '__main__':
