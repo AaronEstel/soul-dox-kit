@@ -166,6 +166,11 @@ async function api(req, res, url) {
       const { item, choice = null, note = '' } = await readJson(req);
       return send(res, 200, savePick(m0[1], user, String(item), choice, String(note).slice(0, 2000)));
     }
+    if (p === '/api/photos/addtag') {
+      const { tag, ids } = await readJson(req);
+      if (typeof tag !== 'string' || !tag.trim() || !Array.isArray(ids) || ids.length > 2000) throw httpError(400, 'Give a tag and up to 2000 photo ids');
+      return send(res, 200, await addTag(tag.trim(), ids.map(String)));
+    }
     if (p === '/api/photos/untag') {
       const { tag, ids } = await readJson(req);
       if (typeof tag !== 'string' || !Array.isArray(ids) || ids.length > 2000) throw httpError(400, 'Give a tag and up to 2000 photo ids');
@@ -388,6 +393,16 @@ async function tagAssets(value, page) {
   const stats = page === 1 ? await (await immich('/api/search/statistics', { method: 'POST', body: JSON.stringify({ tagIds: [tag.id] }) })).json().catch(() => ({})) : {};
   return { tag: value, total: stats.total ?? null, web: immichWeb(), nextPage: j.assets.nextPage ? Number(j.assets.nextPage) : null,
     items: j.assets.items.filter((a) => !a.isTrashed).map((a) => ({ ...brief(a), kind: assetKind(a, []) })) };
+}
+// Puts a tag (made if it doesn't exist) on photos: the photo view's "post to DeviantArt" uses it for the tag that
+// immich_deviantart.py watches for.
+async function addTag(value, ids) {
+  ids = [...new Set(ids.filter((id) => /^[0-9a-f-]{36}$/.test(id)))];
+  if (!ids.length) throw httpError(400, 'No photos given');
+  const [tag] = await (await immich('/api/tags', { method: 'PUT', body: JSON.stringify({ tags: [value] }) })).json();
+  await immich('/api/tags/assets', { method: 'PUT', body: JSON.stringify({ tagIds: [tag.id], assetIds: ids }) });
+  tagList = null; photoCache.clear();
+  return { ok: true, tagged: ids.length };
 }
 const sameTag = (raw, value) => raw.replace(/_/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase() === value.toLowerCase();
 async function untag(value, ids, user) {

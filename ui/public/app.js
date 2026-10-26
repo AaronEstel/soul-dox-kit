@@ -721,6 +721,22 @@ async function untagPhotos(tag, ids) {
   toast(`Took “${tag}” off ${plural(r.removed, 'photo')}`);
   return r;
 }
+// DeviantArt: the Post/DeviantArt tag puts a photo in line for immich_deviantart.py (on the Immich machine, every
+// ten minutes), which sends it to Sta.sh unless it's already in the gallery and swaps the tag for Posted/DeviantArt/….
+const DA_POST = 'Post/DeviantArt';
+function daState(tags) {
+  const t = (tags || []).map((x) => x.toLowerCase());
+  if (t.includes('posted/deviantart/stash')) return 'in Sta.sh';
+  if (t.includes('posted/deviantart/already-there')) return 'on DeviantArt';
+  if (t.some((x) => x === 'post/deviantart' || x === 'post/deviantart/anyway')) return 'queued';
+  if (t.includes('posted/deviantart/maybe-there')) return 'maybe on DeviantArt';
+  return null;
+}
+async function postToDA(ids) {
+  const r = await post('/api/photos/addtag', { tag: DA_POST, ids });
+  toast(`${plural(r.tagged, 'photo')} queued; ${r.tagged === 1 ? 'it goes' : 'they go'} to Sta.sh within ten minutes`);
+  return r;
+}
 function lightbox(items, i, web, opts = {}) {
   const box = h('div', { class: 'lightbox', role: 'dialog', 'aria-modal': 'true' });
   const close = () => { box.remove(); document.removeEventListener('keydown', key, true); window.removeEventListener('hashchange', close); document.body.style.overflow = ''; };
@@ -751,10 +767,17 @@ function lightbox(items, i, web, opts = {}) {
         items.length > 1 ? h('button', { type: 'button', class: 'lbnav prev', 'aria-label': 'Previous', onclick: () => go(-1) }, '‹') : null,
         items.length > 1 ? h('button', { type: 'button', class: 'lbnav next', 'aria-label': 'Next', onclick: () => go(1) }, '›') : null),
       h('div', { class: 'lbinfo' },
-        h('div', { class: 'row', style: 'gap:8px;align-items:baseline' },
+        h('div', { class: 'lbhead' },
           h('b', null, p.date && opts.showDate ? h('a', { href: `#/d/${p.date}` }, `${shortDate(p.date)} ${p.time || ''}`) : p.time || ''),
-          h('span', { class: 'muted small', style: 'flex:1;min-width:0;overflow-wrap:anywhere' }, p.name),
+          h('span', { class: 'muted small lbname' }, p.name),
           h('span', { class: 'muted small' }, `${i + 1} / ${items.length}`),
+          p.people && p.type !== 'VIDEO' ? (daState(p.tags) && daState(p.tags) !== 'maybe on DeviantArt'
+            ? h('span', { class: 'chip small', title: 'DeviantArt' }, `DA: ${daState(p.tags)}`)
+            : h('button', { type: 'button', class: 'chip', title: 'Send to Sta.sh (DeviantArt drafts); skipped if it’s already in the gallery', onclick: async (e) => {
+              e.currentTarget.disabled = true;
+              try { await postToDA([p.id]); p.tags = [...p.tags, DA_POST]; } catch (err) { toast(err.message); }
+              if (box.isConnected) draw();
+            } }, 'Post to DA')) : null,
           opts.toggle ? h('button', { type: 'button', class: `chip ${sel ? 'on' : ''}`, title: 'Select (x)', onclick: () => { opts.toggle(p.id); draw(); } }, sel ? '✓ selected' : 'select') : null,
           h('button', { type: 'button', class: 'chip', onclick: close, 'aria-label': 'Close' }, '✕')),
         !p.people ? h('p', { class: 'muted small', style: 'margin:6px 0' }, 'Loading…') : [
@@ -848,6 +871,11 @@ async function viewTag(tag) {
       h('span', null, `${fmtNum(sel.size)} selected`),
       h('button', { type: 'button', class: 'chip', onclick: () => { for (const id of [...sel]) toggle(id, false); } }, 'clear'),
       h('span', { style: 'flex:1' }),
+      h('button', { type: 'button', class: 'chip', disabled: busy, title: 'Send the selected photos to Sta.sh (DeviantArt drafts); ones already in the gallery are skipped', onclick: async () => {
+        busy = true; drawBar();
+        try { await postToDA([...sel]); for (const id of [...sel]) toggle(id, false); } catch (err) { toast(err.message); }
+        busy = false; drawBar();
+      } }, 'Post to DA'),
       h('button', { type: 'button', class: `danger${confirming ? ' armed' : ''}`, disabled: busy, onclick: async () => {
         if (!confirming) { confirming = true; return drawBar(); }
         busy = true; drawBar();
