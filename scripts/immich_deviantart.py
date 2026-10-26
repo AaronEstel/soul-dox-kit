@@ -6,9 +6,11 @@ runs Immich's jobs (cron, every few minutes). Publishing stays a step taken on D
   Post/DeviantArt           upload to Sta.sh unless it looks like something already in the gallery
   Post/DeviantArt/anyway    upload to Sta.sh even if it looks like something already posted
 
-Before uploading, the image is compared with every deviation in the owner's gallery (a difference hash of the
-gallery thumbnails, cached locally; DeviantArt re-encodes uploads, so files never match byte for byte). The trigger
-tag comes off and one of these goes on:
+Before uploading, the image is compared with every deviation in the owner's gallery: a 16×16 color copy of each
+gallery thumbnail is cached locally, and the mean difference per color channel (0-255) says how alike two images are.
+DeviantArt re-encodes uploads, so files never match byte for byte, but a resized or recompressed copy of the same
+picture stays within a few points, while different pictures with the same layout (one centered figure, say) are far
+apart; an 8×8 outline hash, used at first, couldn't tell those apart. The trigger tag comes off and one of these goes on:
 
   Posted/DeviantArt/stash          in Sta.sh, ready to finish and publish on the site
   Posted/DeviantArt/already-there  a gallery deviation looks the same (its link is in the souldox record)
@@ -20,7 +22,10 @@ from the characters, the caption's tags and the tagger's. The tagger's rating an
 saved with the result, to set the mature and AI flags when publishing. What happened is kept in the asset's
 "souldox" metadata under "deviantart".
 
-  python3 immich_deviantart.py [--dry] [--refresh-gallery]
+  python3 immich_deviantart.py [--dry] [--refresh-gallery] [--recheck]
+
+--refresh-gallery re-reads the whole gallery (filling in any deviation the cache lacks); --recheck compares the photos
+already marked already-there or maybe-there again and puts the ones that no longer match back in line to upload.
 
 Config in ~/.config/souldox/: immich.env (IMMICH_URL, IMMICH_API_KEY: asset read/download, metadata read/update, tag
 read/create/asset), deviantart.env (DA_CLIENT_ID, DA_CLIENT_SECRET) and deviantart-token.json (from the kit's
@@ -33,7 +38,7 @@ STATE = Path(os.environ.get('SOULDOX_STATE', Path.home() / '.local/share/souldox
 CONF = Path.home() / '.config/souldox'
 TRIGGERS = {'Post/DeviantArt': 'stash', 'Post/DeviantArt/anyway': 'anyway'}
 RESULTS = ('stash', 'already-there', 'maybe-there', 'failed')
-SAME, CLOSE = 8, 14            # difference-hash bits apart: the same picture / worth a look
+SAME, CLOSE = 6.0, 12.0        # mean channel difference of the 16×16 color copies: the same picture / worth a look
 COUNT_TAG = re.compile(r'^(\d\+?(girl|boy|other|koma)s?|solo|solo focus|multiple (girls|boys|others)|no humans|rating:.*|google-photos|realistic|photorealistic)$')
 DA = 'https://www.deviantart.com'
 
@@ -106,19 +111,29 @@ class DeviantArt:
         return request(f'{DA}/api/v1/oauth2/stash/submit', 'POST', b''.join(parts),
                        {'Authorization': f'Bearer {self.token()}', 'Content-Type': f'multipart/form-data; boundary={b}', 'User-Agent': 'SoulDox/1.0'}, tries=2)
 
-def dhash(data):
+def signature(data):
+    """(16×16 RGB bytes, aspect ratio) of an image."""
     from PIL import Image
     im = Image.open(io.BytesIO(data))
     w, h = im.size
-    px = im.convert('L').resize((9, 8), Image.LANCZOS).tobytes()
-    bits = 0
-    for r in range(8):
-        for c in range(8): bits = (bits << 1) | (px[r * 9 + c] > px[r * 9 + c + 1])
-    return bits, (w / h if h else 1)
+    return im.convert('RGB').resize((16, 16), Image.BOX).tobytes(), (w / h if h else 1)
+
+def difference(a, b):
+    """Mean difference per color channel, 0 (identical) to 255."""
+    return sum(abs(x - y) for x, y in zip(a, b)) / len(a)
+
+def gallery_src(d):
+    """A thumbnail with the deviation's own proportions (some thumbnails are square crops), else the preview."""
+    c = d.get('content') or d.get('preview') or {}
+    want = c['width'] / c['height'] if c.get('width') and c.get('height') else None
+    for t in sorted(d.get('thumbs') or [], key=lambda t: t.get('height', 0)):
+        if t.get('height', 0) >= 150 and t.get('width') and (want is None or abs(t['width'] / t['height'] - want) < 0.02 * want): return t['src']
+    return (d.get('preview') or d.get('content') or {}).get('src')
 
 def refresh_gallery(da, db, full=False):
-    """Hashes of the owner's deviations; newest first, stopping at the first one already known (unless full)."""
-    known = {r[0] for r in db.execute('select id from gallery')}
+    """Signatures of the owner's deviations; newest first, stopping at the first one already known, or, with full,
+    going through the whole gallery and filling in every deviation that has no signature yet."""
+    have = {r[0] for r in db.execute('select id from gallery where thumb is not null')}
     s, me = da.get('/user/whoami')
     if s != 200: raise RuntimeError(f'whoami → {s} {me}')
     offset, added = 0, 0
@@ -127,28 +142,27 @@ def refresh_gallery(da, db, full=False):
         if s != 200: raise RuntimeError(f'gallery → {s} {j}')
         stop = False
         for d in j.get('results', []):
-            if d['deviationid'] in known:
+            if d['deviationid'] in have:
                 if not full: stop = True; break
                 continue
-            thumbs = sorted(d.get('thumbs') or [], key=lambda t: t.get('height', 0))
-            src = next((t['src'] for t in thumbs if t.get('height', 0) >= 150), None) or (d.get('preview') or d.get('content') or {}).get('src')
+            src = gallery_src(d)
             if not src: continue
             s2, img = request(src, raw=True, headers={'User-Agent': 'SoulDox/1.0'})
             if s2 != 200: continue
-            try: hv, ar = dhash(img)
+            try: thumb, ar = signature(img)
             except Exception: continue
-            db.execute('insert or replace into gallery values (?,?,?,?,?)', (d['deviationid'], d.get('url'), d.get('title'), str(hv), ar))
+            db.execute('insert or replace into gallery (id, url, title, hash, ar, thumb) values (?,?,?,?,?,?)', (d['deviationid'], d.get('url'), d.get('title'), '', ar, thumb))
             added += 1
         db.commit()
         offset = None if stop or not j.get('has_more') else j.get('next_offset')
-    log(f'gallery: {added} new deviations hashed ({len(known) + added} known)')
+    log(f'gallery: {added} deviations added ({len(have) + added} known)')
 
-def closest(db, hv, ar):
+def closest(db, thumb, ar):
     best = None
-    for url, title, h, a in db.execute('select url, title, hash, ar from gallery'):
+    for url, title, t, a in db.execute('select url, title, thumb, ar from gallery where thumb is not null'):
         if abs(a - ar) > 0.06 * max(a, ar): continue
-        d = bin(int(h) ^ hv).count('1')
-        if best is None or d < best[0]: best = (d, url, title)
+        d = difference(thumb, t)
+        if best is None or d < best[0]: best = (round(d, 1), url, title)
     return best
 
 # ---- Immich -------------------------------------------------------------------------------------------------------
@@ -194,7 +208,7 @@ def original(asset):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--dry', action='store_true'); ap.add_argument('--refresh-gallery', action='store_true')
+    ap.add_argument('--dry', action='store_true'); ap.add_argument('--refresh-gallery', action='store_true'); ap.add_argument('--recheck', action='store_true')
     args = ap.parse_args()
     STATE.mkdir(parents=True, exist_ok=True)
     lock = open(STATE / 'deviantart.lock', 'w')
@@ -209,13 +223,21 @@ def main():
     todo = {}
     for name in ids:
         for a in tagged(ids[name]): todo.setdefault(a['id'], a)
+    results = tag_ids([f'Posted/DeviantArt/{x}' for x in RESULTS])
+    if args.recheck:
+        # judged before; their result tag comes off (unless dry) and they're judged again below
+        for x in ('already-there', 'maybe-there'):
+            for a in tagged(results[f'Posted/DeviantArt/{x}']):
+                if a['id'] in todo: continue
+                todo[a['id']] = a
+                if not args.dry: immich('DELETE', f"/api/tags/{results[f'Posted/DeviantArt/{x}']}/assets", {'ids': [a['id']]})
     if not todo and not args.refresh_gallery: return
     da = DeviantArt()
     db = sqlite3.connect(STATE / 'deviantart.sqlite')
-    db.execute('create table if not exists gallery (id text primary key, url text, title text, hash text, ar real)')
+    db.execute('create table if not exists gallery (id text primary key, url text, title text, hash text, ar real, thumb blob)')
+    if 'thumb' not in {r[1] for r in db.execute('pragma table_info(gallery)')}: db.execute('alter table gallery add column thumb blob')
     refresh_gallery(da, db, full=args.refresh_gallery)
     if not todo: return
-    results = tag_ids([f'Posted/DeviantArt/{x}' for x in RESULTS])
     log(f"{len(todo)} to send{' (dry run)' if args.dry else ''}")
     for asset_id in todo:
         s, a = immich('GET', f'/api/assets/{asset_id}')
@@ -228,15 +250,15 @@ def main():
             if a.get('type') != 'IMAGE': raise RuntimeError('only images can go to Sta.sh')
             s, prev = immich('GET', f'/api/assets/{asset_id}/thumbnail?size=preview', raw=True)
             if s != 200: raise RuntimeError(f'preview → {s}')
-            near = closest(db, *dhash(prev))
+            near = closest(db, *signature(prev))
             if near and not anyway and near[0] <= CLOSE:
                 out = 'already-there' if near[0] <= SAME else 'maybe-there'
-                info = {'match': near[1], 'match_title': near[2], 'distance': near[0]}
+                info = {'match': near[1], 'match_title': near[2], 'difference': near[0]}
             else:
                 title, da_tags = draft_details(a, rec, tags)
                 flags = {'rating': rec.get('rating') or 'unknown', 'ai': 'AI' in tags or any(t.startswith('AI/') for t in tags)}
                 if args.dry:
-                    log(f"  {a['originalFileName']}: would send as “{title}” {flags} {' '.join(da_tags[:10])}{f' (nearest: {near[0]} bits, {near[2]})' if near else ''}")
+                    log(f"  {a['originalFileName']}: would send as “{title}” {flags} {' '.join(da_tags[:10])}{f' (nearest: {near[0]} apart, {near[2]})' if near else ''}")
                     continue
                 s, j = da.stash_submit(title, da_tags, *original(a))
                 if s != 200 or not isinstance(j, dict) or j.get('status') != 'success': raise RuntimeError(f'stash/submit → {s} {j}')
