@@ -19,6 +19,8 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { media, scrub, withPluginFlags } = require('./lib/plugins');
+const { DATA } = require('./lib/paths');
+const config = require('./lib/config');
 withPluginFlags();
 
 const args = process.argv.slice(2);
@@ -30,6 +32,30 @@ const SPEECH = /^(voice|audio|video|video_message)$/;   // what transcribe-audio
 const IMAGE = /^(photo|image)$/;                        // what caption-images.js reads
 
 const items = media((id) => !ONLY || ONLY.has(id)).filter((m) => fs.existsSync(m.path));
+
+// One name per person for the From/ tags, whatever each platform called them: the owner's (any of their names or
+// handles) is their first display name; anyone in meta/aliases.json (by a handle or the canonical name) gets the
+// title of their dossier. Plugins name senders differently (Discord "Sam", Messenger "Sam Lee"), and Immich
+// would otherwise keep them as two tags.
+function senders() {
+  const own = config.owner || {};
+  const handles = Object.values(own.handles || {}).flat();
+  const me = new Set([own.name, ...(own.displayNames || []), ...handles].filter(Boolean).map((n) => n.toLowerCase()));
+  const myName = (own.displayNames || [])[0] || own.name;
+  const who = new Map();
+  try {
+    for (const [slug, e] of Object.entries(JSON.parse(fs.readFileSync(path.join(DATA, 'meta', 'aliases.json'), 'utf8')))) {
+      const file = path.join(DATA, e.dossier || `people/${slug}.md`);
+      const title = fs.existsSync(file) ? (fs.readFileSync(file, 'utf8').match(/^# (.+)$/m) || [])[1] : null;
+      const name = (title || e.canonical || slug).trim();
+      for (const n of [e.canonical, ...(e.aliases || []).map((a) => a.name)]) if (n && !who.has(n.toLowerCase())) who.set(n.toLowerCase(), name);
+    }
+  } catch { /* no aliases yet */ }
+  return (author) => {
+    const k = String(author).trim().replace(/^@/, '').toLowerCase();
+    return me.has(k) ? myName : who.get(k) || who.get(`@${k}`) || author;
+  };
+}
 
 if (args.includes('--json')) {
   for (const m of items) console.log(JSON.stringify(m));
@@ -43,13 +69,14 @@ if (args.includes('--json')) {
   fs.rmSync(list, { force: true });
   process.exit(r.status || 0);
 } else if (val('--immich')) {
+  const sender = senders();
   const out = {};
   for (const m of items) {
     if (!(IMAGE.test(m.type) || /^video/.test(m.type))) continue;
     out[m.rel] = {
       timestamp: new Date(m.ms).toISOString(),
       albums: m.thread ? [scrub(m.thread)] : [],
-      tags: [`Source/${m.source}`, ...(m.author ? [`From/${scrub(m.author)}`] : [])],
+      tags: [`Source/${m.source}`, ...(m.author ? [`From/${scrub(sender(m.author))}`] : [])],
     };
   }
   fs.writeFileSync(val('--immich'), `${JSON.stringify(out, null, 1)}\n`);
