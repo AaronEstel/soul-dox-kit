@@ -26,7 +26,7 @@ import argparse, base64, csv, fcntl, io, json, os, re, sqlite3, sys, threading, 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-TAGS_V, CAPTION_V = 2, 1   # tags v2: AI, AI/<model>, AI/LoRA/<name>
+TAGS_V, CAPTION_V = 2, 2   # tags v2: AI, AI/<model>, AI/LoRA/<name>; captions v2: memes described, jokes not explained
 STATE = Path(os.environ.get('SOULDOX_STATE', Path.home() / '.local/share/souldox'))
 WD14_REPO = os.environ.get('WD14_REPO', 'SmilingWolf/wd-eva02-large-tagger-v3')
 GENERAL_T, CHARACTER_T, MAX_GENERAL = 0.35, 0.85, 40
@@ -246,13 +246,13 @@ Background known about the image (for your understanding; don't repeat dates or 
 Tags an image tagger found (may be wrong): {tags}
 
 Return JSON with two fields:
-- "caption": 2 to 4 plain sentences. Start with what matters most (who or what, doing what, where), then details that would help someone remember or find it. Describe people by appearance; use a name only when the background says who is in the image. Quote visible text exactly, and for chats or screenshots say who said what. Describe nudity and sexual content plainly and factually when present. For a meme or comic, explain the joke. For creatures that are part human and part animal, name the form (centaur, drider/arachne, harpy, mermaid and so on). Don't mistake reflections, shadows or lighting for objects or patterns. Don't list what is absent.
-- "tags": 8 to 15 short descriptive phrases of 1 to 4 plain words each, the way a person would search for this image later (for example "mother holding baby", "steampunk spider rider", "highway at sunset", "group chat screenshot"), most important first. Use spaces, not underscores. Don't copy the image tagger's tags; add what they miss: the situation, the relationship, the purpose, the mood."""
+- "caption": 2 to 4 plain sentences. Start with what matters most (who or what, doing what, where), then details that would help someone remember or find it. Describe people by appearance; use a name only when the background says who is in the image. Quote visible text exactly, and for chats or screenshots say who said what. Describe nudity and sexual content plainly and factually when present. For a meme or comic, describe the pictures and give the text panel by panel; name the template or show only when you are sure; don't explain the joke or say what it means, implies, puns on or parodies. The background says who sent or shared the image, not who made it or who is in it: don't describe the image as a message, a chat or a screenshot unless it shows one, and don't mention the sender, the app, or the date. For creatures that are part human and part animal, name the form (centaur, drider/arachne, harpy, mermaid and so on). Don't mistake reflections, shadows or lighting for objects or patterns. Don't list what is absent.
+- "tags": 8 to 15 short descriptive phrases of 1 to 4 plain words each, the way a person would search for this image later (for example "mother holding baby", "steampunk spider rider", "highway at sunset", "group chat screenshot"), most important first. Use spaces, not underscores. Don't copy the image tagger's tags; add what they miss: the situation, the relationship, the purpose, the mood. No names, apps or dates from the background unless they are visible in the image."""
 
 def caption(img_bytes, ctx, hint):
     body = json.dumps({'model': VLM, 'prompt': PROMPT.format(ctx=ctx, tags=hint), 'images': [base64.b64encode(img_bytes).decode()], 'stream': False, 'keep_alive': '30m',
                        'format': {'type': 'object', 'properties': {'caption': {'type': 'string'}, 'tags': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['caption', 'tags']},
-                       'options': {'temperature': 0.2, 'num_ctx': 8192}}).encode()
+                       'options': {'temperature': 0.2, 'num_ctx': 8192, 'num_predict': 1024}}).encode()   # a model stuck repeating itself stops here
     req = urllib.request.Request(OLLAMA + '/api/generate', data=body, headers={'Content-Type': 'application/json'})
     with urllib.request.urlopen(req, timeout=600) as r: res = json.loads(json.loads(r.read())['response'])
     return res.get('caption', '').strip(), [t.strip() for t in res.get('tags', []) if isinstance(t, str) and t.strip()][:15]
@@ -291,7 +291,7 @@ def context(f):
     if a.get('originalPath', '').startswith('/mnt/'): bits.append(f"Library folder: {'/'.join(a['originalPath'].split('/')[2:-1])}")
     if f.get('albums'): bits.append(f"Albums: {', '.join(f['albums'][:4])}")
     sender = [t[5:] for t in tags if t.startswith('From/')]
-    if sender: bits.append(f"Sent by: {sender[0]}")
+    if sender: bits.append(f"Shared in a chat by: {sender[0]}")
     people = [p['name'] for p in d.get('people') or [] if p.get('name')]
     if people: bits.append(f"People recognized in it: {', '.join(people[:8])}")
     desc = ((d.get('exifInfo') or {}).get('description') or '').strip()
@@ -356,6 +356,8 @@ def main():
                 desc = ((d.get('exifInfo') or {}).get('description') or '').strip()
                 prompt = f.get('prompt') or (desc if desc and cur_tags & AI_TAGS else None)
                 rec = dict(f['record'] or {})
+                # a description that is only an earlier caption of ours gets the new caption
+                if need_cap and desc and desc == (rec.get('caption') or '').strip(): desc = ''
                 # tags taken off by hand (the viewer's tag pages record them in "removed") stay off
                 removed = set(rec.get('removed') or [])
                 w['general'] = [t for t in w['general'] if tag_name(t) not in removed]
