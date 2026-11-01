@@ -249,12 +249,18 @@ Return JSON with two fields:
 - "caption": 2 to 4 plain sentences. Start with what matters most (who or what, doing what, where), then details that would help someone remember or find it. Describe people by appearance; use a name only when the background says who is in the image. Quote visible text exactly, and for chats or screenshots say who said what. Describe nudity and sexual content plainly and factually when present. For a meme or comic, describe the pictures and give the text panel by panel; name the template or show only when you are sure; don't explain the joke or say what it means, implies, puns on or parodies. The background says who sent or shared the image, not who made it or who is in it: don't describe the image as a message, a chat or a screenshot unless it shows one, and don't mention the sender, the app, or the date. For creatures that are part human and part animal, name the form (centaur, drider/arachne, harpy, mermaid and so on). Don't mistake reflections, shadows or lighting for objects or patterns. Don't list what is absent.
 - "tags": 8 to 15 short descriptive phrases of 1 to 4 plain words each, the way a person would search for this image later (for example "mother holding baby", "steampunk spider rider", "highway at sunset", "group chat screenshot"), most important first. Use spaces, not underscores. Don't copy the image tagger's tags; add what they miss: the situation, the relationship, the purpose, the mood. No names, apps or dates from the background unless they are visible in the image."""
 
-def caption(img_bytes, ctx, hint):
+def caption(img_bytes, ctx, hint, retry=False):
+    # num_predict stops a model stuck repeating itself; the retry runs warmer and penalizes repeats
+    opts = {'temperature': 0.7, 'repeat_penalty': 1.25} if retry else {'temperature': 0.2}
     body = json.dumps({'model': VLM, 'prompt': PROMPT.format(ctx=ctx, tags=hint), 'images': [base64.b64encode(img_bytes).decode()], 'stream': False, 'keep_alive': '30m',
                        'format': {'type': 'object', 'properties': {'caption': {'type': 'string'}, 'tags': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['caption', 'tags']},
-                       'options': {'temperature': 0.2, 'num_ctx': 8192, 'num_predict': 1024}}).encode()   # a model stuck repeating itself stops here
+                       'options': {**opts, 'num_ctx': 8192, 'num_predict': 1024}}).encode()
     req = urllib.request.Request(OLLAMA + '/api/generate', data=body, headers={'Content-Type': 'application/json'})
-    with urllib.request.urlopen(req, timeout=600) as r: res = json.loads(json.loads(r.read())['response'])
+    with urllib.request.urlopen(req, timeout=600) as r: out = json.loads(r.read())['response']
+    try: res = json.loads(out)
+    except json.JSONDecodeError:
+        if retry: raise
+        return caption(img_bytes, ctx, hint, retry=True)
     return res.get('caption', '').strip(), [t.strip() for t in res.get('tags', []) if isinstance(t, str) and t.strip()][:15]
 
 # ---- per asset ----------------------------------------------------------------------------------------------------
