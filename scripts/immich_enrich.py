@@ -16,7 +16,7 @@ only touches what's new.
 Everything also goes into the asset's metadata under the key "souldox" (rating, booru, characters, prompt, caption,
 tags, model, versions), which the archive's tools read back.
 
-  python3 immich_enrich.py --tags [--captions] [--limit N] [--ids a,b] [--dry] [--redo]
+  python3 immich_enrich.py --tags [--captions] [--limit N] [--ids a,b | --ids-file ids.txt] [--dry] [--redo]
 
 Config: ~/.config/souldox/immich.env with IMMICH_API_KEY (and IMMICH_URL, default http://localhost:2283). The key
 needs asset read/update/download/view, asset metadata read/update, tag read/create/asset, album read/create/asset
@@ -304,6 +304,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--tags', action='store_true'); ap.add_argument('--captions', action='store_true')
     ap.add_argument('--limit', type=int, default=0); ap.add_argument('--ids', default='')
+    ap.add_argument('--ids-file', help='asset ids, one per line, done in this order (too many for --ids)')
     ap.add_argument('--dry', action='store_true'); ap.add_argument('--redo', action='store_true')
     args = ap.parse_args()
     if not (args.tags or args.captions): ap.error('pick --tags and/or --captions')
@@ -316,7 +317,9 @@ def main():
     db.execute('create table if not exists done (id text primary key, tags_v int default 0, caption_v int default 0, kind text, updated text)')
     seen = {r[0]: (r[1], r[2], r[3]) for r in db.execute('select id, tags_v, caption_v, kind from done')}
 
-    want = set(args.ids.split(',')) - {''}
+    order = [l.strip() for l in open(args.ids_file)] if args.ids_file else []
+    order = {i: n for n, i in enumerate(i for i in order if i)}
+    want = (set(args.ids.split(',')) - {''}) | set(order)
     todo = []
     for a in all_assets():
         if a.get('isTrashed') or a.get('type') != 'IMAGE' or (want and a['id'] not in want): continue
@@ -324,6 +327,7 @@ def main():
         need_tags = args.tags and (args.redo or tv < TAGS_V)
         need_cap = args.captions and kind != 'prompt' and (args.redo or cv < CAPTION_V)
         if need_tags or need_cap: todo.append((a, need_tags, need_cap))
+    if order: todo.sort(key=lambda t: order.get(t[0]['id'], len(order)))
     if args.limit: todo = todo[:args.limit]
     log(f"{len(todo)} images to do ({sum(t[1] for t in todo)} tags, {sum(t[2] for t in todo)} captions){' — dry run' if args.dry else ''}")
     if not todo: return
