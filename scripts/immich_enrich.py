@@ -11,7 +11,8 @@ only touches what's new.
               description when that's empty; for external-library files, an album per folder and its parents.
   --captions  a caption and descriptive tags from a vision model through Ollama (qwen3-vl:30b-a3b-instruct), given
               the date taken, albums, sender, recognized people, the text Immich read and the WD14 tags as context;
-              the caption becomes the description when that's empty. Images with a prompt are skipped.
+              the caption becomes the description when that's empty. Images with a prompt are skipped, and so are
+              other AI images unless they're named with --ids or --ids-file.
 
 Everything also goes into the asset's metadata under the key "souldox" (rating, booru, characters, prompt, caption,
 tags, model, versions), which the archive's tools read back.
@@ -331,7 +332,7 @@ def main():
         if a.get('isTrashed') or a.get('type') != 'IMAGE' or (want and a['id'] not in want): continue
         tv, cv, kind = seen.get(a['id'], (0, 0, None))
         need_tags = args.tags and (args.redo or tv < TAGS_V)
-        need_cap = args.captions and kind != 'prompt' and (args.redo or cv < CAPTION_V)
+        need_cap = args.captions and kind != 'prompt' and (kind != 'ai' or want) and (args.redo or cv < CAPTION_V)
         if need_tags or need_cap: todo.append((a, need_tags, need_cap))
     if order: todo.sort(key=lambda t: order.get(t[0]['id'], len(order)))
     if args.limit: todo = todo[:args.limit]
@@ -381,6 +382,8 @@ def main():
                     tags.add(names, a['id'])
                     if a.get('originalPath', '').startswith('/mnt/'): albums.add(a['originalPath'], a['id'])
                     if prompt and not desc: new_desc = prompt[:2000]
+                # AI images are captioned only when asked for by id; otherwise they're marked and left
+                if is_ai and not want: need_cap = False
                 if need_cap and not prompt:
                     b = io.BytesIO(); im = img.copy(); im.thumbnail((1280, 1280)); im.save(b, 'JPEG', quality=90)
                     hint = ', '.join(([f"rating:{w['rating']}"] + w['characters'] + w['general'])[:40])
@@ -394,7 +397,7 @@ def main():
                     if new_desc: api('PUT', f"/api/assets/{a['id']}", {'description': new_desc})
                     tv0, cv0, _ = seen.get(a['id'], (0, 0, None))
                     db.execute('insert or replace into done values (?,?,?,?,?)', (a['id'], TAGS_V if need_tags else tv0, CAPTION_V if (need_cap and not prompt) else cv0,
-                                                                                'prompt' if prompt else 'image', time.strftime('%Y-%m-%dT%H:%M:%S')))
+                                                                                'prompt' if prompt else 'ai' if is_ai else 'image', time.strftime('%Y-%m-%dT%H:%M:%S')))
                 done += 1
                 if done % 200 == 0:
                     tags.flush(); albums.flush(); db.commit()
