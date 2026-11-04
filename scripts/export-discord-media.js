@@ -9,6 +9,9 @@
 //   2. Optionally add DISCORD_CLI=<path to DiscordChatExporter.Cli.exe> to .env
 //      Default: looks for DiscordChatExporter.Cli.exe on PATH or common install locations
 //   3. Run: node scripts/export-discord-media.js
+//      Refresh particular channels (new ones too, which the data-export index doesn't know) with
+//      --channels=<id>,<id>: each is exported again in full, reusing media already downloaded.
+//      DiscordChatExporter's `guilds` and `channels --guild <id>` commands list the ids.
 //
 // Output: _raw/discord/media/<channelId>/  (JSON + media subfolder per channel)
 // Progress: _raw/discord/export-progress.json  (resume-safe — rerun to continue)
@@ -16,14 +19,16 @@
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { DATA } = require('./lib/paths');
+const { DATA, RAW } = require('./lib/paths');
 
 // ── Config ────────────────────────────────────────────────────────────────────
-const ROOT = DATA;
-const ENV_PATH = path.join(ROOT, '.env');
-const INDEX_PATH = path.join(ROOT, '_raw/discord/extracted/Messages/index.json');
-const OUTPUT_DIR = path.join(ROOT, '_raw/discord/media');
-const PROGRESS_PATH = path.join(ROOT, '_raw/discord/export-progress.json');
+// .env is gitignored, so a worktree of the data repo shares the main checkout's, a few folders up
+let envDir = DATA;
+while (!fs.existsSync(path.join(envDir, '.env')) && path.dirname(envDir) !== envDir) envDir = path.dirname(envDir);
+const ENV_PATH = path.join(envDir, '.env');
+const INDEX_PATH = path.join(RAW, 'discord/extracted/Messages/index.json');
+const OUTPUT_DIR = path.join(RAW, 'discord/media');
+const PROGRESS_PATH = path.join(RAW, 'discord/export-progress.json');
 
 // Delay between every channel export (ms). 2s is conservative but adds up to
 // ~4 min for 119 channels, which looks nothing like automated scraping.
@@ -89,10 +94,13 @@ console.log(`Using CLI: ${CLI}`);
 const DMS_ONLY = process.argv.includes('--dms-only');
 
 const index = JSON.parse(fs.readFileSync(INDEX_PATH, 'utf8'));
-const channels = Object.entries(index)
-  .filter(([, name]) => !SKIP_NAMES.includes(name))
-  .filter(([, name]) => !DMS_ONLY || name.startsWith('Direct Message with'))
-  .map(([id, name]) => ({ id, name }));
+const ONLY = (process.argv.find((a) => a.startsWith('--channels=')) || '').slice(11).split(',').filter(Boolean);
+const channels = ONLY.length
+  ? ONLY.map((id) => ({ id, name: index[id] || `channel ${id}` }))
+  : Object.entries(index)
+    .filter(([, name]) => !SKIP_NAMES.includes(name))
+    .filter(([, name]) => !DMS_ONLY || name.startsWith('Direct Message with'))
+    .map(([id, name]) => ({ id, name }));
 
 const modeLabel = DMS_ONLY ? ' (DMs only)' : '';
 console.log(`Channels in index: ${Object.keys(index).length} total, ${channels.length} to export${modeLabel}`);
@@ -119,7 +127,7 @@ function saveProgress() {
 let exported = 0, skipped = 0, errors = 0;
 
 for (const { id, name } of channels) {
-  if (progress[id] === 'done') {
+  if (progress[id] === 'done' && !ONLY.length) {
     skipped++;
     continue;
   }

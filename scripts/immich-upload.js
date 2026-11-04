@@ -21,7 +21,10 @@ const https = require('https');
 const http = require('http');
 const { DATA, RAW } = require('./lib/paths');
 
-const envFile = path.join(DATA, '.env');
+// .env is gitignored, so a worktree of the data repo shares the main checkout's, a few folders up
+let envDir = DATA;
+while (!fs.existsSync(path.join(envDir, '.env')) && path.dirname(envDir) !== envDir) envDir = path.dirname(envDir);
+const envFile = path.join(envDir, '.env');
 if (fs.existsSync(envFile)) {
   for (const line of fs.readFileSync(envFile, 'utf8').split('\n')) {
     const m = line.match(/^([A-Z_]+)=(.+)$/);
