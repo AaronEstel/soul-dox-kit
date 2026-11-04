@@ -12,7 +12,8 @@ only touches what's new.
   --captions  a caption and descriptive tags from a vision model through Ollama (qwen3-vl:30b-a3b-instruct), given
               the date taken, albums, sender, recognized people, the text Immich read and the WD14 tags as context;
               the caption becomes the description when that's empty. Images with a prompt are skipped, and so are
-              other AI images unless they're named with --ids or --ids-file.
+              other AI images unless they're named with --ids or --ids-file. Each new caption also gets the tag
+              "Soul Dox/unredacted", which immich-redact-captions.js --pending clears once it has checked it.
 
 Everything also goes into the asset's metadata under the key "souldox" (rating, booru, characters, prompt, caption,
 tags, model, versions), which the archive's tools read back.
@@ -38,6 +39,8 @@ AI_TAGS = {'generated-image', 'generated-video', 'Gemini/generated', 'dalle'}
 SERVICE_TAGS = {'dalle': 'DALL-E', 'Gemini/generated': 'Gemini', 'grok-imagine': 'Grok Imagine', 'grok-aurora': 'Grok Aurora', 'google-flow': 'Google Flow'}
 AI_ART_TAGS = {'deviantart/ai', 'deviantart/aiart', 'deviantart/aigenerated', 'deviantart/aigeneratedart', 'deviantart/aiartwork', 'deviantart/aiartcommunity'}
 AI_FOLDERS = ('/mnt/outputs/',)   # external-library folders that hold only generated images
+# New captions get this tag until immich-redact-captions.js --pending has cleaned them (asset dates don't show it)
+UNREDACTED = 'Soul Dox/unredacted'
 
 def log(msg):
     line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}"
@@ -389,6 +392,7 @@ def main():
                     hint = ', '.join(([f"rating:{w['rating']}"] + w['characters'] + w['general'])[:40])
                     cap, ctags = caption(b.getvalue(), context(f), hint)
                     rec.update({'caption': cap, 'tags': ctags, 'caption_v': CAPTION_V, 'model': VLM, 'captioned': time.strftime('%Y-%m-%d')})
+                    tags.add([UNREDACTED], a['id'])
                     if cap and not desc and not new_desc: new_desc = cap
                 if args.dry:
                     if done < 12: log(f"  {a['originalFileName']}: {w['rating']}, {', '.join(w['general'][:6])}{' | ' + ', '.join(n for n in names if n.startswith('AI')) if is_ai or prompt else ''}{' | prompt: ' + prompt[:60] if prompt else ''}{' | ' + rec.get('caption', '')[:160] if need_cap and not prompt else ''}")

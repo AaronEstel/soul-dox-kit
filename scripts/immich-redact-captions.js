@@ -4,9 +4,11 @@
 // code, a benefits page), so run this after a caption pass. Idempotent. Prints asset ids and counts only, never the
 // text it changes.
 //
-// Usage: node scripts/immich-redact-captions.js [--dry-run] [--ids-file=ids.txt | --days=N]
+// Usage: node scripts/immich-redact-captions.js [--dry-run] [--ids-file=ids.txt | --pending]
 //   --ids-file   only these assets (one id per line), e.g. the list a caption run used; default is the whole library
-//   --days       only assets changed in the last N days (for a nightly run after the caption cron)
+//   --pending    only assets tagged "Soul Dox/unredacted" (immich_enrich.py tags each new caption), and take the tag
+//                off once they're checked: the nightly run after the caption cron. Asset dates can't stand in for
+//                this, since writing a caption record or a description leaves updatedAt alone.
 //
 // Config via .env: IMMICH_URL, IMMICH_API_KEY
 
@@ -27,7 +29,9 @@ const URL = (process.env.IMMICH_URL || '').replace(/\/$/, '');
 const H = { 'x-api-key': process.env.IMMICH_API_KEY || '', 'Content-Type': 'application/json' };
 const DRY = process.argv.includes('--dry-run');
 const idsArg = (process.argv.find((a) => a.startsWith('--ids-file=')) || '').slice(11);
-const days = +(process.argv.find((a) => a.startsWith('--days=')) || '').slice(7);
+const PENDING = process.argv.includes('--pending');
+const UNREDACTED = 'Soul Dox/unredacted';
+let pendingTag = null;
 
 async function api(method, p, body) {
   const r = await fetch(URL + p, { method, headers: H, body: body && JSON.stringify(body) });
@@ -44,9 +48,13 @@ async function* described() {
     }
     return;
   }
-  const since = days ? { updatedAfter: new Date(Date.now() - days * 864e5).toISOString() } : {};
+  if (PENDING) {
+    pendingTag = (await api('GET', '/api/tags')).find((t) => t.value === UNREDACTED);
+    if (!pendingTag) return;
+  }
+  const only = pendingTag ? { tagIds: [pendingTag.id] } : {};
   for (let page = 1; page;) {
-    const j = await api('POST', '/api/search/metadata', { withExif: true, page, size: 1000, ...since });
+    const j = await api('POST', '/api/search/metadata', { withExif: true, page, size: 1000, ...only });
     for (const a of j.assets.items) yield a;
     page = j.assets.nextPage ? +j.assets.nextPage : 0;
   }
@@ -55,7 +63,9 @@ async function* described() {
 (async () => {
   if (!URL || !H['x-api-key']) throw new Error('IMMICH_URL and IMMICH_API_KEY are needed in .env');
   let seen = 0, changed = 0, records = 0, recChanged = 0;
+  const checked = [];
   for await (const a of described()) {
+    if (PENDING) checked.push(a.id);
     const desc = (a.exifInfo || {}).description || '';
     if (!desc) continue;
     seen++;
@@ -82,4 +92,10 @@ async function* described() {
     if (!DRY) await api('PUT', '/api/assets/metadata', { items: [{ assetId: a.id, key: 'souldox', value: next }] });
   }
   console.log(`${seen} descriptions, ${changed} ${DRY ? 'to fix' : 'fixed'}; ${records} caption records, ${recChanged} ${DRY ? 'to fix' : 'fixed'}`);
+  // untag only after every listed asset is done, so a failed run leaves them all for the next one
+  if (PENDING && !DRY && checked.length) {
+    for (let i = 0; i < checked.length; i += 500)
+      await api('DELETE', `/api/tags/${pendingTag.id}/assets`, { ids: checked.slice(i, i + 500) });
+    console.log(`${checked.length} taken off ${UNREDACTED}`);
+  }
 })().catch((e) => { console.error(e.message); process.exit(1); });
