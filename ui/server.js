@@ -1,7 +1,7 @@
 // Soul Dox viewer — HTTP server.
 // Serves the single-page app in public/ and a JSON API over the archive. The archive itself is
-// read-only here; the only writes are per-user reading state (ui/data/) and reader comments
-// (meta/comments.md). No dependencies. Listens on every interface so phones on the LAN and the
+// read-only here; the only writes are per-user reading state (ui/data/), reader comments
+// (meta/comments.md) and answers to agents' questions (meta/questions.md). No dependencies. Listens on every interface so phones on the LAN and the
 // tailnet can reach it; only answers to local, private-network and Tailscale hostnames.
 //
 // Users: SOULDOX_USERS="alex:passcode1,sam:passcode2" (env or the data repo's .env). With users set,
@@ -15,7 +15,8 @@ const path = require('path');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 require('../scripts/lib/plugins').withPluginFlags();   // plugins that read SQLite need node's flag for it
-const { createStore, diffLines } = require('./index');
+const { createStore, diffLines, pathToId } = require('./index');
+const questions = require('../scripts/lib/questions');
 const state = require('./state');
 const { createSources } = require('./sources');
 const { createMeaning } = require('./meaning');
@@ -201,6 +202,21 @@ async function api(req, res, url) {
       if (text.length > 20000) throw httpError(413, 'Comment too long');
       return send(res, 200, { ok: true, comment: state.addComment(ROOT, { user, pageInfo: page, text }) });
     }
+    if (p === '/api/questions/answer') {
+      const { id, answer } = await readJson(req);
+      if (typeof answer !== 'string' || !answer.trim()) throw httpError(400, 'Empty answer');
+      if (answer.length > 20000) throw httpError(413, 'Answer too long');
+      const q = questions.answer(ROOT, String(id), user, answer);
+      if (!q) throw httpError(404, 'No such question');
+      return send(res, 200, { ok: true, question: withPage(q) });
+    }
+    if (p === '/api/questions/status') {
+      const { id, status } = await readJson(req);
+      if (!['open', 'dropped'].includes(status)) throw httpError(400, 'Readers can reopen or drop a question');
+      const q = questions.setStatus(ROOT, String(id), status, status === 'dropped' ? 'dropped from the viewer' : null, user);
+      if (!q) throw httpError(404, 'No such question');
+      return send(res, 200, { ok: true, question: withPage(q) });
+    }
     if (p === '/api/comments/status') {
       const { id, status, reply } = await readJson(req);
       const c = state.setCommentStatus(ROOT, String(id), String(status), reply ? `${reply} (${user})` : null);
@@ -267,6 +283,12 @@ async function api(req, res, url) {
   }
   if (p === '/api/source/status') return send(res, 200, { raw: RAW, exists: fs.existsSync(RAW), mbox: sources.status() });
   if (p === '/api/comments') return send(res, 200, { comments: state.listComments(ROOT, { page: q.get('page') || null }), file: state.COMMENTS_REL });
+  if (p === '/api/questions') {
+    const page = q.get('page') || null;
+    const all = questions.load(ROOT).map(withPage).filter((x) => !page || x.page === page);
+    const counts = Object.fromEntries(questions.STATUSES.map((s) => [s, all.filter((x) => x.status === s).length]));
+    return send(res, 200, { questions: all, counts, file: questions.QUESTIONS_REL, web: immichWeb() });
+  }
   if (p === '/api/search') {
     const kinds = (q.get('in') || '').split(',').filter(Boolean);
     const limit = Math.min(500, Math.max(1, Number(q.get('limit')) || 100));
@@ -485,6 +507,12 @@ function orbitData() {
   try { st = fs.statSync(file); } catch { return { missing: true, command: 'node scripts/orbit.js' }; }
   if (st.mtimeMs !== orbitCache.mtime) orbitCache = { mtime: st.mtimeMs, data: JSON.parse(fs.readFileSync(file, 'utf8')) };
   return orbitCache.data;
+}
+
+// A question with the viewer's id and title for the page it's about.
+function withPage(x) {
+  const page = pathToId(x.path), info = store.page(page);
+  return { ...x, page, title: info ? info.title : x.title, exists: Boolean(info) };
 }
 
 function found(res, data) { if (!data) throw httpError(404, 'Not found'); send(res, 200, data); }

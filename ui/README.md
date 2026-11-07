@@ -1,6 +1,6 @@
 # Soul Dox viewer
 
-A local web app for reading the archive: the life timeline at year, month and day zoom, the people dossiers, the memory and life docs, and full-text search across all of it. It tracks what each reader has seen and flags what changed, and takes comments that land in `meta/comments.md` for agents to act on. It never edits the archive itself.
+A local web app for reading the archive: the life timeline at year, month and day zoom, the people dossiers, the memory and life docs, and full-text search across all of it. It tracks what each reader has seen and flags what changed, takes comments that land in `meta/comments.md` for agents to act on, and collects answers to agents' questions (`meta/questions.md`). It never edits the archive itself.
 
 No dependencies. From your data repo (the folder with `soul-dox.config.js`):
 
@@ -25,6 +25,7 @@ Then open <http://localhost:7778>. It indexes the markdown files at startup (a f
 | **Orbit** (`#/orbit`) | Who was around, week by week: the owner at the center and everyone they talked with in the chosen 4 weeks, 3 months or year placed closer the more they talked, colored by the channel they mostly used. Scrub or play through the years; below, the 40 most-talked-to people as lanes of months (click one to move the dial there). Built by `scripts/orbit.js` from the full text of texts, calls, DMs, group chats and replies (a few minutes; `--rescore` re-applies `meta/aliases.json` and `orbit.ignore` in seconds); run it again after adding a source. |
 | **Tags** (`#/tags`, `#/tag?t=…`) | Immich's tags with how many photos carry each, grouped (general, characters, AI, ratings, from/source). A tag's page shows its photos to weed out the tagger's mistakes: tap to select (shift-click for a run), ⤢ to look closer, then take the tag off them all. Removals are written into each photo's `souldox` record, so `immich_enrich.py` never puts them back, and logged to `<index>/tag-removals.jsonl`. Needs `IMMICH_URL` and `IMMICH_API_KEY` in the archive's `.env`, as does the Day page's Photos card. |
 | **Sources** (`#/sources`) | Events by source per year or per month (the eight largest sources keep fixed colors everywhere; the rest fold into Other), a table view, and the rollup status of every month and year using the same staleness rules as `scripts/rollup-status.js`. |
+| **Questions** (`#/questions`) | What agents weren't sure of, to answer here or on the page each is about. See [Questions](#questions). |
 | **Search** | Two modes, switched on the results page and remembered per browser. *Exact words*: full text across days, summaries, dossiers and docs; several words must all appear; quote a phrase for an exact match; a histogram shows which years the matching days fall in. *By meaning*: the kit's search index (`scripts/build-index.js`), which finds passages that say the same thing in other words, ranks names and rare words too, and with `--messages` covers the full text of conversations and posts; filter by kind and date range; each passage links to its day, summary, dossier or doc. The index and model load on the first search (a few seconds, about 500 MB of memory). `/` focuses the search box. |
 | **Docs** | `memory/`, `life/`, `meta/` and the README, with cross-links resolved. |
 
@@ -97,6 +98,12 @@ Citations with masked digits or renamed calendars are resolved back to the real 
 
 Every day, month, year, person and doc page has a comments box for corrections or context. Comments are appended to `meta/comments.md` in the archive as plain markdown, so agents can read them in the main checkout: one `## ` heading per comment naming the time, the reader and the page, a `Status: open` line, and the text. `CLAUDE.md` tells agents to check for open comments before working on a page, then change the status to `resolved` and add a `Reply:` line. **Comments** (`#/comments`) in the nav lists them all, filtered by status, and readers can resolve or reopen from there too.
 
+## Questions
+
+Agents that aren't sure of something while working on the archive (a caption or label that looks wrong from the surrounding context, a name they can't place, a date that doesn't add up) ask with `scripts/ask.js` instead of listing questions at the end of a chat. Each question is tied to a page, and can quote the line it's about, show photos from Immich with their current captions, and offer one-tap answers. They're stored in `meta/questions.md` in the main checkout (also when the agent works in a worktree, so they show up straight away).
+
+**Questions** (`#/questions`) lists them by status (open, answered, resolved, dropped) and batch; answer there, or follow the page link to answer in context. On the page, the questions about it sit at the top, the quoted line is marked with a **?** (click the quote to jump to it), and after answering **Next question →** goes to the next open one on its own page. An answer moves a question to *answered*; the next agent to work on that page applies it (`ask.js --list answered`, then `ask.js --applied <id> "what changed"`), which resolves it.
+
 ## Settings
 
 | Variable | Default | Meaning |
@@ -118,6 +125,6 @@ All of these can also go in `.env` at the data repo's root.
 
 - `server.js` — HTTP server, host allowlist, passcode, static files, JSON API
 - `index.js` — reads and parses the archive, watches for changes, answers queries
-- `state.js` — the only writes: per-user reading state in `data/`, and comments in `meta/comments.md`
+- `state.js` — per-user reading state in `data/`, and comments in `meta/comments.md`; answers to questions go through `../scripts/lib/questions.js` into `meta/questions.md`
 - `public/` — the single-page app (`app.js`, `style.css`, `index.html`) and the vendored `marked` markdown renderer
 - `tools/check-index.js` — builds the index from the command line and prints what it found (useful after changing the parser)

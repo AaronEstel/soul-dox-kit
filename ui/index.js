@@ -267,7 +267,7 @@ function build(root, { changed = null } = {}) {
       for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
         const r = `${rel}/${e.name}`;
         if (e.isDirectory() && depth < 2 && e.name !== 'agent-logs') walk(r, depth + 1);
-        else if (e.isFile() && e.name.endsWith('.md') && r !== 'meta/comments.md') { // comments have their own page
+        else if (e.isFile() && e.name.endsWith('.md') && r !== 'meta/comments.md' && r !== 'meta/questions.md') { // comments and questions have their own pages
           const head = readIf(path.join(root, r)) || '';
           const title = (head.match(/^#\s+(.+)$/m) || [])[1] || e.name.slice(0, -3);
           docs.push({ path: r, group: g, title: title.trim() });

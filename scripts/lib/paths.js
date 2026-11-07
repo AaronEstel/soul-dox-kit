@@ -42,8 +42,21 @@ function sharedDir(name) {
   return path.join(DATA, name);
 }
 
+// The main checkout: DATA itself, or for a worktree of the data repo, the folder above it whose .git is a
+// directory. Files the viewer writes and agents add to (meta/questions.md) live there.
+function mainCheckout() {
+  for (let dir = DATA, i = 0; i < 6; i++) {
+    try { if (fs.statSync(path.join(dir, '.git')).isDirectory() && fs.existsSync(path.join(dir, CONFIG_FILE))) return dir; } catch {}
+    const up = path.dirname(dir);
+    if (up === dir) break;
+    dir = up;
+  }
+  return DATA;
+}
+
 module.exports = {
   DATA,
+  MAIN: mainCheckout(),
   // the unprocessed exports
   RAW: process.env.SOULDOX_RAW ? path.resolve(process.env.SOULDOX_RAW) : sharedDir('_raw'),
   // the search index (build-index.js)

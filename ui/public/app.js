@@ -560,6 +560,7 @@ async function viewYear(y) {
   setView(
     h('div', { class: 'crumbs' }, h('a', { href: '#/' }, 'Timeline'), ' › ', y),
     pnav(d.prev, d.next, y, d.title || `${plural(d.days.length, 'day')} recorded`),
+    questionsSection(`y/${y}`),
     h('div', { class: 'tiles', style: 'margin-bottom:14px' },
       tile('Days with entries', d.days.length, `of ${isLeap(+y) ? 366 : 365}`),
       tile('Events', fmtNum(d.events), `${famNames.length} sources`),
@@ -612,6 +613,7 @@ async function viewMonth(ym) {
   setView(
     h('div', { class: 'crumbs' }, h('a', { href: '#/' }, 'Timeline'), ' › ', h('a', { href: `#/y/${y}` }, y), ' › ', MONTHS[m - 1]),
     pnav(d.prev, d.next, monthName(ym), `${plural(d.days.length, 'day')} · ${plural(d.events, 'event')}`),
+    questionsSection(`m/${ym}`),
     h('div', { class: 'card' }, h('div', { class: 'chart-title' }, 'Days', h('span', { class: 'spacer' }), binLegend(cuts), h('span', { class: 'legend' }, h('span', { class: 'key' }, h('span', { class: 'star' }, '★'), 'notable day'),
       hasReads ? [h('span', { class: 'key' }, h('span', { class: 'rdot unread' }), 'new to you'), h('span', { class: 'key' }, h('span', { class: 'rdot changed' }), 'changed')] : null)), cal),
     h('div', { class: 'cols section' },
@@ -666,6 +668,7 @@ async function viewDay(date) {
   setView(
     h('div', { class: 'crumbs' }, h('a', { href: '#/' }, 'Timeline'), ' › ', h('a', { href: `#/y/${y}` }, y), ' › ', h('a', { href: `#/m/${ym}` }, MONTHS[+ym.slice(5) - 1]), ' › ', date.slice(8), ' ', readChip(d.read, d.readAt, `d/${date}`)),
     pnav(d.prev, d.next, longDate(date), `${plural(d.events.length, 'event')}${d.people.length ? ` · ${d.people.length} people` : ''}`),
+    questionsSection(`d/${date}`),
     d.notable ? h('div', { class: 'notable' }, h('span', { class: 'star' }, '★'), h('div', null, h('span', { html: mdInline(d.notable) }), h('span', { class: 'muted small' }, ` — from the `, h('a', { href: `#/m/${ym}` }, 'monthly summary')))) : null,
     h('div', { class: 'row', style: 'gap:6px 14px' },
       d.people.length ? h('div', { class: 'chips' }, d.people.map((p) => h('a', { class: 'chip', href: `#/p/${p.slug}`, title: `${p.mentions} mention${p.mentions === 1 ? '' : 's'}` }, p.name, h('span', { class: 'n' }, p.mentions)))) : null,
@@ -1038,6 +1041,7 @@ async function viewPerson(slug) {
   setView(
     h('div', { class: 'crumbs' }, h('a', { href: '#/people' }, 'People'), ' › ', p.name, ' ', readChip(p.read, p.readAt, `p/${slug}`)),
     h('div', { class: 'pnav' }, h('h1', null, p.name, h('span', { class: 'sub' }, p.relationship || ''))),
+    questionsSection(`p/${slug}`),
     h('div', { class: 'row', style: 'margin-bottom:12px;gap:6px 14px' },
       h('div', { class: 'chips' }, p.handles.map((a) => h('span', { class: 'chip', title: a.platform }, a.platform ? `${a.platform}: ` : '', a.name))),
       p.links.length ? h('div', { class: 'row small muted', style: 'gap:4px' }, 'Related:', p.links.map((l) => h('a', { href: `#/p/${l.slug}` }, l.name))) : null),
@@ -1461,7 +1465,7 @@ async function viewDoc(rel) {
   const title = (d.md.match(/^#\s+(.+)$/m) || [])[1] || rel;
   setTitle(title);
   trackRead(`doc/${rel}`);
-  setView(h('div', { class: 'crumbs' }, h('a', { href: '#/docs' }, 'Docs'), ' › ', rel, ' ', readChip(d.read, d.readAt, `doc/${rel}`)), h('div', { class: 'card' }, renderMd(d.md)), commentsSection(`doc/${rel}`));
+  setView(h('div', { class: 'crumbs' }, h('a', { href: '#/docs' }, 'Docs'), ' › ', rel, ' ', readChip(d.read, d.readAt, `doc/${rel}`)), questionsSection(`doc/${rel}`), h('div', { class: 'card' }, renderMd(d.md)), commentsSection(`doc/${rel}`));
 }
 
 // What's new ------------------------------------------------------------------------------------------------
@@ -1557,6 +1561,147 @@ async function viewComments(params) {
     chips, h('div', { class: 'card' }, list));
 }
 
+// Questions ---------------------------------------------------------------------------------------------------
+// What agents weren't sure of (scripts/ask.js, stored in meta/questions.md). #/questions lists them; each opens on
+// the page it's about (#/d/2019-06-09?q=<id>), where the line it quotes is marked and it can be answered in place.
+
+const Q_STATUS = { open: ['○', 'todo'], answered: ['●', 'stale'], resolved: ['✓', 'current'], dropped: ['–', 'sparse'] };
+const qHref = (q) => `#/${q.page}?q=${encodeURIComponent(q.id)}`;
+const norm = (s) => String(s || '').toLowerCase().replace(/[*_`#>\[\]()]/g, '').replace(/\s+/g, ' ').trim();
+
+// One question with its answer form. opts: { showPage, onChange(q), next() → the next open question or null }
+function questionCard(q, opts = {}) {
+  const card = h('div', { class: `question ${q.status}`, id: `q-${q.id}` });
+  let editing = q.status === 'open';
+  const draw = () => {
+    const [ic, cls] = Q_STATUS[q.status] || Q_STATUS.open;
+    const ta = h('textarea', { placeholder: 'Your answer, or what the agent should know…', 'aria-label': 'Answer', rows: 2 });
+    if (q.answer && editing) ta.value = q.answer;
+    const send = async (text) => {
+      if (!String(text).trim()) return ta.focus();
+      try {
+        const r = await post('/api/questions/answer', { id: q.id, answer: text });
+        Object.assign(q, r.question); editing = false; draw(); refreshQuestionCount(); opts.onChange?.(q);
+      } catch (err) { toast(err.message); }
+    };
+    const setStatus = async (status) => {
+      try { const r = await post('/api/questions/status', { id: q.id, status }); Object.assign(q, r.question); editing = status === 'open'; draw(); refreshQuestionCount(); opts.onChange?.(q); }
+      catch (err) { toast(err.message); }
+    };
+    const next = q.status !== 'open' && opts.next ? opts.next() : null;
+    replace(card,
+      h('div', { class: 'meta' },
+        h('span', { class: `status ${cls}` }, h('span', { class: 'ic' }, ic), q.status),
+        opts.showPage ? h('a', { href: qHref(q), title: 'Open it on its page' }, q.title, ' ↗') : null,
+        q.batch ? h('span', { class: 'chip small' }, q.batch) : null,
+        h('span', null, `asked ${q.asked}${q.by ? ` by ${q.by}` : ''}`)),
+      q.photos.length ? h('div', { class: 'qphotos' }, q.photos.map((id, i) => h('div', { class: 'qphoto' },
+        h('button', { type: 'button', class: 'pthumb', title: 'Look closer', onclick: () => lightbox(q.photos.map((p) => ({ id: p })), i, opts.web || '', { showDate: true }) },
+          h('img', { src: `/api/photos/thumb/${id}`, alt: '', loading: 'lazy' })),
+        photoNote(id)))) : null,
+      q.quote ? h('blockquote', { class: `qquote${opts.onQuote ? ' link' : ''}`, html: mdInline(q.quote), title: opts.onQuote ? 'Show it on the page' : null, onclick: opts.onQuote ? () => opts.onQuote(q) : null }) : null,
+      h('div', { class: 'body md', html: mdBlock(q.text) }),
+      q.answer !== null && !editing ? h('div', { class: 'qanswer' }, h('span', { class: 'muted small' }, `${q.answeredBy}, ${q.answeredAt}`), h('div', { class: 'md', html: mdBlock(q.answer) })) : null,
+      q.applied.map((a) => h('div', { class: 'reply' }, a)),
+      editing ? h('form', { class: 'cform', onsubmit: (e) => { e.preventDefault(); send(ta.value); } },
+        q.options.length ? h('div', { class: 'chips' }, q.options.map((o) => h('button', { type: 'button', class: 'chip', onclick: () => send(o) }, o))) : null,
+        ta,
+        h('div', { class: 'row' },
+          h('button', { type: 'button', title: 'Leave it for now', onclick: () => send("Don't know") }, 'Don’t know'),
+          q.status === 'open' ? h('button', { type: 'button', title: 'Not worth answering', onclick: () => setStatus('dropped') }, 'Drop') : h('button', { type: 'button', onclick: () => { editing = false; draw(); } }, 'Cancel'),
+          h('button', { type: 'submit', class: 'primary' }, 'Answer')))
+        : h('div', { class: 'acts' },
+          q.status === 'answered' ? h('button', { type: 'button', onclick: () => { editing = true; draw(); } }, 'Change answer') : null,
+          q.status === 'dropped' || q.status === 'resolved' ? h('button', { type: 'button', onclick: () => setStatus('open') }, 'Reopen') : null,
+          next ? h('a', { class: 'chip', href: qHref(next) }, 'Next question →') : null));
+    linkify(card, { dates: true, people: true });
+    if (editing && opts.focus) setTimeout(() => ta.focus({ preventScroll: true }), 30);
+  };
+  draw();
+  return card;
+}
+
+// What's recorded about a photo a question is about (its caption, people and date), filled in when it arrives.
+const photoNotes = new Map();
+function photoNote(id) {
+  const el = h('div', { class: 'cap' });
+  if (!photoNotes.has(id)) photoNotes.set(id, api(`/api/photos/asset/${id}`).catch(() => null));
+  photoNotes.get(id).then((p) => {
+    if (!p) return;
+    replace(el, p.date ? h('div', { class: 'muted small' }, h('a', { href: `#/d/${p.date}` }, shortDate(p.date)), p.time ? ` ${p.time}` : '', p.name ? ` · ${p.name}` : '') : null,
+      p.caption ? h('div', null, p.caption) : h('div', { class: 'muted' }, 'No caption yet.'),
+      p.people.length ? h('div', { class: 'muted small' }, 'People: ', p.people.join(', ')) : null);
+  });
+  return el;
+}
+
+// The quoted line on the page: the smallest block in the page content whose text holds the quote.
+function markQuote(q, scroll) {
+  const want = norm(q.quote).slice(0, 80);
+  if (!want) return null;
+  const cands = [...$('#view').querySelectorAll('li, p, td, blockquote')].filter((el) => !el.closest('.question, .qsection') && norm(el.textContent).includes(want));
+  const el = cands.filter((c) => !cands.some((o) => o !== c && c.contains(o)))[0];
+  if (!el) return null;
+  el.classList.add('qmark');
+  if (!el.querySelector('.qflag')) el.append(h('a', { class: 'qflag', href: qHref(q), title: 'A question about this line', onclick: (e) => { e.preventDefault(); $(`#q-${CSS.escape(q.id)}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }); } }, '?'));
+  if (scroll) { el.closest('details')?.setAttribute('open', ''); el.classList.add('flash'); }
+  return el;
+}
+
+// The questions about a page, shown on it; hidden when there are none still waiting.
+function questionsSection(pageId) {
+  const wrap = h('div', { class: 'card section qsection', hidden: true });
+  const want = new URLSearchParams(location.hash.split('?')[1] || '').get('q');
+  api('/api/questions').then((r) => {
+    if (state.pageId !== pageId && !location.hash.startsWith(`#/${pageId}`)) return;
+    const mine = r.questions.filter((q) => q.page === pageId && (q.status === 'open' || q.status === 'answered' || q.id === want));
+    if (!mine.length) return;
+    const openList = r.questions.filter((q) => q.status === 'open');
+    const next = (q) => () => openList.find((x) => x.id !== q.id && x.status === 'open') || null;
+    const marked = new Map();
+    const onQuote = (q) => { const el = marked.get(q.id); if (!el) return toast('That line isn’t on the page any more'); el.closest('details')?.setAttribute('open', ''); el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); };
+    replace(wrap, h('h3', null, 'Questions', h('span', { class: 'muted', style: 'font-weight:400' }, ` ${mine.length}`), h('a', { class: 'small', style: 'margin-left:auto;font-weight:400', href: '#/questions' }, 'all questions')),
+      mine.map((q) => questionCard(q, { web: r.web, next: next(q), focus: q.id === want, onQuote, onChange: (x) => { const o = openList.find((y) => y.id === x.id); if (o) o.status = x.status; } })));
+    wrap.hidden = false;
+    for (const q of mine) { const el = markQuote(q, q.id === want); if (el) marked.set(q.id, el); }
+    if (want) $(`#q-${CSS.escape(want)}`)?.scrollIntoView({ block: 'start' });
+  }).catch(() => {});
+  return wrap;
+}
+
+async function refreshQuestionCount() {
+  try {
+    const { counts } = await api('/api/questions');
+    replace($('#nav a[data-route="questions"]'), 'Questions', counts.open ? h('span', { class: 'n' }, counts.open) : null);
+  } catch {}
+}
+
+async function viewQuestions(params) {
+  setNav('questions'); setTitle('Questions');
+  const r = await api('/api/questions');
+  let filter = params.get('show') || 'open', batch = params.get('batch') || '';
+  const batches = [...new Set(r.questions.map((q) => q.batch).filter(Boolean))];
+  const list = h('div'), chips = h('div', { class: 'chips', style: 'margin-bottom:12px' });
+  const shown = () => r.questions.filter((q) => (filter === 'all' || q.status === filter) && (!batch || q.batch === batch));
+  const url = () => { const p = new URLSearchParams(); if (filter !== 'open') p.set('show', filter); if (batch) p.set('batch', batch); history.replaceState(null, '', `#/questions${p.toString() ? `?${p}` : ''}`); };
+  const drawChips = () => {
+    const n = (s) => r.questions.filter((q) => (s === 'all' || q.status === s) && (!batch || q.batch === batch)).length;
+    replace(chips, ['open', 'answered', 'resolved', 'dropped', 'all'].map((k) => h('button', { type: 'button', class: `chip ${filter === k ? 'on' : ''}`, onclick: () => { filter = k; url(); draw(); } }, k, h('span', { class: 'n' }, n(k)))),
+      batches.length > 1 ? h('select', { 'aria-label': 'Batch', onchange: (e) => { batch = e.target.value; url(); draw(); } },
+        h('option', { value: '' }, 'every batch'), batches.map((b) => h('option', { value: b, selected: b === batch }, b))) : null);
+  };
+  const draw = () => {
+    drawChips();
+    const qs = shown();
+    replace(list, qs.length ? qs.map((q) => questionCard(q, { showPage: true, web: r.web, onChange: drawChips }))
+      : h('div', { class: 'empty' }, filter === 'open' ? 'No open questions.' : 'Nothing here.'));
+  };
+  draw();
+  setView(
+    h('div', { class: 'pnav' }, h('h1', null, 'Questions', h('span', { class: 'sub' }, `what agents weren't sure of · answer here, or open one on its page · stored in ${r.file}`))),
+    chips, h('div', { class: 'card' }, list));
+}
+
 // Login -----------------------------------------------------------------------------------------------------
 
 function showLogin() {
@@ -1604,6 +1749,7 @@ async function router() {
     if (a === 'doc') return await viewDoc(seg.slice(1).join('/'));
     if (a === 'new') return await viewNew();
     if (a === 'comments') return await viewComments(params);
+    if (a === 'questions') return await viewQuestions(params);
     setView(h('div', { class: 'empty' }, 'Unknown page. ', h('a', { href: '#/' }, 'Back to the timeline')));
   } catch (e) {
     if (e.message === 'locked') return;
@@ -1656,7 +1802,7 @@ async function init() {
     if (me.locked && !me.unlocked) return showLogin();
     if (me.locked) replace($('#who'), h('button', { type: 'button', title: 'Sign out', onclick: async () => { await post('/api/logout'); location.reload(); } }, me.user, ' ·  sign out'));
     await loadOverview();
-    refreshCommentCount();
+    refreshCommentCount(); refreshQuestionCount();
     await router();
   } catch (e) {
     if (e.message !== 'locked') setView(h('div', { class: 'empty' }, `Could not load the archive: ${e.message}`));
