@@ -46,7 +46,7 @@ function sample(day) {
 }
 // the gist of a caption: its first two sentences (the rest describes the background)
 const gist = (c) => {
-  const s = (c.match(/[^.!?]+[.!?]+(?=\s|$)/g) || [c]).slice(0, 2).join('').trim();
+  const s = c.trim().split(/(?<=[.!?]["'”’)\]]*)\s+(?=[A-Z"“(])/).slice(0, 2).join(' ');
   return s.length > 320 ? `${s.slice(0, 317).replace(/\s+\S*$/, '')}…` : s;
 };
 
@@ -65,8 +65,19 @@ module.exports = {
     const owner = (ctx.config.owner && ctx.config.owner.name) || '';
     const person = (n) => n.trim() && n.trim() !== owner && !/^AI /.test(n);
     const all = fs.readFileSync(file(ctx), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((a) => Number.isFinite(a.time));
+    // the same shot uploaded twice (from Google Photos and again from the phone or card) has the same time to the
+    // second: keep one, with what both copies know
+    const seen = new Map();
+    const unique = all.filter((a) => {
+      const k = `${a.type}:${Math.floor(a.time / 1000)}`, first = seen.get(k);
+      if (!first) return seen.set(k, a), true;
+      for (const f of ['people', 'albums']) first[f] = [...new Set([...first[f], ...a[f]])];
+      for (const f of ['caption', 'taste', 'source', 'place']) first[f] = first[f] || a[f];
+      first.camera = first.camera || a.camera; first.screenshot = first.screenshot && a.screenshot;
+      return false;
+    });
     const byDay = new Map();
-    for (const a of all) {
+    for (const a of unique) {
       // a saved image filed under a conversation is that conversation's media, which the message records hold
       if (kindOf(a) === 'image' && a.albums.some((x) => CONVERSATION_ALBUM.test(x))) continue;
       a.people = a.people.filter(person).map((n) => n.trim());
@@ -93,6 +104,8 @@ module.exports = {
   },
 
   lines(records, ctx) {
+    // a day with only saved or received images (often files dated by when they were copied) gets no line
+    if (records.every((r) => r.kind === 'image')) return [];
     const counts = Object.keys(LABEL).map((k) => [k, records.filter((r) => r.kind === k).length]).filter(([, c]) => c).map(([k, c]) => plural(c, LABEL[k]));
     const tally = (get) => {
       const m = new Map();
