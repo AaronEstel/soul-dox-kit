@@ -151,6 +151,14 @@ function maskPII(text) {
     // ID numbers as captions read them off cards: "a driver's license number of 1234-56-7890", "member ID: A12345678"
     .replace(/(\b(?:driver'?s'? licen[cs]e|licen[cs]e|ID|passport|permit|member(?:ship)?|policy|social security|SSN|student|employee|patient|card)\s*(?:number|no\.?|#|ID)\s*(?:of|is|reads|:)?\s*)(?=[A-Z0-9-]*\d)[A-Z0-9][A-Z0-9-]{4,}/gi, '$1[number]')
     .replace(/(\b(?:date of birth|DOB|birth ?date)\s*(?:of|is|:)?\s*)\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}/gi, '$1[date of birth]')
+    // what a router sticker, a 2FA screen or a lock shows: "Wi-Fi password: abc123", "network name (SSID) XYZ-5G",
+    // "Steam Guard code 4KX9P", "the combination 12-34-56", "police report number 2021-12345"
+    // (the value only after a colon, in quotes, or when it has a digit, so "his password again" stays)
+    .replace(/(\b(?:wi-?fi |network |wireless )?(?:password|passcode|passphrase|network key|WPA key)(?:\s*(?:is|of|reads))?\s*(?::\s*|\s(?=["“]|[^\s"”,;]*\d)))(["“]?)[^\s"”,;]{4,40}\2/gi, '$1[password]')
+    .replace(/(\b(?:network name|SSID|wi-?fi name|wi-?fi network)(?:\s*\(SSID\))?(?:\s*(?:is|of|reads))?\s*(?::\s*|\s(?=["“]|[^\s"”,;]*\d)))(["“]?)[^\s"”,;]{3,40}\2/gi, '$1[network]')
+    .replace(/(\bSteam Guard[^.\n"]{0,30}?\bcode\s*(?:is|of|reads|:)?\s*)(["“]?)[A-Z0-9]{5}\2/gi, '$1[code]')
+    .replace(/(\bcombination\s*(?:is|of|reads|:)?\s*)(["“]?)\d{1,2}(?:[ -]\d{1,2}){2,3}\2/gi, '$1[combination]')
+    .replace(/(\b(?:police |incident |case )?report\s*(?:number|no\.?|#)\s*(?:is|of|:)?\s*)(?=[A-Z0-9-]*\d)[A-Z0-9][A-Z0-9-]{4,}/gi, '$1[number]')
     // license plates as captions read them: 'an Indiana license plate with the text "AB1234"', 'plate reads "AB 1234"',
     // 'license plate with the number 1234567'
     .replace(/(\b(?:license )?plate\b[^."\n]{0,60}?\b(?:text|reads?|number|showing|says)\s*:?\s*)(["“]?)[A-Z0-9][A-Z0-9 -]{2,8}[A-Z0-9]\2/gi, '$1[plate]')
