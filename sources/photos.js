@@ -18,7 +18,7 @@ const clock = (d) => {
 };
 // photo and video: taken with a camera (old phones' and SD cards' files count); screenshot; image: saved or
 // received, often a conversation's media that the message records already hold, so it's counted but not sampled
-const kindOf = (a) => (a.screenshot ? 'screenshot' : !(a.camera === true || /^old-devices/.test(a.source || '')) ? 'image' : a.type === 'video' ? 'video' : 'photo');
+const kindOf = (a) => (a.screenshot ? 'screenshot' : a.saved || !(a.camera === true || /^old-devices/.test(a.source || '')) ? 'image' : a.type === 'video' ? 'video' : 'photo');
 // Albums worth naming: the owner's own (Google Photos albums arrive as "google-photos/<name>"), not the folders an
 // import filed things under ("google-drive/Pics/…", "deviantart/favorites", "twitter/tweets", "Discord: #…").
 const IMPORT_ALBUM = /^(google-photos|google-drive|deviantart|discord|twitter|facebook|telegram|instagram|reddit|bluesky|openai|grok|gemini|tenor|training|outputs|Phone downloads|Soul Dox)(\/|$| )|^(Discord|Telegram): |^moto g|phone (gallery|camera)|J7 camera|^(Pics?|Archive|Untitled)$/i;
@@ -82,7 +82,7 @@ module.exports = {
     for (const a of unique) {
       // saved art keeps its artist's camera EXIF; the import album or description says where it came from
       // (and so do the owner's albums of saved art, config.photos.savedAlbums, unless someone in them is named)
-      if (a.albums.some((x) => /^deviantart\//.test(x) || (!a.people.length && savedAlbum(x))) || /^DeviantArt fav/.test(a.caption || '')) a.camera = false;
+      if (a.albums.some((x) => /^deviantart\//.test(x) || (!a.people.length && savedAlbum(x))) || /^DeviantArt fav/.test(a.caption || '')) a.saved = true;
       // A device's import album gives its years ("HTC phone gallery (2015–2017)"). A photo dated before them is an
       // older picture kept on that phone (copied from an earlier phone, or someone else's); one dated after carries
       // the date it was copied off, so it has no day.
