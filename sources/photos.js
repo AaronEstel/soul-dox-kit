@@ -80,6 +80,13 @@ module.exports = {
     for (const a of unique) {
       // saved art keeps its artist's camera EXIF; the import album or description says where it came from
       if (a.albums.some((x) => /^deviantart\//.test(x)) || /^DeviantArt fav/.test(a.caption || '')) a.camera = false;
+      // A device's import album gives its years ("HTC phone gallery (2015–2017)"). A photo dated before them is an
+      // older picture kept on that phone (copied from an earlier phone, or someone else's); one dated after carries
+      // the date it was copied off, so it has no day.
+      const year = new Date(a.time).getUTCFullYear();
+      const span = a.albums.map((x) => [x, x.match(/\((?:[A-Z][a-z]{2} )?(\d{4})\s*[–-]\s*(?:[A-Z][a-z]{2} )?(\d{4})\)/)]).find(([x, m]) => m && IMPORT_ALBUM.test(x));
+      if (span && year > +span[1][2]) continue;
+      a.older = span && year < +span[1][1] ? span[0] : null;
       // a saved image filed under a conversation is that conversation's media, which the message records hold
       if (kindOf(a) === 'image' && a.albums.some((x) => CONVERSATION_ALBUM.test(x))) continue;
       a.people = a.people.filter(person).map((n) => n.trim());
@@ -94,7 +101,7 @@ module.exports = {
         const about = [
           a.people.length && `with ${a.people.join(', ')}`, a.place, a.albums.length && `album ${a.albums.map((x) => `"${x}"`).join(', ')}`,
           a.duration && clock(a.duration), a.favorite && 'favorite', a.taste && `taste ${a.taste}`,
-          a.source && `from ${a.source.replace(/^old-devices\/?/, 'old phone ').trim()}`,
+          a.older ? `an older picture kept in "${a.older}"` : a.source && `from ${a.source.replace(/^old-devices\/?/, 'old phone ').trim()}`,
         ].filter(Boolean).join(' · ');
         yield {
           id: a.id, kind, time: a.time, thread: LABEL[kind][0].toUpperCase() + LABEL[kind].slice(1), people: a.people,
@@ -116,10 +123,22 @@ module.exports = {
     };
     const people = tally((a) => a.people), places = tally((a) => (a.place ? [a.place.split(', ')[0]] : [])), albums = tally((a) => (/^(photo|video)$/.test(kindOf(a)) ? a.albums : []));   // saved art's albums say when it was saved, not what happened
     const more = (list, max) => list.slice(0, max).join(', ') + (list.length > max ? ` (+${list.length - max})` : '');
-    const parts = [counts.join(', ')];
+    const older = tally((a) => (a.older ? [a.older] : []));
+    const nOlder = records.filter((r) => r.data.older).length;
+    const kept = !older.length ? '' : nOlder === records.length ? ` (older picture${nOlder > 1 ? 's' : ''} kept in "${older[0]}")` : ` (${nOlder} of them older pictures kept in "${older[0]}")`;
+    const parts = [counts.join(', ') + kept];
     if (people.length) parts.push(`with ${more(people, 6)}`);
     if (places.length) parts.push(`in ${more(places, 3)}`);
     if (albums.length) parts.push(`album ${more(albums.map((x) => `"${x}"`), 3)}`);
-    return [{ label: 'Photos', text: parts.join(' — '), ref: { file: ctx.rel(file(ctx)) } }];
+    const src = ctx.rel(file(ctx));
+    // A re-run (more captions, newly named faces) refreshes the counts, people and albums, keeping what a rollup
+    // wrote after them: the parts that aren't this line's own ("with …", "in …", "album …").
+    const replaces = (old) => {
+      const m = old.match(/^- \*\*Photos\*\*: (.*) — \*Source: [^*]+\*$/);
+      if (!m) return false;
+      const summary = m[1].split(' — ').slice(1).filter((x, i, all) => !/^(with|in|album) /.test(x) || all.slice(0, i).some((y) => !/^(with|in|album) /.test(y)));
+      return `- **Photos**: ${[...parts, ...summary].join(' — ')} — *Source: ${src}*`;
+    };
+    return [{ label: 'Photos', text: parts.join(' — '), ref: { file: src }, replaces }];
   },
 };
