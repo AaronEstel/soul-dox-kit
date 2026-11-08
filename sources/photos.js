@@ -78,6 +78,8 @@ module.exports = {
     });
     const byDay = new Map();
     for (const a of unique) {
+      // saved art keeps its artist's camera EXIF; the import album or description says where it came from
+      if (a.albums.some((x) => /^deviantart\//.test(x)) || /^DeviantArt fav/.test(a.caption || '')) a.camera = false;
       // a saved image filed under a conversation is that conversation's media, which the message records hold
       if (kindOf(a) === 'image' && a.albums.some((x) => CONVERSATION_ALBUM.test(x))) continue;
       a.people = a.people.filter(person).map((n) => n.trim());
