@@ -1,0 +1,110 @@
+// The owner's own photos and videos, from Immich, as scripts/parse-photos.js saves them in _raw/immich/photos.jsonl
+// (run that, not run-source.js, after uploading, captioning or naming people). Timeline: one line a day with the
+// counts, who is in them, where and which albums. source-dump.js prints a dozen captions a day at most: photos with
+// named people, favorites, album photos and the best by taste score, spread over the day. The rest are marked
+// detail, so the search index has them all but a rollup reads a sample.
+
+const fs = require('fs');
+const path = require('path');
+
+const file = (ctx) => path.join(ctx.RAW, 'immich', 'photos.jsonl');
+const PER_DAY = 12;
+const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10);
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+// Immich gives a video's length in milliseconds here ("0:00:15.86" elsewhere)
+const clock = (d) => {
+  const s = typeof d === 'number' ? Math.round(d / 1000) : String(d).split(':').reduce((t, x) => t * 60 + parseFloat(x), 0) | 0;
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
+// photo and video: taken with a camera (old phones' and SD cards' files count); screenshot; image: saved or
+// received, often a conversation's media that the message records already hold, so it's counted but not sampled
+const kindOf = (a) => (a.screenshot ? 'screenshot' : !(a.camera === true || /^old-devices/.test(a.source || '')) ? 'image' : a.type === 'video' ? 'video' : 'photo');
+// Albums worth naming: the owner's own (Google Photos albums arrive as "google-photos/<name>"), not the folders an
+// import filed things under ("google-drive/Pics/…", "deviantart/favorites", "twitter/tweets", "Discord: #…").
+const IMPORT_ALBUM = /^(google-photos|google-drive|deviantart|discord|twitter|facebook|telegram|instagram|reddit|bluesky|openai|grok|gemini|training|outputs|Phone downloads|Soul Dox)(\/|$| )|^(Discord|Telegram): |^moto g|phone (gallery|camera)|J7 camera|^(Pics?|Archive|Untitled)$/i;
+const CONVERSATION_ALBUM = /^(discord|twitter|facebook\/messenger|telegram|instagram\/messages|bluesky|openai|grok)\/|^Discord: |^Gemini$|Messenger images/i;
+const albumName = (x) => (/^google-photos\/[^/]+$/.test(x) ? x.slice(14) : IMPORT_ALBUM.test(x) ? null : x);
+const LABEL ={ photo: 'photo', video: 'video', screenshot: 'screenshot', image: 'other image' };
+const worth = (a) => (a.people.length ? 4 : 0) + (a.favorite ? 4 : 0) + (a.albums.length ? 2 : 0) + (a.taste || 0) + (a.caption ? 1 : 0) - (a.screenshot ? 3 : 0);
+
+// The day's sample: the best few, but one per hour until each hour has had a turn, then one per ten minutes, so a
+// burst of near-identical shots doesn't fill it.
+function sample(day) {
+  if (day.length <= PER_DAY) return new Set(day.map((a) => a.id));
+  const ranked = [...day].sort((x, y) => worth(y) - worth(x) || x.time - y.time);
+  const keep = new Set();
+  for (const slot of [3600e3, 600e3, 0]) {
+    const taken = new Set([...day].filter((a) => keep.has(a.id)).map((a) => slot && Math.floor(a.time / slot)));
+    for (const a of ranked) {
+      if (keep.size >= PER_DAY) break;
+      const s = slot && Math.floor(a.time / slot);
+      if (keep.has(a.id) || (slot && taken.has(s))) continue;
+      keep.add(a.id); taken.add(s);
+    }
+  }
+  return keep;
+}
+// the gist of a caption: its first two sentences (the rest describes the background)
+const gist = (c) => {
+  const s = (c.match(/[^.!?]+[.!?]+(?=\s|$)/g) || [c]).slice(0, 2).join('').trim();
+  return s.length > 320 ? `${s.slice(0, 317).replace(/\s+\S*$/, '')}…` : s;
+};
+
+module.exports = {
+  id: 'photos',
+  name: 'Photos',
+  describe: 'Immich (the server in IMMICH_URL); run scripts/parse-photos.js',
+  folder: 'immich',
+  detect: (ctx) => fs.existsSync(file(ctx)),
+  dedupe: 'label',
+  dump: 'posts',
+  maskDump: true,   // captions transcribe screens and labels; immich-redact-captions.js cleans them, this is a backstop
+
+  *read(ctx) {
+    // the owner and Immich's "AI <name>" people (faces in generated images) aren't company worth listing
+    const owner = (ctx.config.owner && ctx.config.owner.name) || '';
+    const person = (n) => n.trim() && n.trim() !== owner && !/^AI /.test(n);
+    const all = fs.readFileSync(file(ctx), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((a) => Number.isFinite(a.time));
+    const byDay = new Map();
+    for (const a of all) {
+      // a saved image filed under a conversation is that conversation's media, which the message records hold
+      if (kindOf(a) === 'image' && a.albums.some((x) => CONVERSATION_ALBUM.test(x))) continue;
+      a.people = a.people.filter(person).map((n) => n.trim());
+      a.albums = [...new Set(a.albums.map(albumName).filter(Boolean))];
+      (byDay.get(dayOf(a.time)) || byDay.set(dayOf(a.time), []).get(dayOf(a.time))).push(a);
+    }
+    const ref = { file: ctx.rel(file(ctx)) };
+    for (const day of byDay.values()) {
+      const keep = sample(day.filter((a) => kindOf(a) !== 'image'));
+      for (const a of day) {
+        const kind = kindOf(a);
+        const about = [
+          a.people.length && `with ${a.people.join(', ')}`, a.place, a.albums.length && `album ${a.albums.map((x) => `"${x}"`).join(', ')}`,
+          a.duration && clock(a.duration), a.favorite && 'favorite', a.taste && `taste ${a.taste}`,
+          a.source && `from ${a.source.replace(/^old-devices\/?/, 'old phone ').trim()}`,
+        ].filter(Boolean).join(' · ');
+        yield {
+          id: a.id, kind, time: a.time, thread: LABEL[kind][0].toUpperCase() + LABEL[kind].slice(1), people: a.people,
+          text: [about, a.caption ? gist(a.caption) : '(no caption)'].filter(Boolean).join(': '),
+          data: a, ref: { ...ref, locator: `asset ${a.id}` }, ...(keep.has(a.id) ? {} : { detail: true }),
+        };
+      }
+    }
+  },
+
+  lines(records, ctx) {
+    const counts = Object.keys(LABEL).map((k) => [k, records.filter((r) => r.kind === k).length]).filter(([, c]) => c).map(([k, c]) => plural(c, LABEL[k]));
+    const tally = (get) => {
+      const m = new Map();
+      for (const r of records) for (const v of get(r.data)) m.set(v, (m.get(v) || 0) + 1);
+      return [...m].sort((x, y) => y[1] - x[1]).map(([v]) => v);
+    };
+    const people = tally((a) => a.people), places = tally((a) => (a.place ? [a.place.split(', ')[0]] : [])), albums = tally((a) => (/^(photo|video)$/.test(kindOf(a)) ? a.albums : []));   // saved art's albums say when it was saved, not what happened
+    const more = (list, max) => list.slice(0, max).join(', ') + (list.length > max ? ` (+${list.length - max})` : '');
+    const parts = [counts.join(', ')];
+    if (people.length) parts.push(`with ${more(people, 6)}`);
+    if (places.length) parts.push(`in ${more(places, 3)}`);
+    if (albums.length) parts.push(`album ${more(albums.map((x) => `"${x}"`), 3)}`);
+    return [{ label: 'Photos', text: parts.join(' — '), ref: { file: ctx.rel(file(ctx)) } }];
+  },
+};

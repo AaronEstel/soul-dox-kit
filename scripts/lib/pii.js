@@ -148,6 +148,12 @@ function maskPII(text) {
     // Zoom's per-invite installer filenames carry the meeting token
     .replace(/\bZoom_cm_[A-Za-z0-9_@.-]+/g, 'Zoom installer [meeting link]')
     .replace(/\b(?:1Z[0-9A-Z]{16}|9[2345]\d{20,24})\b/g, '[tracking number]')
+    // the same printed in groups, as captions transcribe labels: "EJ 070 995 485 US", "9400 1000 0000 0000 0000 00",
+    // "1Z 999 AA1 01 2345 6784", and anything after "tracking number" that runs in digit groups
+    .replace(/\b[A-Z]{2} ?\d{3} ?\d{3} ?\d{3} ?(?:US|CN|GB|CA|DE)\b/g, '[tracking number]')
+    .replace(/\b9[2345]\d{2}(?: \d{4}){4} \d{2,6}\b/g, '[tracking number]')
+    .replace(/\b1Z ?[0-9A-Z]{3} ?[0-9A-Z]{3} ?[0-9A-Z]{2} ?[0-9A-Z]{4} ?[0-9A-Z]{4}\b/g, '[tracking number]')
+    .replace(/(\btracking (?:number|no\.?|#)\s*:?\s*)(?=[A-Z0-9 ]*\d)[A-Z0-9]{2,6}(?: [A-Z0-9]{2,6}){2,7}\b/gi, '$1[tracking number]')
     .replace(/Account ID: ?\d+/g, 'Account ID omitted')
     // Public server addresses pasted into Claude Code; LAN and loopback addresses stay.
     .replace(/(?<![\d.])(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}(?![\d.])/g, (m, a, b) =>

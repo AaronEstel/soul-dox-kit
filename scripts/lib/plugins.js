@@ -232,7 +232,8 @@ const msOf = (r) =>(Number.isFinite(r.time) ? r.time : Date.parse(`${r.day}T12:0
 // source-dump.js: the records of `dump: 'thread'` plugins in a time range as conversations, and of `dump: 'posts'`
 // plugins as entries that each stand alone (a post, a note, a review). -> { threads: [{ title, msgs }], posts }
 // A record marked `detail` (one of thousands of likes) is left out unless `all` (the search index asks for it).
-function dumpRecords(inRange, want = () => true, { all = false } = {}) {
+// `ids` adds each record's ref.locator in brackets (an Immich asset id, a message number) to quote back.
+function dumpRecords(inRange, want = () => true, { all = false, ids = false } = {}) {
   const ctx = context();
   const threads = [], posts = [];
   for (const p of findPlugins().values()) {
@@ -244,7 +245,8 @@ function dumpRecords(inRange, want = () => true, { all = false } = {}) {
       const ms = msOf(r);
       if (!inRange(ms)) continue;
       const t = r.thread || p.name || p.id;
-      const show = p.maskDump ? scrub : (s) => s;   // maskDump: the source is full of identifiers (phone texts)
+      const mask = p.maskDump ? scrub : (s) => s;   // maskDump: the source is full of identifiers (phone texts)
+      const show = ids && r.ref && r.ref.locator ? (s) => `${mask(s)} [${r.ref.locator}]` : mask;
       if (mode === 'posts') {
         const body = recordText(r), head = `${t}${r.author ? ` (${r.author})` : ''}`;
         posts.push({ ms, text: show(body ? `${head}:${body.startsWith('\n') ? '' : ' '}${body}` : head) });
