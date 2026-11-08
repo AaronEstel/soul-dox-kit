@@ -65,6 +65,7 @@ module.exports = {
     const owner = (ctx.config.owner && ctx.config.owner.name) || '';
     const person = (n) => n.trim() && n.trim() !== owner && !/^AI /.test(n);
     const saved = ((ctx.config.photos && ctx.config.photos.savedAlbums) || []).map((s) => (s instanceof RegExp ? s : new RegExp(`^${s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i')));
+    const spans = (ctx.config.photos && ctx.config.photos.albumSpans) || {};   // album -> [first day, last day]
     const savedAlbum = (x) => saved.some((re) => re.test(x.replace(/^google-photos\//, '')));
     const all = fs.readFileSync(file(ctx), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((a) => Number.isFinite(a.time));
     // the same shot uploaded twice (from Google Photos and again from the phone or card) has the same time to the
@@ -86,10 +87,16 @@ module.exports = {
       // A device's import album gives its years ("HTC phone gallery (2015–2017)"). A photo dated before them is an
       // older picture kept on that phone (copied from an earlier phone, or someone else's); one dated after carries
       // the date it was copied off, so it has no day.
-      const year = new Date(a.time).getUTCFullYear();
-      const span = a.albums.map((x) => [x, x.match(/\((?:[A-Z][a-z]{2} )?(\d{4})\s*[–-]\s*(?:[A-Z][a-z]{2} )?(\d{4})\)/)]).find(([x, m]) => m && IMPORT_ALBUM.test(x));
-      if (span && year > +span[1][2]) continue;
-      a.older = span && year < +span[1][1] ? span[0] : null;
+      // config.photos.albumSpans gives exact dates where the name's years are only roughly right
+      const day = new Date(a.time).toISOString().slice(0, 10);
+      const span = a.albums.map((x) => {
+        const set = spans[x] || spans[x.replace(/^google-photos\//, '')];
+        if (set) return [x, set[0], set[1]];
+        const m = x.match(/\((?:[A-Z][a-z]{2} )?(\d{4})\s*[–-]\s*(?:[A-Z][a-z]{2} )?(\d{4})\)/);
+        return m && IMPORT_ALBUM.test(x) ? [x, `${m[1]}-01-01`, `${m[2]}-12-31`] : null;
+      }).find(Boolean);
+      if (span && day > span[2]) continue;
+      a.older = span && day < span[1] ? span[0] : null;
       // a saved image filed under a conversation is that conversation's media, which the message records hold
       if (kindOf(a) === 'image' && a.albums.some((x) => CONVERSATION_ALBUM.test(x))) continue;
       a.people = a.people.filter(person).map((n) => n.trim());

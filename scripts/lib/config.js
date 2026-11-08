@@ -52,7 +52,9 @@ const DEFAULTS = {
   calendar: { quietNames: [] },    // calendar names not shown in brackets on calendar lines
   orbit: { ignore: [] },           // contacts that aren't people (a bot, a gate intercom, a shop), left off the Orbit page
   viewer: { notNames: [] },        // first names that are also common words or shared by public figures
-  photos: { savedAlbums: [] },     // Immich albums of saved pictures (art, memes), not camera photos: names or regexes
+  // photos: savedAlbums are Immich albums of saved pictures (art, memes), not camera photos (names or regexes);
+  // albumSpans gives a device album's real dates where its name's years are rough: { name: ['YYYY-MM-DD', 'YYYY-MM-DD'] }
+  photos: { savedAlbums: [], albumSpans: {} },
   captionHost: 'localhost',
 };
 
