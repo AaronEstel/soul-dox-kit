@@ -21,8 +21,8 @@ const clock = (d) => {
 const kindOf = (a) => (a.screenshot ? 'screenshot' : !(a.camera === true || /^old-devices/.test(a.source || '')) ? 'image' : a.type === 'video' ? 'video' : 'photo');
 // Albums worth naming: the owner's own (Google Photos albums arrive as "google-photos/<name>"), not the folders an
 // import filed things under ("google-drive/Pics/…", "deviantart/favorites", "twitter/tweets", "Discord: #…").
-const IMPORT_ALBUM = /^(google-photos|google-drive|deviantart|discord|twitter|facebook|telegram|instagram|reddit|bluesky|openai|grok|gemini|training|outputs|Phone downloads|Soul Dox)(\/|$| )|^(Discord|Telegram): |^moto g|phone (gallery|camera)|J7 camera|^(Pics?|Archive|Untitled)$/i;
-const CONVERSATION_ALBUM = /^(discord|twitter|facebook\/messenger|telegram|instagram\/messages|bluesky|openai|grok)\/|^Discord: |^Gemini$|Messenger images/i;
+const IMPORT_ALBUM = /^(google-photos|google-drive|deviantart|discord|twitter|facebook|telegram|instagram|reddit|bluesky|openai|grok|gemini|tenor|training|outputs|Phone downloads|Soul Dox)(\/|$| )|^(Discord|Telegram): |^moto g|phone (gallery|camera)|J7 camera|^(Pics?|Archive|Untitled)$/i;
+const CONVERSATION_ALBUM = /^(discord|twitter|facebook\/messenger|telegram|instagram\/messages|bluesky|openai|grok|tenor)\/|^Discord: |^Gemini$|Messenger images/i;
 const albumName = (x) => (/^google-photos\/[^/]+$/.test(x) ? x.slice(14) : IMPORT_ALBUM.test(x) ? null : x);
 const LABEL ={ photo: 'photo', video: 'video', screenshot: 'screenshot', image: 'other image' };
 const worth = (a) => (a.people.length ? 4 : 0) + (a.favorite ? 4 : 0) + (a.albums.length ? 2 : 0) + (a.taste || 0) + (a.caption ? 1 : 0) - (a.screenshot ? 3 : 0);
@@ -64,6 +64,8 @@ module.exports = {
     // the owner and Immich's "AI <name>" people (faces in generated images) aren't company worth listing
     const owner = (ctx.config.owner && ctx.config.owner.name) || '';
     const person = (n) => n.trim() && n.trim() !== owner && !/^AI /.test(n);
+    const saved = ((ctx.config.photos && ctx.config.photos.savedAlbums) || []).map((s) => (s instanceof RegExp ? s : new RegExp(`^${s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i')));
+    const savedAlbum = (x) => saved.some((re) => re.test(x.replace(/^google-photos\//, '')));
     const all = fs.readFileSync(file(ctx), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((a) => Number.isFinite(a.time));
     // the same shot uploaded twice (from Google Photos and again from the phone or card) has the same time to the
     // second: keep one, with what both copies know
@@ -79,7 +81,8 @@ module.exports = {
     const byDay = new Map();
     for (const a of unique) {
       // saved art keeps its artist's camera EXIF; the import album or description says where it came from
-      if (a.albums.some((x) => /^deviantart\//.test(x)) || /^DeviantArt fav/.test(a.caption || '')) a.camera = false;
+      // (and so do the owner's albums of saved art, config.photos.savedAlbums, unless someone in them is named)
+      if (a.albums.some((x) => /^deviantart\//.test(x) || (!a.people.length && savedAlbum(x))) || /^DeviantArt fav/.test(a.caption || '')) a.camera = false;
       // A device's import album gives its years ("HTC phone gallery (2015–2017)"). A photo dated before them is an
       // older picture kept on that phone (copied from an earlier phone, or someone else's); one dated after carries
       // the date it was copied off, so it has no day.

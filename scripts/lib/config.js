@@ -52,6 +52,7 @@ const DEFAULTS = {
   calendar: { quietNames: [] },    // calendar names not shown in brackets on calendar lines
   orbit: { ignore: [] },           // contacts that aren't people (a bot, a gate intercom, a shop), left off the Orbit page
   viewer: { notNames: [] },        // first names that are also common words or shared by public figures
+  photos: { savedAlbums: [] },     // Immich albums of saved pictures (art, memes), not camera photos: names or regexes
   captionHost: 'localhost',
 };
 
