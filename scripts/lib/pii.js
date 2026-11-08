@@ -148,6 +148,9 @@ function maskPII(text) {
     // Zoom's per-invite installer filenames carry the meeting token
     .replace(/\bZoom_cm_[A-Za-z0-9_@.-]+/g, 'Zoom installer [meeting link]')
     .replace(/\b(?:1Z[0-9A-Z]{16}|9[2345]\d{20,24})\b/g, '[tracking number]')
+    // license plates as captions read them: 'an Indiana license plate with the text "AB1234"', 'plate reads "AB 1234"',
+    // 'license plate with the number 1234567'
+    .replace(/(\b(?:license )?plate\b[^."\n]{0,60}?\b(?:text|reads?|number|showing|says)\s*:?\s*)(["“]?)[A-Z0-9][A-Z0-9 -]{2,8}[A-Z0-9]\2/gi, '$1[plate]')
     // the same printed in groups, as captions transcribe labels: "EJ 070 995 485 US", "9400 1000 0000 0000 0000 00",
     // "1Z 999 AA1 01 2345 6784", and anything after "tracking number" that runs in digit groups
     .replace(/\b[A-Z]{2} ?\d{3} ?\d{3} ?\d{3} ?(?:US|CN|GB|CA|DE)\b/g, '[tracking number]')
