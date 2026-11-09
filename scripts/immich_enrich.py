@@ -22,7 +22,8 @@ tags, model, versions), which the archive's tools read back.
 
 Config: ~/.config/souldox/immich.env with IMMICH_API_KEY (and IMMICH_URL, default http://localhost:2283). The key
 needs asset read/update/download/view, asset metadata read/update, tag read/create/asset, album read/create/asset
-add, person read. Video, captions of videos and pets are for later versions.
+add, person read. Optional ~/.config/souldox/people.json, { "Name": "they/them" }, tells captions the pronouns or
+sex of people Immich recognizes. Video, captions of videos and pets are for later versions.
 """
 import argparse, base64, csv, fcntl, io, json, os, re, sqlite3, sys, threading, time, urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -54,6 +55,9 @@ cfg = Path.home() / '.config/souldox/immich.env'
 if cfg.exists():
     for l in cfg.read_text().splitlines():
         if '=' in l and not l.lstrip().startswith('#'): k, v = l.split('=', 1); env[k.strip()] = v.strip()
+# What a caption should know about a named person, such as pronouns or sex: { "Name": "they/them" }
+people_file = Path.home() / '.config/souldox/people.json'
+PEOPLE = json.loads(people_file.read_text(encoding='utf-8')) if people_file.exists() else {}
 URL = (os.environ.get('IMMICH_URL') or env.get('IMMICH_URL') or 'http://localhost:2283').rstrip('/')
 KEY = os.environ.get('IMMICH_API_KEY') or env.get('IMMICH_API_KEY')
 
@@ -250,7 +254,7 @@ Background known about the image (for your understanding; don't repeat dates or 
 Tags an image tagger found (may be wrong): {tags}
 
 Return JSON with two fields:
-- "caption": 2 to 4 plain sentences. Start with what matters most (who or what, doing what, where), then details that would help someone remember or find it. Describe people by appearance; use a name only when the background says who is in the image. Quote visible text exactly, and for chats or screenshots say who said what. Describe nudity and sexual content plainly and factually when present. For a meme or comic, describe the pictures and give the text panel by panel; name the template or show only when you are sure; don't explain the joke or say what it means, implies, puns on or parodies. The background says who sent or shared the image, not who made it or who is in it: don't describe the image as a message, a chat or a screenshot unless it shows one, and don't mention the sender, the app, or the date. For creatures that are part human and part animal, name the form (centaur, drider/arachne, harpy, mermaid and so on). Don't mistake reflections, shadows or lighting for objects or patterns. Don't list what is absent.
+- "caption": 2 to 4 plain sentences. Start with what matters most (who or what, doing what, where), then details that would help someone remember or find it. Describe people by appearance; use a name only when the background says who is in the image, and when it gives someone's pronouns or sex, use those rather than guessing from looks. Quote visible text exactly, and for chats or screenshots say who said what. Describe nudity and sexual content plainly and factually when present. For a meme or comic, describe the pictures and give the text panel by panel; name the template or show only when you are sure; don't explain the joke or say what it means, implies, puns on or parodies. The background says who sent or shared the image, not who made it or who is in it: don't describe the image as a message, a chat or a screenshot unless it shows one, and don't mention the sender, the app, or the date. For creatures that are part human and part animal, name the form (centaur, drider/arachne, harpy, mermaid and so on). Don't mistake reflections, shadows or lighting for objects or patterns. Don't list what is absent.
 - "tags": 8 to 15 short descriptive phrases of 1 to 4 plain words each, the way a person would search for this image later (for example "mother holding baby", "steampunk spider rider", "highway at sunset", "group chat screenshot"), most important first. Use spaces, not underscores. Don't copy the image tagger's tags; add what they miss: the situation, the relationship, the purpose, the mood. No names, apps or dates from the background unless they are visible in the image."""
 
 def caption(img_bytes, ctx, hint, retry=False):
@@ -303,7 +307,7 @@ def context(f):
     sender = [t[5:] for t in tags if t.startswith('From/')]
     if sender: bits.append(f"Shared in a chat by: {sender[0]}")
     people = [p['name'] for p in d.get('people') or [] if p.get('name')]
-    if people: bits.append(f"People recognized in it: {', '.join(people[:8])}")
+    if people: bits.append(f"People recognized in it: {', '.join(n + (f' ({PEOPLE[n]})' if PEOPLE.get(n) else '') for n in people[:8])}")
     desc = ((d.get('exifInfo') or {}).get('description') or '').strip()
     if desc: bits.append(f"Existing description: {desc[:400]}")
     if f.get('ocr'): bits.append(f"Text detected in the image: {f['ocr'][:500]}")

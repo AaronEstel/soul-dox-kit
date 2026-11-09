@@ -19,6 +19,8 @@ module.exports = {
   // Wall-clock zone for exports that give local times without an offset (Google My Activity, Steam, Xbox,
   // browser history) and for source-dump.js's display. An IANA name.
   timezone: 'America/Chicago',
+  // Where you lived elsewhere: source-dump shows each date on the clock you lived by then.
+  // timezones: [{ from: '2015-01-01', zone: 'America/Los_Angeles' }, { from: '2019-06-01', zone: 'America/Chicago' }],
 
   // ── Identifier masking (scripts/lib/pii.js) ──────────────────────────────────────────────────
   pii: {

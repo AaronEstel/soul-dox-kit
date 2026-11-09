@@ -15,6 +15,9 @@ const DEFAULTS = {
   },
   // Wall-clock zone for exports that give local times without an offset, and for source-dump's display.
   timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  // Moves for source-dump's display (lib/local-time.js): [{ from: 'YYYY-MM-DD', zone: 'America/Los_Angeles' }],
+  // each zone in force from that day until the next entry; before the first, timezone applies.
+  timezones: [],
   // Extra rules for lib/pii.js (see the template for each field).
   pii: {
     knownEmails: {},          // address -> label, e.g. { 'jane@example.com': "[Jane's email]" }

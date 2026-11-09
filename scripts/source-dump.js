@@ -12,14 +12,14 @@
 // Every source is a plugin (sources/*.js; docs/plugins.md): those with dump: 'thread' print as conversations,
 // those with 'posts' as entries on their days. --only takes plugin ids (or a family, like messenger). Sources whose
 // day lines already carry their full content (Netflix, Amazon, Calendar, YouTube…) have no dump; read the daily
-// files for those. Links fetch-links.js has read get their title and description after them. Times are shown in
-// config.timezone.
+// files for those. Links fetch-links.js has read get their title and description after them. Times are shown on the
+// owner's clock: config.timezone, or the zone config.timezones gives for that date (lib/local-time.js).
 
 const { dumpRecords, withPluginFlags } = require('./lib/plugins');
 withPluginFlags();
 const { loadStore: loadLinks, annotate } = require('./lib/links');
 const { DATA } = require('./lib/paths');
-const config = require('./lib/config');
+const { localStamp, localMidnight } = require('./lib/local-time');
 
 const period = process.argv[2];
 if (!/^\d{4}(-\d{2}){0,2}$/.test(period || '')) {
@@ -30,24 +30,17 @@ const onlyArg = process.argv.find(a => a.startsWith('--only='));
 const ONLY = onlyArg ? new Set(onlyArg.slice(7).split(',')) : null;
 const want = s => !ONLY || ONLY.has(s);
 
-const start = new Date(`${period.length === 4 ? `${period}-01-01` : period.length === 7 ? `${period}-01` : period}T00:00:00-05:00`).getTime();
-const end = (() => {
-  const d = new Date(start);
+const firstDay = period.length === 4 ? `${period}-01-01` : period.length === 7 ? `${period}-01` : period;
+const nextDay = (() => {
+  const d = new Date(`${firstDay}T00:00:00Z`);
   if (period.length === 4) d.setUTCFullYear(d.getUTCFullYear() + 1);
   else if (period.length === 7) d.setUTCMonth(d.getUTCMonth() + 1);
   else d.setUTCDate(d.getUTCDate() + 1);
-  return d.getTime();
+  return d.toISOString().slice(0, 10);
 })();
+const start = localMidnight(firstDay), end = localMidnight(nextDay);
 const inRange = ms => ms >= start && ms < end;
-
-const fmt = new Intl.DateTimeFormat('en-CA', {
-  timeZone: config.timezone, year: 'numeric', month: '2-digit', day: '2-digit',
-  hour: '2-digit', minute: '2-digit', hour12: false,
-});
-function stamp(ms) {
-  const p = Object.fromEntries(fmt.formatToParts(new Date(ms)).map(x => [x.type, x.value]));
-  return { day: `${p.year}-${p.month}-${p.day}`, time: `${p.hour === '24' ? '00' : p.hour}:${p.minute}` };
-}
+const stamp = localStamp;
 
 const byDay = {};   // day → [{ms, line}]
 const { threads: pt, posts } = dumpRecords(inRange, want, { all: process.argv.includes('--all'), ids: process.argv.includes('--ids') });
