@@ -640,6 +640,16 @@ function familiesByMonth(S) {
   return { months, families: S.families.map((f) => f.name), rows };
 }
 
+// Citation key -> the last day (not after today) with a line from that source, for the Upkeep page
+function sourceThrough(S) {
+  const out = {}, now = new Date().toISOString().slice(0, 10);
+  for (const d of S.days.values()) {
+    if (d.date > now) continue;
+    for (const k of Object.keys(d.sources)) if (!out[k] || out[k] < d.date) out[k] = d.date;
+  }
+  return out;
+}
+
 // Per-year rollup status, same rules as scripts/rollup-status.js.
 function status(S) {
   const monthIds = [...new Set(S.dates.map((d) => d.slice(0, 7)))].filter((m) => +m.slice(0, 4) >= FIRST_YEAR).sort();
@@ -799,6 +809,7 @@ function createStore(root, { log = () => {} } = {}) {
     nextUnread: (reads, from) => nextUnread(S, reads, from),
     familiesByMonth: () => familiesByMonth(S),
     status: () => status(S),
+    sourceThrough: () => sourceThrough(S),
     search: (q, o) => search(S, q, o),
     docs: () => S.docs.map(({ path: p, group, title }) => ({ path: p, group, title })),
     doc: (rel) => docRead(S, rel),

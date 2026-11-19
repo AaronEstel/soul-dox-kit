@@ -12,6 +12,17 @@ or from anywhere with `SOULDOX_DATA` set to the data repo.
 
 Then open <http://localhost:7778>. It indexes the markdown files at startup (a few seconds the first time) and re-indexes itself within a couple of seconds whenever a file under `timeline/`, `people/`, `memory/`, `life/` or `meta/` changes, so it stays current while ingest and rollup agents are writing.
 
+## Upkeep and the activity log
+
+The **Upkeep** page (`#/upkeep`) shows what's waiting on someone: exports due for a fresh copy (with the service's
+export page and an "I've requested it" button), exports requested and not yet arrived, open questions and comments,
+your own reminders, and the jobs the kit runs by itself with what the last run did. It reads
+`scripts/lib/upkeep.js`; what you decide there is kept in the archive's `meta/upkeep.json`.
+
+Reads, searches, comments, answers and tag changes are appended to `<raw>/viewer/activity.jsonl`, one JSON line
+each with the time and the login. `sources/viewer.js` turns the owner's lines into an **Archive viewer** entry on
+each day; other readers' activity stays in the log and out of the timeline.
+
 ## What's in it
 
 | Page | What it shows |
@@ -25,6 +36,7 @@ Then open <http://localhost:7778>. It indexes the markdown files at startup (a f
 | **Orbit** (`#/orbit`) | Who was around, week by week: the owner at the center and everyone they talked with in the chosen 4 weeks, 3 months or year placed closer the more they talked, colored by the channel they mostly used. Scrub or play through the years; below, the 40 most-talked-to people as lanes of months (click one to move the dial there). Built by `scripts/orbit.js` from the full text of texts, calls, DMs, group chats and replies (a few minutes; `--rescore` re-applies `meta/aliases.json` and `orbit.ignore` in seconds); run it again after adding a source. |
 | **Tags** (`#/tags`, `#/tag?t=…`) | In the menu only when Immich is set up. Immich's tags with how many photos carry each, grouped (general, characters, AI, ratings, from/source). A tag's page shows its photos to weed out the tagger's mistakes: tap to select (shift-click for a run), ⤢ to look closer, then take the tag off them all. Removals are written into each photo's `souldox` record, so `immich_enrich.py` never puts them back, and logged to `<index>/tag-removals.jsonl`. Needs `IMMICH_URL` and `IMMICH_API_KEY` in the archive's `.env`, as does the Day page's Photos card. |
 | **Sources** (`#/sources`) | Events by source per year or per month (the eight largest sources keep fixed colors everywhere; the rest fold into Other), a table view, and the rollup status of every month and year using the same staleness rules as `scripts/rollup-status.js`. |
+| **Upkeep** (`#/upkeep`) | What's waiting on someone: exports due for a fresh copy, exports requested and not yet arrived, open questions and comments, your own reminders, and what the kit fetches by itself with the last run's results. See [Upkeep and the activity log](#upkeep-and-the-activity-log). |
 | **Questions** (`#/questions`) | What agents weren't sure of, to answer here or on the page each is about. See [Questions](#questions). |
 | **Search** | Two modes, switched on the results page and remembered per browser. *Exact words*: full text across days, summaries, dossiers and docs; several words must all appear; quote a phrase for an exact match; a histogram shows which years the matching days fall in. *By meaning*: the kit's search index (`scripts/build-index.js`), which finds passages that say the same thing in other words, ranks names and rare words too, and with `--messages` covers the full text of conversations and posts; filter by kind and date range; each passage links to its day, summary, dossier or doc. The index and model load on the first search (a few seconds, about 500 MB of memory). `/` focuses the search box. |
 

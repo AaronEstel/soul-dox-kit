@@ -58,6 +58,25 @@ the same search, plus reading archive files, to MCP clients such as Claude Code 
 
 The index (`.souldox-index/` in the data repo) holds the archive's text, so it's gitignored like `_raw/`.
 
+## Keeping it current
+
+An archive goes stale as soon as the exports stop. `node ../soul-dox-kit/scripts/upkeep.js` lists every export the
+kit knows how to read with when you last fetched it, how far its data reaches in the timeline, and when a fresh
+one is due (Takeout every three months, ChatGPT every two, and so on; change any of it under `upkeep.exports` in
+your config). The viewer's **Upkeep** page shows the same list by who has to act: exports to request, with a link
+to the service's export page and a button for "I've requested it"; exports you're waiting on; questions and
+comments still open; your own reminders; and what runs by itself.
+
+What can be fetched without you is: `upkeep.js --run` reads photos from Immich, Claude Code's prompts before the
+transcripts are deleted, the browsers' history databases, a Bluesky repository, DeviantArt and Steam through their
+APIs, and the viewer's own activity log; then it adds the day lines for anything new in `_raw/` (so an export you
+unzipped is picked up), masks identifiers, saves new links and refreshes the search index. It never commits.
+`scripts/install-upkeep.ps1 -Data <archive>` runs it daily as a Windows scheduled task; on other systems, call
+`node scripts/upkeep.js --run` from cron in your data repo.
+
+Reading, searching, commenting and answering questions in the viewer is itself recorded
+(`_raw/viewer/activity.jsonl`) and becomes an **Archive viewer** line on each day you used it.
+
 ## Links
 
 Links rot. `fetch-links.js` visits every link in the day files and in the messages and posts `source-dump.js`

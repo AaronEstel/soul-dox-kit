@@ -14,6 +14,9 @@ run again whenever another one arrives. The script named in each row runs that s
 Code, photos) first save a small file from a large or encoded export, so run those by name after each new export;
 `--all` reads what they saved.
 
+To see what's due for a fresh export, and to fetch what needs no one: `node <kit>/scripts/upkeep.js` (see the
+README's "Keeping it current"). The viewer's own activity is a source too (`viewer`), with nothing to request.
+
 ## Social and messaging
 
 | Source | How to get it | Unpack to | Script | Notes |

@@ -45,7 +45,7 @@ button:disabled { opacity: .55; cursor: default; }
 button.primary { background: var(--s1); border-color: var(--s1); color: #fff; font-weight: 600; }
 button.primary:hover { filter: brightness(1.08); }
 /* every text field in the app: search boxes, filters, date ranges, answers */
-input:not([type]), input[type=search], input[type=password], input[type=text], select, textarea { background: var(--surface); border: 1px solid var(--axis); border-radius: var(--radius-sm); padding: 6px 10px; min-height: 34px; }
+input:not([type]), input[type=search], input[type=password], input[type=text], input[type=number], input[type=date], select, textarea { background: var(--surface); border: 1px solid var(--axis); border-radius: var(--radius-sm); padding: 6px 10px; min-height: 34px; }
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 textarea { width: 100%; min-height: 84px; padding: 8px 10px; resize: vertical; line-height: 1.45; }
 h1, h2, h3, h4 { line-height: 1.25; margin: 0 0 8px; }
@@ -80,13 +80,19 @@ body.locked #top { justify-content: space-between; }
 #searchForm { margin-left: auto; flex: 0 1 320px; min-width: 120px; }
 #searchForm input { width: 100%; }
 #theme { min-width: 34px; padding: 4px 8px; }
-/* The menu needs about 1,000px beside the brand and the search box; below that it takes its own row and scrolls
-   sideways, fading at the edge where there's more. */
-@media (max-width: 1040px) {
+/* The menu needs about 1,200px with the brand, the search box and the sign-out button beside it; below that it takes
+   its own row and scrolls sideways, fading at the edge where there's more. On one row the search box is what gives
+   way: the brand and the sign-out button keep their width. */
+@media (min-width: 1241px) {
+  .brand, #who { flex: none; }
+  #who button { white-space: nowrap; max-width: 12em; overflow: hidden; text-overflow: ellipsis; }
+}
+@media (max-width: 1240px) {
   #top { flex-wrap: wrap; gap: 8px; }
   #nav { order: 3; width: 100%; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 0 16px; width: calc(100% + 32px);
     -webkit-mask-image: linear-gradient(90deg, transparent, #000 16px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, transparent, #000 16px, #000 calc(100% - 28px), transparent); }
   #nav::-webkit-scrollbar { display: none; }
+  #nav a:last-child { margin-right: 14px; }   /* the last item's count clears the fade */
   #searchForm { flex: 1 1 auto; }
 }
 
@@ -523,6 +529,39 @@ details.plain > summary { cursor: pointer; color: var(--ink-2); }
 .qmark.flash { animation: qflash 1.6s ease-out 2; }
 @keyframes qflash { 0%, 100% { background: color-mix(in srgb, var(--notable) 14%, transparent); } 40% { background: color-mix(in srgb, var(--notable) 45%, transparent); } }
 .qflag { display: inline-grid; place-items: center; width: 18px; height: 18px; margin-left: 6px; border-radius: 50%; font-size: 12px; font-weight: 700; color: #fff; background: var(--notable); vertical-align: 1px; }
+/* upkeep: exports and reminders as rows in a card, grouped by who has to act */
+.upkeep > .section { margin-top: 22px; }
+.upkeep > .section:first-child { margin-top: 0; }
+.upk { padding: 12px 0; border-top: 1px solid var(--grid); overflow-wrap: anywhere; }
+.upk:first-child { border-top: none; padding-top: 2px; }
+.upk:last-child { padding-bottom: 2px; }
+.upk-head { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; }
+.upk-how { margin: 4px 0; max-width: 84ch; color: var(--ink-2); }
+.upk .chips { margin: 8px 0 2px; }
+.upk-note { font-size: 13px; color: var(--ink-2); padding: 2px 10px; border-left: 2px solid var(--notable); margin: 8px 0 2px; max-width: 84ch; }
+.upk-noteform { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.upk-noteform input { flex: 1 1 220px; min-width: 0; }
+.upk-acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.upk-acts button, .upk-acts .chip, .upk-noteform button { min-height: 30px; padding: 3px 11px; font-size: 13px; }
+.upk-acts button.quiet { background: none; border-color: transparent; color: var(--muted); padding: 3px 7px; }
+.upk-acts button.quiet:first-child { margin-left: -8px; }   /* its words line up with the row */
+.upk-acts button.quiet:hover { border-color: var(--grid); color: var(--ink); }
+.status.failed .ic { color: var(--critical); }
+.upk-lead { margin: 0 0 10px; }
+.upk-agent { margin: 10px 0 0; }
+/* a section heading that opens and closes the list under it */
+.upk-fold { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 0; min-height: 0; background: none; border: 0; text-align: left; }
+.upk-fold .caret { color: var(--muted); font-size: 11px; transition: transform .15s; }
+.upk-fold:hover .caret { color: var(--ink); }
+.upk-fold[aria-expanded="true"] .caret { transform: rotate(90deg); }
+.upk-add { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--grid); color: var(--ink-2); font-size: 13.5px; }
+.upk-add .title { flex: 1 1 260px; min-width: 0; }
+.upk-add label { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.upk-add input[type=number] { width: 5.5em; }
+/* what to run once an export has arrived */
+.upk-next > div { flex: 1; min-width: 0; }
+.upk-next pre { margin: 8px 0 0; }
+@media (prefers-reduced-motion: reduce) { .upk-fold .caret { transition: none; } }
 /* a single document (a memory or life doc) is one column of prose, not the full width of the app */
 .prose { max-width: 860px; }
 @media print { #top, #tip, #toast, .steps, .skip, .cform, .rawbtn { display: none; } .card { border: none; box-shadow: none; } #view { max-width: none; } }

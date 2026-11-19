@@ -1,0 +1,284 @@
+// Keeping the archive current: which exports are due for a fresh copy, what's been requested and not yet
+// arrived, what the kit can fetch by itself, and the owner's own reminders. scripts/upkeep.js prints and runs it;
+// the viewer's Upkeep page shows it.
+//
+// An *export* is one thing to fetch (a Google Takeout feeds a dozen source plugins). Each has:
+//   every   days between fresh copies (null: a one-off, never due)
+//   by      who fetches it:
+//             'request'  ask the service, wait for the download, unzip it under _raw/
+//             'browser'  taken from a signed-in browser (by hand, or an agent using that browser)
+//             'device'   copied from a phone or another computer
+//             'script'   the kit fetches it: `run` lists the commands, and scripts/upkeep.js --run runs them when due
+//   minutes how long one of its commands may run before it is stopped (30)
+//   watch   files or folders under _raw/ whose newest date says when the export was last fetched
+//   plugins the source plugins that read it; their folders tell which day lines came from it
+// Everything here can be changed per archive in soul-dox.config.js: upkeep.exports.<id> = { every, off, how, … },
+// or a new id with the same fields. What the owner does with a task (requested, snoozed, notes) and their own
+// reminders are kept in meta/upkeep.json in the data repo.
+
+const fs = require('fs');
+const path = require('path');
+const { DATA, MAIN, RAW, INDEX, KIT } = require('./paths');
+const config = require('./config');
+const { sourceKey } = require('./rollup-rules');
+
+const DAY = 864e5;
+const today = () => new Date().toISOString().slice(0, 10);
+const addDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
+const daysBetween = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / DAY);
+
+const node = (script, ...args) => ['node', `scripts/${script}`, ...args];
+const EXPORTS = [
+  // ---- the kit fetches these ----
+  { id: 'viewer', name: 'This viewer', by: 'script', every: 1, plugins: ['viewer'], watch: ['viewer'], run: [node('run-source.js', 'viewer')],
+    how: 'What was read, searched, commented on and answered in the viewer, kept in _raw/viewer/.' },
+  { id: 'claude-code', name: 'Claude Code prompts', by: 'script', every: 7, plugins: ['claude-code'], watch: ['claude-code/prompts.jsonl'], run: [node('parse-claude-code.js')],
+    how: 'Claude Code deletes transcripts after cleanupPeriodDays (30 by default), so this saves what was typed before they go.' },
+  { id: 'photos', name: 'Photos (Immich)', by: 'script', every: 7, plugins: ['photos'], watch: ['immich/photos.jsonl'], run: [node('parse-photos.js')], needs: ['IMMICH_URL', 'IMMICH_API_KEY'], minutes: 90,   // a large library takes a while to list
+    how: 'Reads the library from your Immich server. Upload and caption new photos first.' },
+  { id: 'browser-history', name: 'Browser history', by: 'script', every: 28, plugins: ['browser-history'], watch: ['browser-history'], run: [['powershell', 'scripts/snapshot-browser-history.ps1'], node('run-source.js', 'browser-history')], windows: true,
+    how: 'Copies each browser\'s history database before its ~90 days run out. Close the browsers first for a clean copy.' },
+  { id: 'bluesky', name: 'Bluesky', by: 'script', every: 30, plugins: ['bluesky'], watch: ['bluesky/repo.car'], run: [node('fetch-bluesky.js'), node('parse-bluesky.js')], needsConfig: 'owner.handles.bluesky',
+    how: 'Downloads the account\'s public repository. Needs your handle in soul-dox.config.js (owner.handles.bluesky).' },
+  { id: 'deviantart', name: 'DeviantArt', by: 'script', every: 7, plugins: ['deviantart'], watch: ['deviantart/api'], run: [['powershell', 'scripts/sync-deviantart.ps1']], needs: ['DA_CLIENT_ID', 'DA_CLIENT_SECRET'], windows: true,
+    how: 'New deviations and favorites through the API. When its login needs renewing: node scripts/deviantart-auth.js' },
+  { id: 'steam-api', name: 'Steam friends (Web API)', by: 'script', every: 90, plugins: ['steam'], watch: ['steam/steam-api.json'], run: [node('fetch-steam-api.js'), node('run-source.js', 'steam')], needs: ['STEAM_API_KEY'],
+    how: 'Friends and friends-since dates. Play history and achievements come from the browser (see Steam).' },
+
+  // ---- ask the service ----
+  { id: 'google-takeout', name: 'Google Takeout', by: 'request', every: 90, arrives: 2, url: 'https://takeout.google.com/',
+    plugins: ['gmail', 'google-activity', 'google-calendar', 'google-chat', 'google-drive', 'google-fit', 'google-games', 'google-keep', 'google-maps', 'google-play', 'google-voice', 'youtube', 'chrome'],
+    watch: ['google/extracted/Takeout'], keys: ['google/Mail'], after: [node('parse-gmail.js')],
+    how: 'Select everything, My Activity as HTML. Takeout can also schedule an export every 2 months for a year. Unzip into _raw/google/extracted/.' },
+  { id: 'facebook', name: 'Facebook and Messenger', by: 'request', every: 180, arrives: 2, url: 'https://accountscenter.facebook.com/info_and_permissions/dyi',
+    plugins: ['facebook-activity', 'facebook-comments', 'facebook-posts', 'messenger'], watch: ['facebook/extracted'],
+    how: 'Download your information: JSON, all time, high quality. Unzip into _raw/facebook/extracted/.' },
+  { id: 'messenger-e2ee', name: 'Messenger encrypted chats', by: 'request', every: 180, arrives: 1, plugins: ['messenger-e2ee'], watch: ['facebook-e2ee/extracted'],
+    how: 'Messenger → Privacy & safety → End-to-end encrypted chats → Message storage → Download secure storage data. Unzip into _raw/facebook-e2ee/extracted/.' },
+  { id: 'instagram', name: 'Instagram', by: 'request', every: 180, arrives: 2, url: 'https://accountscenter.instagram.com/info_and_permissions/dyi', plugins: ['instagram'], watch: ['Instagram/extracted'],
+    how: 'Download your information: JSON, all time. Unzip into _raw/Instagram/extracted/.' },
+  { id: 'meta-quest', name: 'Meta Quest', by: 'request', every: 365, arrives: 2, url: 'https://accountscenter.meta.com/info_and_permissions/dyi', plugins: ['meta-quest'], watch: ['meta/extracted'],
+    how: 'Download your information for the Meta account. Unzip into _raw/meta/extracted/.' },
+  { id: 'twitter', name: 'Twitter / X archive', by: 'request', every: 90, arrives: 2, url: 'https://x.com/settings/download_your_data', plugins: ['twitter', 'grok'], watch: ['twitter'],
+    how: 'Each archive goes in its own folder under _raw/twitter/; later ones only add what earlier ones lacked.' },
+  { id: 'discord', name: 'Discord data package', by: 'request', every: 180, arrives: 14, plugins: ['discord', 'discord-games'], watch: ['discord/extracted'], after: [node('parse-discord-games.js')],
+    how: 'User Settings → Data & Privacy → Request all of my data. It can take two weeks. Unzip into _raw/discord/extracted/.' },
+  { id: 'reddit', name: 'Reddit', by: 'request', every: 180, arrives: 7, url: 'https://www.reddit.com/settings/data-request', plugins: ['reddit'], watch: ['reddit'],
+    how: 'One request per account; unzip each into _raw/reddit/<account>/.' },
+  { id: 'tiktok', name: 'TikTok', by: 'request', every: 180, arrives: 3, url: 'https://www.tiktok.com/setting/download-your-data', plugins: ['tiktok'], watch: ['tiktok/extracted'],
+    how: 'Request data as JSON. Unzip into _raw/tiktok/extracted/.' },
+  { id: 'spotify', name: 'Spotify extended streaming history', by: 'request', every: 180, arrives: 30, url: 'https://www.spotify.com/account/privacy/', plugins: ['spotify'], watch: ['Spotify/extracted'],
+    how: 'Tick "Extended streaming history"; it can take 30 days. Unzip into _raw/Spotify/extracted/.' },
+  { id: 'spotify-account', name: 'Spotify account data', by: 'request', every: 180, arrives: 5, url: 'https://www.spotify.com/account/privacy/', plugins: ['spotify-account'], watch: ['Spotify/extracted_2'],
+    how: 'Tick "Account data" (the last year of plays, sooner than the extended history). Unzip into _raw/Spotify/extracted_2/.' },
+  { id: 'netflix', name: 'Netflix', by: 'request', every: 180, arrives: 1, url: 'https://www.netflix.com/account/getmyinfo', plugins: ['netflix'], watch: ['netflix'],
+    how: 'Account → Security → Download your personal information. Unzip into _raw/netflix/.' },
+  { id: 'amazon', name: 'Amazon (orders, Alexa, Kindle)', by: 'request', every: 180, arrives: 5, url: 'https://www.amazon.com/hz/privacy-central/data-requests/preview.html', plugins: ['amazon', 'alexa', 'kindle'], watch: ['amazon/extracted'],
+    how: 'Request your data → All your data. Unzip into _raw/amazon/extracted/.' },
+  { id: 'microsoft', name: 'Microsoft / Xbox activity', by: 'request', every: 180, arrives: 1, url: 'https://account.microsoft.com/privacy/download-data', plugins: ['microsoft'], watch: ['microsoft/extracted'],
+    how: 'Privacy dashboard → Download your data. Unzip into _raw/microsoft/extracted/.' },
+  { id: 'chatgpt', name: 'ChatGPT', by: 'request', every: 60, arrives: 1, url: 'https://chatgpt.com/#settings/DataControls', plugins: ['chatgpt'], watch: ['llm-chats/OpenAI/extracted'],
+    how: 'Settings → Data controls → Export data; the link comes by email. Unzip into _raw/llm-chats/OpenAI/extracted/.' },
+  { id: 'claude', name: 'Claude.ai', by: 'request', every: 60, arrives: 1, url: 'https://claude.ai/settings/data-privacy-controls', plugins: ['claude'], watch: ['llm-chats/Claude/extracted'],
+    how: 'Settings → Privacy → Export data; the link comes by email. Unzip into _raw/llm-chats/Claude/extracted/.' },
+  { id: 'grok-app', name: 'Grok app', by: 'request', every: 180, arrives: 2, plugins: ['grok-app'], watch: ['Grok/extracted'],
+    how: 'Your xAI account page → Download account data. Unzip into _raw/Grok/extracted/.' },
+  { id: 'epic', name: 'Epic Games', by: 'request', every: 365, arrives: 3, url: 'https://www.epicgames.com/account/personal', plugins: ['epic'], watch: ['epic'], after: [node('parse-epic.js')],
+    how: 'Account → General → Account information → Request. Unzip into _raw/epic/.' },
+  { id: 'patreon', name: 'Patreon', by: 'request', every: 365, arrives: 3, plugins: ['patreon'], watch: ['Patreon/extracted'],
+    how: 'Patreon\'s privacy portal → request a copy of your data. Unzip into _raw/Patreon/extracted/.' },
+  { id: 'roam', name: 'Roam Research', by: 'request', every: 180, arrives: 0, plugins: ['roam'], watch: ['Roam Research/extracted'],
+    how: '… menu → Export All → Markdown. Unzip into _raw/Roam Research/extracted/.' },
+  { id: 'telegram', name: 'Telegram', by: 'device', every: 90, plugins: ['telegram'], watch: ['telegram/result.json'],
+    how: 'Telegram Desktop → Settings → Advanced → Export Telegram data (JSON, with media) into _raw/telegram/.' },
+
+  // ---- from a signed-in browser ----
+  { id: 'steam', name: 'Steam (play history, purchases, achievements)', by: 'browser', every: 90, url: 'https://help.steampowered.com/en/accountdata', plugins: ['steam'], watch: ['steam/steam-community.json', 'steam/steam-accountdata.json'],
+    how: 'Steam has no export: its account-data pages, purchase history and community profile are read from a signed-in browser into _raw/steam/.' },
+  { id: 'xbox', name: 'Xbox profile (achievements)', by: 'browser', every: 90, plugins: ['xbox'], watch: ['xbox/xbox-profile.json'], after: [node('fetch-openxbl.js'), node('run-source.js', 'xbox')],
+    how: 'Titles and achievement times are read from xbox.com in a signed-in browser into _raw/xbox/xbox-profile.json.' },
+
+  // ---- from a device ----
+  { id: 'phone', name: 'Phone: texts and calls', by: 'device', every: 90, plugins: ['texts'], watchConfig: (c) => (c.devices.smsExports || []).slice(0, 1).map((x) => `${x.rel}/sms-ie/messages.ndjson`),
+    how: 'SMS Import / Export on the phone, or node scripts/export-android-adb.js over USB, into the newest folder in config.devices.smsExports.' },
+];
+
+// ---- the list for this archive: the kit's, changed and added to by config.upkeep.exports ----
+function exportsList() {
+  const mine = (config.upkeep || {}).exports || {};
+  const out = EXPORTS.map((e) => ({ ...e, ...(mine[e.id] || {}) }));
+  for (const [id, e] of Object.entries(mine)) if (!EXPORTS.some((x) => x.id === id)) out.push({ by: 'request', every: null, plugins: [], watch: [], ...e, id, name: e.name || id });
+  return out;
+}
+
+// ---- what the owner has done: meta/upkeep.json ----
+const STATE = path.join(MAIN, 'meta', 'upkeep.json');
+function loadState() {
+  try { const s = JSON.parse(fs.readFileSync(STATE, 'utf8')); return { exports: s.exports || {}, tasks: s.tasks || [] }; } catch { return { exports: {}, tasks: [] }; }
+}
+function saveState(s) {
+  fs.mkdirSync(path.dirname(STATE), { recursive: true });
+  const tmp = `${STATE}.tmp-${process.pid}`;
+  fs.writeFileSync(tmp, `${JSON.stringify(s, null, 2)}\n`);
+  fs.renameSync(tmp, STATE);
+}
+
+// ---- what the last runs did: .souldox-index/upkeep-runs.json ----
+const RUNS = path.join(INDEX, 'upkeep-runs.json');
+function loadRuns() { try { return JSON.parse(fs.readFileSync(RUNS, 'utf8')); } catch { return { jobs: {}, last: null }; } }
+function saveRuns(r) { fs.mkdirSync(INDEX, { recursive: true }); fs.writeFileSync(RUNS, JSON.stringify(r, null, 2)); }
+
+// The day an export was last fetched: the newest date among its watched files, or a watched folder and what's
+// directly in it. null when none of them is there.
+function fetchedDay(e) {
+  const paths = [...(e.watch || []), ...(e.watchConfig ? e.watchConfig(config) : [])];
+  let newest = 0;
+  for (const rel of paths) {
+    const full = path.join(RAW, rel);
+    let st;
+    try { st = fs.statSync(full); } catch { continue; }
+    newest = Math.max(newest, st.mtimeMs);
+    if (st.isDirectory()) {
+      try { for (const n of fs.readdirSync(full).slice(0, 5000)) { try { newest = Math.max(newest, fs.statSync(path.join(full, n)).mtimeMs); } catch { /* gone */ } } } catch { /* unreadable */ }
+    }
+  }
+  return newest ? new Date(newest).toISOString().slice(0, 10) : null;
+}
+
+// The citation keys (lib/rollup-rules.js) of the day lines an export's plugins write
+let pluginFolders = null;
+function keysOf(e) {
+  if (!pluginFolders) {
+    pluginFolders = new Map();
+    try {
+      const { findPlugins, context } = require('./plugins');
+      const ctx = context();
+      for (const p of findPlugins().values()) pluginFolders.set(p.id, { name: p.name || p.id, folders: [].concat(typeof p.folder === 'function' ? p.folder(ctx) : p.folder || []).filter(Boolean) });
+    } catch { /* a plugin that won't load: no keys */ }
+  }
+  const keys = new Set(e.keys || []);
+  for (const id of e.plugins || []) for (const f of (pluginFolders.get(id) || { folders: [] }).folders) keys.add(sourceKey(`_raw/${String(f).replace(/\\/g, '/')}/`));
+  return keys;
+}
+const pluginName = (id) => { keysOf({}); return (pluginFolders.get(id) || {}).name || id; };
+
+// Every day file read once: citation key -> the last day (not after today) with a line from it
+function throughBySource() {
+  const DAILY = path.join(DATA, 'timeline', 'daily');
+  const out = {}, now = today();
+  for (const f of fs.existsSync(DAILY) ? fs.readdirSync(DAILY) : []) {
+    const day = f.slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}\.md$/.test(f) || day > now) continue;
+    for (const [, tag] of fs.readFileSync(path.join(DAILY, f), 'utf8').matchAll(/\*Source: ([^*]+)\*/g)) { const k = sourceKey(tag); if (!out[k] || out[k] < day) out[k] = day; }
+  }
+  return out;
+}
+
+const env = (() => {
+  let cache = null;
+  return () => {
+    if (cache) return cache;
+    cache = { ...process.env };
+    for (const dir of [MAIN, DATA]) { try { for (const l of fs.readFileSync(path.join(dir, '.env'), 'utf8').split(/\r?\n/)) { const m = l.match(/^\s*([A-Z0-9_]+)\s*=\s*(.+?)\s*$/); if (m && !cache[m[1]]) cache[m[1]] = m[2]; } } catch { /* no .env */ } }
+    return cache;
+  };
+})();
+const configAt = (dotted) => dotted.split('.').reduce((o, k) => (o == null ? o : o[k]), config);
+
+// What a script job still lacks before it can run, or null
+function missing(e) {
+  if (e.windows && process.platform !== 'win32') return 'runs on Windows only';
+  const keys = (e.needs || []).filter((k) => !env()[k]);
+  if (keys.length) return `needs ${keys.join(' and ')} in .env`;
+  if (e.needsConfig && !configAt(e.needsConfig)) return `needs ${e.needsConfig} in soul-dox.config.js`;
+  return null;
+}
+
+// ['node', 'scripts/x.js', '--flag'] as a line to paste in a shell opened in the data repo
+const kitPath = KIT.split(path.sep).join('/');
+const pasteable = ([kind, script, ...rest]) => [kind, /\s/.test(kitPath) ? `"${kitPath}/${script}"` : `${kitPath}/${script}`, ...rest].join(' ');
+
+// -> { today, exports: [...], tasks: [...] }. `through` is a map from throughBySource() (or the viewer's index);
+// without it the "data through" dates are left out.
+function status({ through = null } = {}) {
+  const state = loadState(), runs = loadRuns(), now = today();
+  const exports = exportsList().map((e) => {
+    const mine = state.exports[e.id] || {};
+    const fetched = fetchedDay(e);
+    const keys = [...keysOf(e)];
+    const thru = through ? keys.map((k) => through[k]).filter(Boolean).sort().pop() || null : null;
+    const requested = mine.requested && (!fetched || fetched < mine.requested) ? mine.requested : null;
+    const dueOn = e.every && fetched ? addDays(fetched, e.every) : null;
+    const lastRun = runs.jobs[e.id] || null;
+    const lacks = e.by === 'script' ? missing(e) : null;
+    let st;
+    if (e.off || mine.off) st = 'off';   // e.off: switched off in the config, which only the config can undo
+    else if (lacks) st = 'blocked';
+    else if (e.by === 'script' && lastRun && !lastRun.ok) st = 'failed';
+    else if (mine.snoozed && mine.snoozed > now) st = 'snoozed';
+    else if (requested) st = 'waiting';
+    else if (!fetched) st = e.by === 'script' ? 'due' : 'never';
+    else if (!e.every) st = 'ok';
+    else st = dueOn <= now ? 'due' : 'ok';
+    return {
+      id: e.id, name: e.name, by: e.by, every: e.every || null, status: st, dueOn, fetched, through: thru,
+      requested, waited: requested ? daysBetween(requested, now) : null, arrives: e.arrives ?? null,
+      overdue: st === 'due' && dueOn ? daysBetween(dueOn, now) : null,
+      snoozed: mine.snoozed && mine.snoozed > now ? mine.snoozed : null, note: mine.note || '', offInConfig: Boolean(e.off),
+      how: e.how || '', url: e.url || null, blocked: lacks, sources: (e.plugins || []).map(pluginName),
+      // once it's in _raw/: any step that reads a large export first, then the day lines
+      then: e.by === 'script' ? [] : [...(e.after || []), node('run-source.js', '--all')].map(pasteable),
+      lastRun,
+    };
+  });
+  const tasks = state.tasks.map((t) => ({ ...t, status: t.due && t.due <= now ? 'due' : 'ok', overdue: t.due && t.due <= now ? daysBetween(t.due, now) : null }));
+  return { today: now, exports, tasks, lastRun: runs.last || null };
+}
+
+// What the owner does to an export: requested (the export has been asked for), arrived (it's in _raw/ now),
+// snooze (days), unsnooze, off, on, note (text)
+function act(id, action, { days = 14, note = '' } = {}) {
+  if (!exportsList().some((e) => e.id === id)) throw new Error(`no export "${id}"`);
+  const state = loadState(), mine = (state.exports[id] ||= {}), now = today();
+  if (action === 'requested') { mine.requested = now; delete mine.snoozed; }
+  else if (action === 'arrived') delete mine.requested;
+  else if (action === 'snooze') mine.snoozed = addDays(now, Math.max(1, Math.min(730, Number(days) || 14)));
+  else if (action === 'unsnooze') delete mine.snoozed;
+  else if (action === 'off') mine.off = true;
+  else if (action === 'on') delete mine.off;
+  else if (action === 'note') { if (String(note).trim()) mine.note = String(note).trim().slice(0, 500); else delete mine.note; }
+  else throw new Error(`unknown action "${action}"`);
+  if (!Object.keys(mine).length) delete state.exports[id];
+  saveState(state);
+}
+
+// The owner's own reminders: add { title, every?, due? }, done (a repeating one moves on by `every` days, a single
+// one is removed), edit, remove
+function task(action, { id, title, every, due } = {}) {
+  const state = loadState(), now = today();
+  const clean = (t) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  const days = (n) => (Number(n) > 0 ? Math.min(3650, Math.round(Number(n))) : null);
+  const date = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(d || '') ? d : null);
+  if (action === 'add') {
+    if (!clean(title)) throw new Error('a reminder needs a title');
+    const t = { id: `t${Date.now().toString(36)}`, title: clean(title), every: days(every), due: date(due) || now, created: now };
+    state.tasks.push(t);
+    saveState(state);
+    return t;
+  }
+  const t = state.tasks.find((x) => x.id === id);
+  if (!t) throw new Error(`no reminder "${id}"`);
+  if (action === 'done') {
+    t.done = now;
+    if (t.every) t.due = addDays(now, t.every); else state.tasks = state.tasks.filter((x) => x !== t);
+  } else if (action === 'remove') state.tasks = state.tasks.filter((x) => x !== t);
+  else if (action === 'edit') {
+    if (title !== undefined && clean(title)) t.title = clean(title);
+    if (every !== undefined) t.every = days(every);
+    if (due !== undefined && date(due)) t.due = date(due);
+  } else throw new Error(`unknown action "${action}"`);
+  saveState(state);
+  return t;
+}
+
+module.exports = { exportsList, status, act, task, throughBySource, loadRuns, saveRuns, missing, today, STATE, RUNS, KIT };

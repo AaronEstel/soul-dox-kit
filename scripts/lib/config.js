@@ -55,7 +55,12 @@ const DEFAULTS = {
   calendar: { quietNames: [] },    // calendar names not shown in brackets on calendar lines
   orbit: { ignore: [] },           // contacts that aren't people (a bot, a gate intercom, a shop), left off the Orbit page
   rollup: { firstYear: null },     // rollup-status.js leaves out years before it (stray or misdated day files)
-  viewer: { notNames: [] },        // first names that are also common words or shared by public figures
+  // notNames: first names that are also common words or shared by public figures; user: the owner's login in the
+  // viewer, whose reading and comments become day lines (sources/viewer.js; default: the one matching owner.name)
+  viewer: { notNames: [], user: null },
+  // upkeep.exports changes the kit's list of exports to keep current (scripts/lib/upkeep.js), by id:
+  // { spotify: { every: 365 }, tiktok: { off: true }, bank: { name: 'Bank statements', every: 30, how: '…' } }
+  upkeep: { exports: {} },
   // photos: savedAlbums are Immich albums of saved pictures (art, memes), not camera photos (names or regexes);
   // albumSpans gives a device album's real dates where its name's years are rough: { name: ['YYYY-MM-DD', 'YYYY-MM-DD'] }
   // aiPaths and libraryPaths: where Immich external libraries of generated pictures and of other collections are

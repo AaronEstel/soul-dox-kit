@@ -6,6 +6,7 @@
 //   #/orbit?w=…       who was around, week by week
 //   #/tags            Immich's tags                #/tag?t=<tag>   the photos under one tag (weed out wrong ones)
 //   #/docs  #/doc/<path>                           memory / life / meta documents
+//   #/upkeep          what needs doing to keep the archive current
 'use strict';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -1658,11 +1659,11 @@ function questionCard(q, opts = {}) {
       if (!String(text).trim()) return ta.focus();
       try {
         const r = await post('/api/questions/answer', { id: q.id, answer: text });
-        Object.assign(q, r.question); editing = false; draw(); refreshQuestionCount(); opts.onChange?.(q);
+        Object.assign(q, r.question); editing = false; draw(); refreshQuestionCount(); refreshUpkeepCount(); opts.onChange?.(q);
       } catch (err) { toast(err.message); }
     };
     const setStatus = async (status) => {
-      try { const r = await post('/api/questions/status', { id: q.id, status }); Object.assign(q, r.question); editing = status === 'open'; draw(); refreshQuestionCount(); opts.onChange?.(q); }
+      try { const r = await post('/api/questions/status', { id: q.id, status }); Object.assign(q, r.question); editing = status === 'open'; draw(); refreshQuestionCount(); refreshUpkeepCount(); opts.onChange?.(q); }
       catch (err) { toast(err.message); }
     };
     const next = q.status !== 'open' && opts.next ? opts.next() : null;
@@ -1779,6 +1780,252 @@ async function viewQuestions(params) {
     chips, h('div', { class: 'card' }, list));
 }
 
+// Upkeep ------------------------------------------------------------------------------------------------------
+// What keeps the archive current (the kit's scripts/lib/upkeep.js): exports due for a fresh copy, ones asked for and
+// not yet arrived, what the kit fetches by itself on a schedule, and the owner's own reminders. The page is ordered
+// by who has to act. Every action answers with the whole picture again, so the page and the menu's count redraw
+// from that without asking twice.
+
+const everyText = (n) => (!n ? 'one-off' : n === 1 ? 'every day' : n === 7 ? 'every week' : n === 365 ? 'every year' : `every ${fmtNum(n)} days`);
+const agoText = (n) => (n <= 0 ? 'today' : n === 1 ? 'yesterday' : `${fmtNum(n)} days ago`);
+const listText = (a) => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`);
+const localDay = (iso) => { const d = new Date(iso); return isNaN(d) ? null : `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
+// An ISO time as the reader's own date and clock time
+function whenText(iso) {
+  const d = new Date(iso);
+  return isNaN(d) ? String(iso || '') : `${shortDate(localDay(iso))} at ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+function setUpkeepCount(n) { const a = $('#nav a[data-route="upkeep"]'); if (a) replace(a, 'Upkeep', n ? h('span', { class: 'n' }, n) : null); }
+async function refreshUpkeepCount() { try { setUpkeepCount((await api('/api/upkeep')).count); } catch {} }
+// The clipboard needs HTTPS or localhost; elsewhere the text is selected, ready to copy by hand.
+async function copyText(text, el) {
+  try { await navigator.clipboard.writeText(text); toast('Copied'); }
+  catch {
+    const r = document.createRange(); r.selectNodeContents(el);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    toast('Selected: copy it with Ctrl+C');
+  }
+}
+
+async function viewUpkeep() {
+  setNav('upkeep'); setTitle('Upkeep');
+  let u = await load('/api/upkeep');
+  setUpkeepCount(u.count);
+  const body = h('div', { class: 'upkeep' });
+  const open = { fine: false, off: false };   // the two folded sections stay as the reader left them
+  let next = null;                            // after an export arrives: { name, then, cleared }, shown until dismissed
+  let busy = false;
+  // done(u) runs once the answer is in, before the redraw; it may return a line for the toast.
+  const send = async (path, payload, done) => {
+    if (busy) return;
+    busy = true;
+    try {
+      u = await post(path, payload);
+      setUpkeepCount(u.count);
+      const msg = done?.(u);
+      draw();
+      if (msg) toast(msg);
+    } catch (err) { toast(err.message); }
+    busy = false;
+  };
+  const act = (e, action, done, more) => send('/api/upkeep', { id: e.id, action, ...more }, done);
+  const task = (payload, done) => send('/api/upkeep/task', payload, done);
+  const fresh = (e) => u.exports.find((x) => x.id === e.id) || {};
+
+  const num = (x) => h('span', { class: 'muted', style: 'font-weight:400' }, ` ${fmtNum(x)}`);
+  const mark = (cls, ic, text, title) => h('span', { class: `status ${cls}`, title }, h('span', { class: 'ic', 'aria-hidden': 'true' }, ic), text);
+  const btn = (label, onclick, cls, title) => h('button', { type: 'button', class: cls, title, onclick }, label);
+  const day = (d) => (state.dateSet.has(d) ? h('a', { href: `#/d/${d}` }, shortDate(d)) : shortDate(d));
+  const dots = (parts) => parts.filter(Boolean).flatMap((p, i) => (i ? [' · ', p] : [p]));
+  const fetched = (e) => (e.fetched ? `last fetched ${shortDate(e.fetched)}` : null);
+  const through = (e) => (e.through ? ['timeline has it through ', day(e.through)] : null);
+
+  const requested = (e) => act(e, 'requested', () => `${e.name}: marked as requested`);
+  const snooze = (e) => act(e, 'snooze', () => `Snoozed until ${shortDate(fresh(e).snoozed)}; it's under Up to date`, { days: 14 });
+  const unsnooze = (e) => act(e, 'unsnooze', () => 'Unsnoozed');
+  const untrack = (e) => act(e, 'off', () => `${e.name} is no longer tracked; it's under Not collected`);
+  // "It's here" (or "Done" for something copied by hand): clears the waiting state and says what to run next. Whether
+  // it then counts as up to date is decided by the dates of the files, not by this.
+  const arrived = (e) => act(e, 'arrived', () => {
+    const st = fresh(e).status;
+    next = { name: e.name, then: e.then || [], cleared: st !== 'due' && st !== 'never', show: true };
+  });
+
+  const exportRow = (e, where) => {
+    const row = h('div', { class: 'upk' });
+    let noting = false;
+    const head = (...marks) => h('div', { class: 'upk-head' }, h('b', null, e.name), marks);
+    // data-lp: an export page isn't a shared link, so it gets no link preview
+    const page = () => (e.url ? h('a', { class: 'chip', href: e.url, target: '_blank', rel: 'noopener', dataset: { lp: '1' } }, 'Open export page ↗') : null);
+    const how = (quiet) => (e.how ? h('div', { class: quiet ? 'muted small' : 'upk-how' }, e.how) : null);
+    const note = () => {
+      if (!noting) return e.note ? h('div', { class: 'upk-note' }, e.note) : null;
+      const input = h('input', { type: 'text', value: e.note, maxlength: 500, placeholder: 'A note to yourself about this one', 'aria-label': `Note for ${e.name}` });
+      setTimeout(() => input.focus(), 30);
+      return h('form', { class: 'upk-noteform', onsubmit: (ev) => { ev.preventDefault(); act(e, 'note', () => (input.value.trim() ? 'Note saved' : 'Note cleared'), { note: input.value }); } },
+        input, h('button', { type: 'submit' }, 'Save'), btn('Cancel', () => { noting = false; paint(); }));
+    };
+    const noteBtn = () => (noting ? null : btn(e.note ? 'Edit note' : 'Add a note', () => { noting = true; paint(); }, 'quiet'));
+    const acts = (...items) => (items.some(Boolean) ? h('div', { class: 'upk-acts' }, items) : null);
+    // brief: under a line that already says when it last ran
+    const why = (brief) => (e.status === 'blocked' ? h('div', { class: 'upk-how' }, `Can’t run yet: ${e.blocked}`)
+      : e.status === 'failed' ? h('div', { class: 'upk-how' }, brief ? `Failed${e.lastRun?.summary ? `: ${e.lastRun.summary}` : '.'}` : `The last run${e.lastRun?.at ? ` (${whenText(e.lastRun.at)})` : ''} failed${e.lastRun?.summary ? `: ${e.lastRun.summary}` : '.'}`) : null);
+    const parts = {
+      // waiting on the owner: ask the service for it, or copy it over
+      due: () => [
+        head(mark('todo', '○', e.overdue ? `${plural(e.overdue, 'day')} overdue` : e.overdue === 0 ? 'due today' : 'due')),
+        h('div', { class: 'muted small' }, dots([fetched(e), through(e), e.every ? everyText(e.every) : null])),
+        how(),
+        e.sources.length ? h('div', { class: 'chips' }, e.sources.map((s) => h('span', { class: 'chip small' }, s))) : null,
+        note(),
+        acts(page(),
+          e.by === 'request' ? btn('I’ve requested it', () => requested(e), 'primary') : btn('Done', () => arrived(e), 'primary', 'The new files are in place'),
+          btn('Snooze 2 weeks', () => snooze(e)), noteBtn(), btn('Don’t track', () => untrack(e), 'quiet'))],
+      // a scheduled job that can't run or didn't work. Snoozing wouldn't hide it, so the only way out is to stop tracking it.
+      broken: () => [
+        head(e.status === 'failed' ? mark('failed', '✕', 'failed') : mark('todo', '!', 'can’t run')),
+        why(), how(true),
+        acts(btn('Don’t track', () => untrack(e), 'quiet'))],
+      waiting: () => {
+        const late = e.waited > (e.arrives ?? 14) * 2 + 3;   // well past the usual wait (a month when that isn't known)
+        return [
+          head(late ? mark('stale', '▲', 'worth checking') : mark('waiting', '…', 'waiting')),
+          h('div', { class: 'muted small' }, `requested ${agoText(e.waited)}`, e.arrives ? ` (usually takes about ${plural(e.arrives, 'day')})` : ''),
+          late ? h('div', { class: 'upk-how' }, 'That’s longer than usual. Look for the download link in your mail, or open the export page in case the request lapsed.') : null,
+          how(), note(),
+          acts(page(), btn('It’s here', () => arrived(e), 'primary', 'It’s downloaded and unzipped'), btn('I didn’t request it', () => act(e, 'arrived', () => 'Cleared')), noteBtn())];
+      },
+      // what the kit fetches by itself
+      auto: () => [
+        head(e.status === 'ok' ? mark('current', '✓', 'ok') : e.status === 'failed' ? mark('failed', '✕', 'failed') : e.status === 'blocked' ? mark('todo', '!', 'can’t run')
+          : e.status === 'snoozed' ? mark('sparse', '–', `snoozed until ${shortDate(e.snoozed)}`) : mark('sparse', '○', 'due', 'It runs with the next scheduled run')),
+        h('div', { class: 'muted small' }, dots([everyText(e.every), e.lastRun ? `last run ${whenText(e.lastRun.at)}` : fetched(e) || 'not run yet',
+          e.status === 'due' ? 'due at the next run' : e.status === 'ok' && e.dueOn ? `next due ${shortDate(e.dueOn)}` : null])),
+        e.status === 'blocked' || e.status === 'failed' ? why(true) : e.lastRun?.summary ? h('div', { class: 'muted small' }, e.lastRun.summary) : null,
+        acts(e.status === 'snoozed' ? btn('Unsnooze', () => unsnooze(e)) : null)],
+      fine: () => [
+        head(e.status === 'snoozed' ? mark('sparse', '–', `snoozed until ${shortDate(e.snoozed)}`) : null),
+        h('div', { class: 'muted small' }, dots([e.dueOn ? `${e.dueOn <= u.today ? 'due since' : 'next due'} ${shortDate(e.dueOn)}` : null, fetched(e), through(e), everyText(e.every)])),
+        note(),
+        acts(e.status === 'snoozed' ? btn('Unsnooze', () => unsnooze(e)) : null)],
+      off: () => [
+        head(e.status === 'off' ? mark('sparse', '–', 'not tracked') : mark('sparse', '○', 'never collected')),
+        how(true),
+        e.fetched ? h('div', { class: 'muted small' }, dots([fetched(e), through(e)])) : null,
+        note(),
+        e.status === 'off' ? (e.offInConfig ? h('div', { class: 'muted small' }, 'Switched off in soul-dox.config.js (upkeep.exports).') : acts(btn('Track again', () => act(e, 'on', () => `${e.name} is tracked again`))))
+          : acts(page(), e.by === 'request' ? btn('I’ve requested it', () => requested(e)) : null, btn('Don’t track', () => untrack(e), 'quiet'))],
+    };
+    const paint = () => replace(row, parts[where]());
+    paint();
+    return row;
+  };
+
+  const taskRow = (t, needs) => {
+    let armed = false;
+    const remove = btn('Remove', () => {
+      if (armed) return task({ action: 'remove', id: t.id }, () => 'Reminder removed');
+      armed = true; remove.textContent = 'Really remove?';
+      setTimeout(() => { armed = false; remove.textContent = 'Remove'; }, 4000);
+    }, 'quiet');
+    return h('div', { class: 'upk' },
+      h('div', { class: 'upk-head' }, h('b', null, t.title), t.status === 'due' ? mark('todo', '○', t.overdue ? `${plural(t.overdue, 'day')} overdue` : 'due today') : null),
+      h('div', { class: 'muted small' }, dots([needs ? 'your reminder' : null, t.due ? `due ${shortDate(t.due)}` : null, t.every ? `repeats ${everyText(t.every)}` : 'one time', t.done ? `last done ${shortDate(t.done)}` : null])),
+      h('div', { class: 'upk-acts' },
+        btn('Done', () => task({ action: 'done', id: t.id }, (r) => { const again = r.tasks.find((x) => x.id === t.id); return again ? `Done. Next due ${shortDate(again.due)}` : 'Done'; }), needs ? 'primary' : null),
+        remove));
+  };
+
+  // The add form is made once, so what's typed in it survives a redraw.
+  const title = h('input', { type: 'text', class: 'title', maxlength: 200, placeholder: 'Remind me to…', 'aria-label': 'New reminder' });
+  const every = h('input', { type: 'number', min: 1, max: 3650, inputmode: 'numeric' });
+  const due = h('input', { type: 'date' });
+  const addForm = h('form', { class: 'upk-add', onsubmit: (ev) => {
+    ev.preventDefault();
+    if (!title.value.trim()) return title.focus();
+    task({ action: 'add', title: title.value, every: every.value || undefined, due: due.value || undefined }, () => { title.value = ''; every.value = ''; due.value = ''; return 'Reminder added'; });
+  } }, title, h('label', null, 'Repeat every', every, 'days'), h('label', null, 'Due', due), h('button', { type: 'submit', class: 'primary' }, 'Add reminder'));
+
+  const nextCard = () => {
+    if (!next) return null;
+    const pre = next.then.length ? h('pre', null, next.then.join('\n')) : null;
+    return h('div', { class: 'notable upk-next', tabindex: '-1' }, h('div', null,
+      h('div', null, h('b', null, next.name), next.cleared ? ' is in.' : ' isn’t showing newer files yet, so it’s still listed as due. It clears by itself once they’re in place.',
+        pre ? (next.cleared ? ' To bring it into the timeline, run:' : ' Then run:') : null),
+      pre,
+      h('div', { class: 'upk-acts' }, pre ? btn('Copy', () => copyText(next.then.join('\n'), pre)) : null, btn('Dismiss', () => { next = null; draw(); }))));
+  };
+  // A section that opens and closes in place: a real button inside the heading, the list under it.
+  const fold = (key, label, rows) => {
+    if (!rows.length) return null;
+    const panel = h('div', { class: 'card', id: `upk-${key}`, hidden: !open[key] }, rows);
+    const b = h('button', { type: 'button', class: 'upk-fold', 'aria-expanded': String(open[key]), 'aria-controls': panel.id, onclick: () => {
+      open[key] = !open[key]; b.setAttribute('aria-expanded', String(open[key])); panel.hidden = !open[key];
+    } }, h('span', { class: 'caret', 'aria-hidden': 'true' }, '▶'), label, num(rows.length));
+    return h('div', { class: 'section' }, h('h2', null, b), panel);
+  };
+  const runLine = () => {
+    const r = u.lastRun;
+    if (!r) return h('p', { class: 'muted small upk-lead' }, 'No scheduled run has happened yet. ', h('code', null, 'scripts/install-upkeep.ps1'), ' sets one up.');
+    const jobs = r.jobs || [], bad = jobs.filter((j) => !j.ok), ok = r.ok && !bad.length;
+    const days = localDay(r.at) ? Math.round((parseDate(u.today) - parseDate(localDay(r.at))) / 864e5) : null;
+    return h('p', { class: 'small upk-lead' }, mark(ok ? 'current' : 'failed', ok ? '✓' : '✕', ok ? 'ok' : 'failed'),
+      ` Last scheduled run ${whenText(r.at)}${days === null ? '' : ` (${agoText(days)})`}: `,
+      ok ? (jobs.length ? `${jobs.length === 1 ? 'its one job' : `all ${jobs.length} jobs`} ran.` : 'it ran.')
+        : bad.length ? `${bad.length} of ${plural(jobs.length, 'job')} failed: ${listText(bad.map((j) => j.name || j.id))}.` : 'it failed.');
+  };
+  const agentLine = () => {
+    const months = u.rollups.stale + u.rollups.todo;
+    const items = [
+      u.questions.answered ? h('a', { href: '#/questions?show=answered' }, plural(u.questions.answered, 'answered question')) : null,
+      months ? h('a', { href: '#/sources' }, `${fmtNum(months)} stale or unwritten monthly ${months === 1 ? 'summary' : 'summaries'}`) : null,
+      u.rollups.years ? h('a', { href: '#/sources' }, `${fmtNum(u.rollups.years)} yearly ${u.rollups.years === 1 ? 'summary' : 'summaries'}`) : null,
+    ].filter(Boolean);
+    if (!items.length) return 'Nothing is waiting for an agent.';
+    const one = items.length === 1 && u.questions.answered + months + u.rollups.years === 1;
+    return [items.flatMap((x, i) => (i ? [i === items.length - 1 ? ' and ' : ', ', x] : [x])), one ? ' is' : ' are', ' waiting for an agent.'];
+  };
+
+  const draw = () => {
+    const ex = u.exports;
+    const dueEx = ex.filter((e) => e.status === 'due' && e.by !== 'script').sort((a, b) => (b.overdue ?? -1) - (a.overdue ?? -1));
+    const dueTasks = u.tasks.filter((t) => t.status === 'due').sort((a, b) => (b.overdue || 0) - (a.overdue || 0));
+    const broken = ex.filter((e) => e.status === 'failed' || e.status === 'blocked');
+    const waiting = ex.filter((e) => e.status === 'waiting').sort((a, b) => b.waited - a.waited);
+    const auto = ex.filter((e) => e.by === 'script' && !['off', 'never', 'waiting'].includes(e.status));
+    const when = (e) => e.snoozed || e.dueOn || '9999';
+    const fine = ex.filter((e) => e.by !== 'script' && (e.status === 'ok' || e.status === 'snoozed')).sort((a, b) => when(a).localeCompare(when(b)));
+    const off = ex.filter((e) => e.status === 'never' || e.status === 'off');
+    const needs = dueEx.length + dueTasks.length + broken.length;
+    replace(body,
+      nextCard(),
+      h('div', { class: 'section' }, h('h2', null, 'Needs you', needs ? num(needs) : null),
+        needs ? h('div', { class: 'card' }, dueEx.map((e) => exportRow(e, 'due')), dueTasks.map((t) => taskRow(t, true)), broken.map((e) => exportRow(e, 'broken')))
+          : h('div', { class: 'card empty' }, u.questions.open ? ['No exports or reminders need you right now, but ', h('a', { href: '#/questions' }, plural(u.questions.open, 'open question')), u.questions.open === 1 ? ' does.' : ' do.'] : 'Nothing needs you right now.')),
+      waiting.length ? h('div', { class: 'section' }, h('h2', null, 'Waiting to arrive', num(waiting.length)), h('div', { class: 'card' }, waiting.map((e) => exportRow(e, 'waiting')))) : null,
+      h('div', { class: 'section' }, h('h2', null, 'Questions and comments'),
+        h('div', { class: 'card' },
+          h('div', { class: 'chips' },
+            h('a', { class: 'chip', href: '#/questions' }, 'Open questions', h('span', { class: 'n' }, fmtNum(u.questions.open))),
+            h('a', { class: 'chip', href: '#/comments' }, 'Open comments', h('span', { class: 'n' }, fmtNum(u.comments.open)))),
+          h('p', { class: 'muted small upk-agent' }, agentLine()))),
+      h('div', { class: 'section' }, h('h2', null, 'Runs by itself', auto.length ? num(auto.length) : null), runLine(),
+        auto.length ? h('div', { class: 'card' }, auto.map((e) => exportRow(e, 'auto'))) : null),
+      h('div', { class: 'section' }, h('h2', null, 'Reminders', u.tasks.length ? num(u.tasks.length) : null),
+        h('div', { class: 'card' },
+          u.tasks.length ? [...u.tasks].sort((a, b) => String(a.due).localeCompare(String(b.due))).map((t) => taskRow(t, false))
+            : h('div', { class: 'muted small' }, 'No reminders yet. Add anything you want to be nudged about: a backup to check, an export this page doesn’t know about.'),
+          addForm)),
+      fold('fine', 'Up to date', fine.map((e) => exportRow(e, 'fine'))),
+      fold('off', 'Not collected', off.map((e) => exportRow(e, 'off'))));
+    if (next?.show) { next.show = false; const el = $('.upk-next', body); el.scrollIntoView({ block: 'center' }); el.focus({ preventScroll: true }); }
+  };
+  draw();
+  setView(
+    h('div', { class: 'pnav' }, h('h1', null, 'Upkeep', h('span', { class: 'sub' }, 'keeping the archive current · what’s waiting on you, and what runs by itself'))),
+    body);
+}
+
 // Login -----------------------------------------------------------------------------------------------------
 
 function showLogin() {
@@ -1832,6 +2079,7 @@ async function router() {
     if (a === 'new') return await viewNew();
     if (a === 'comments') return await viewComments(params);
     if (a === 'questions') return await viewQuestions(params);
+    if (a === 'upkeep') return await viewUpkeep();
     setView(h('div', { class: 'card empty' }, h('h2', null, 'No such page'), h('p', null, h('a', { href: '#/' }, 'Back to the timeline'))));
   } catch (e) {
     if (e.message === 'locked' || e.message === 'stale') return;
@@ -1885,6 +2133,7 @@ async function init() {
     if (me.locked) replace($('#who'), h('button', { type: 'button', title: 'Sign out', onclick: async () => { await post('/api/logout'); location.reload(); } }, me.user, ' ·  sign out'));
     await loadOverview();
     refreshCommentCount(); refreshQuestionCount();
+    if (!location.hash.startsWith('#/upkeep')) refreshUpkeepCount();   // that page sets the count from its own data
     await router();
   } catch (e) {
     if (e.message !== 'locked') setView(h('div', { class: 'empty' }, `Could not load the archive: ${e.message}`));

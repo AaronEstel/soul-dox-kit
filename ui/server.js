@@ -17,6 +17,7 @@ const { execFileSync } = require('child_process');
 require('../scripts/lib/plugins').withPluginFlags();   // plugins that read SQLite need node's flag for it
 const { createStore, diffLines, pathToId } = require('./index');
 const questions = require('../scripts/lib/questions');
+const upkeep = require('../scripts/lib/upkeep');
 const state = require('./state');
 const { createSources } = require('./sources');
 const { createMeaning } = require('./meaning');
@@ -173,11 +174,13 @@ async function api(req, res, url) {
     if (p === '/api/photos/addtag') {
       const { tag, ids } = await readJson(req);
       if (typeof tag !== 'string' || !tag.trim() || !Array.isArray(ids) || ids.length > 2000) throw httpError(400, 'Give a tag and up to 2000 photo ids');
+      state.logActivity(RAW, user, { kind: 'tag', tag: tag.trim(), n: ids.length });
       return send(res, 200, await addTag(tag.trim(), ids.map(String)));
     }
     if (p === '/api/photos/untag') {
       const { tag, ids } = await readJson(req);
       if (typeof tag !== 'string' || !Array.isArray(ids) || ids.length > 2000) throw httpError(400, 'Give a tag and up to 2000 photo ids');
+      state.logActivity(RAW, user, { kind: 'untag', tag, n: ids.length });
       return send(res, 200, await untag(tag, ids.map(String), user));
     }
     if (p === '/api/reindex') { const S = store.reindex(); return send(res, 200, { ok: true, days: S.dates.length, buildMs: S.buildMs }); }
@@ -185,6 +188,7 @@ async function api(req, res, url) {
       const { id } = await readJson(req);
       const page = typeof id === 'string' ? store.page(id) : null;
       if (!page) throw httpError(404, 'No such page');
+      state.logActivity(RAW, user, { kind: 'read', page: id });
       return send(res, 200, { ok: true, id, read: state.markRead(user, page) });
     }
     if (p === '/api/read-all') return send(res, 200, { ok: true, marked: state.markAllRead(user, store.pages()) });
@@ -203,6 +207,7 @@ async function api(req, res, url) {
       if (!page) throw httpError(404, 'No such page');
       if (typeof text !== 'string' || !text.trim()) throw httpError(400, 'Empty comment');
       if (text.length > 20000) throw httpError(413, 'Comment too long');
+      state.logActivity(RAW, user, { kind: 'comment', page: id, text: text.trim().slice(0, 300) });
       return send(res, 200, { ok: true, comment: state.addComment(ROOT, { user, pageInfo: page, text }) });
     }
     if (p === '/api/questions/answer') {
@@ -211,6 +216,7 @@ async function api(req, res, url) {
       if (answer.length > 20000) throw httpError(413, 'Answer too long');
       const q = questions.answer(ROOT, String(id), user, answer);
       if (!q) throw httpError(404, 'No such question');
+      state.logActivity(RAW, user, { kind: 'answer', page: withPage(q).page || null });
       return send(res, 200, { ok: true, question: withPage(q) });
     }
     if (p === '/api/questions/status') {
@@ -219,6 +225,17 @@ async function api(req, res, url) {
       const q = questions.setStatus(ROOT, String(id), status, status === 'dropped' ? 'dropped from the viewer' : null, user);
       if (!q) throw httpError(404, 'No such question');
       return send(res, 200, { ok: true, question: withPage(q) });
+    }
+    if (p === '/api/upkeep') {
+      const { id, action, days, note } = await readJson(req);
+      try { upkeep.act(String(id), String(action), { days, note }); } catch (e) { throw httpError(400, e.message); }
+      if (['requested', 'arrived', 'off'].includes(action)) state.logActivity(RAW, user, { kind: 'upkeep', id: String(id), action });
+      return send(res, 200, upkeepPage());
+    }
+    if (p === '/api/upkeep/task') {
+      const { action, ...rest } = await readJson(req);
+      try { upkeep.task(String(action), rest); } catch (e) { throw httpError(400, e.message); }
+      return send(res, 200, upkeepPage());
     }
     if (p === '/api/comments/status') {
       const { id, status, reply } = await readJson(req);
@@ -286,6 +303,7 @@ async function api(req, res, url) {
   }
   if (p === '/api/source/status') return send(res, 200, { raw: RAW, exists: fs.existsSync(RAW), mbox: sources.status() });
   if (p === '/api/comments') return send(res, 200, { comments: state.listComments(ROOT, { page: q.get('page') || null }), file: state.COMMENTS_REL });
+  if (p === '/api/upkeep') return send(res, 200, upkeepPage());
   if (p === '/api/questions') {
     const page = q.get('page') || null;
     const all = questions.load(ROOT).map(withPage).filter((x) => !page || x.page === page);
@@ -296,12 +314,14 @@ async function api(req, res, url) {
     const kinds = (q.get('in') || '').split(',').filter(Boolean);
     const limit = Math.min(500, Math.max(1, Number(q.get('limit')) || 100));
     const offset = Math.max(0, Number(q.get('offset')) || 0);
+    state.logActivity(RAW, user, { kind: 'search', q: q.get('q') || '' });
     return send(res, 200, store.search(q.get('q') || '', { kinds, limit, offset, from: q.get('from') || null, to: q.get('to') || null }));
   }
   if (p === '/api/meaning') {
     const kinds = (q.get('in') || '').split(',').filter(Boolean);
     const limit = Math.min(60, Math.max(1, Number(q.get('limit')) || 30));
     const date = (v) => (/^\d{4}(-\d{2}(-\d{2})?)?$/.test(v || '') ? v : null);
+    state.logActivity(RAW, user, { kind: 'search', q: q.get('q') || '', by: 'meaning' });
     return send(res, 200, await meaning.search((q.get('q') || '').slice(0, 500), { kinds, limit, from: date(q.get('from')), to: date(q.get('to')) }));
   }
   throw httpError(404, 'Not found');
@@ -339,6 +359,29 @@ async function photosOfDay(date) {
   photoCache.set(date, { at: Date.now(), data });
   return data;
 }
+// Everything waiting on someone: exports due for a fresh copy and the owner's reminders (scripts/lib/upkeep.js),
+// questions and comments still open, and summaries an agent has yet to write or revise.
+function upkeepPage() {
+  const st = upkeep.status({ through: store.sourceThrough() });
+  const qs = questions.load(ROOT);
+  const months = store.status().flatMap((y) => y.months);
+  const years = store.status();
+  const mine = {
+    due: st.exports.filter((x) => x.status === 'due' && x.by !== 'script').length + st.tasks.filter((t) => t.status === 'due').length,
+    failed: st.exports.filter((x) => x.status === 'failed' || x.status === 'blocked').length,
+    questions: qs.filter((x) => x.status === 'open').length,
+  };
+  return {
+    ...st,
+    // what the badge in the menu counts: things only the owner can do
+    count: mine.due + mine.failed + mine.questions,
+    mine,
+    questions: { open: mine.questions, answered: qs.filter((x) => x.status === 'answered').length },
+    comments: { open: state.listComments(ROOT).filter((c) => c.status === 'open').length },
+    rollups: { stale: months.filter((m) => m.state === 'stale').length, todo: months.filter((m) => m.state === 'todo').length, years: years.filter((y) => y.state === 'stale' || y.state === 'ready').length },
+  };
+}
+
 const immichWeb = () => (process.env.IMMICH_WEB_URL || IMMICH().url).replace(/\/$/, '');
 const AI_TAG = /^(AI|generated-image|generated-video|dalle|Gemini\/generated)$/;
 function assetKind(a, tags) {
@@ -566,6 +609,9 @@ const server = http.createServer(async (req, res) => {
     send(res, e.status || 500, { error: e.status ? e.message : 'Something went wrong on the server; see its log.' });
   }
 });
+
+// the activity log (sources/viewer.js reads it) starts with the reads, comments and answers already on record
+try { const n = state.backfillActivity(RAW, ROOT); if (n) log(`activity log started with ${n} earlier reads, comments and answers`); } catch (e) { log(`activity log: ${e.message}`); }
 
 function listen(bind) {
   server.once('error', (e) => {

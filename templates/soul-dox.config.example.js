@@ -116,6 +116,16 @@ module.exports = {
     deviantart: false,                           // true: the viewer offers "Post to DA" (immich_deviantart.py)
   },
   rollup: { firstYear: 2004 },                   // rollup-status.js leaves out earlier years (stray or misdated day files)
-  viewer: { notNames: ['Eve', 'Grace'] },       // first names that are also words or public figures' names
+  viewer: {
+    notNames: ['Eve', 'Grace'],                  // first names that are also words or public figures' names
+    user: 'jane',                                // your login in the viewer: your reading and comments there become day lines
+  },
+  upkeep: {                                      // the exports to keep current (scripts/upkeep.js, the viewer's Upkeep page)
+    exports: {
+      spotify: { every: 365 },                   // change how often one is due (days)
+      tiktok: { off: true },                     // or stop tracking it
+      bank: { name: 'Bank statements', every: 30, by: 'request', how: 'Download last month\'s PDF into _raw/bank/', watch: ['bank'] },   // or add your own
+    },
+  },
   captionHost: 'localhost',                    // where scripts/caption_service.py runs
 };

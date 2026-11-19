@@ -77,6 +77,20 @@ than rewritten. `rollup-status.js --stamp YYYY-MM` refreshes a stamp after the s
   `read_archive` limited to `.md` files under `timeline/`, `people/`, `memory/` and `life/`). The server loads the
   model and index on the first search and reloads the index after a rebuild.
 
+## Upkeep
+
+`scripts/lib/upkeep.js` lists the *exports* (one Takeout feeds a dozen plugins): how often each is due, who fetches
+it (`request`, `browser`, `device`, or `script` for what the kit fetches itself), and which files under `_raw/`
+show when it was last fetched. An export's state is worked out, not stored: due when its newest file is older
+than its interval, waiting when the owner marked it requested and nothing newer has arrived. Only what the owner
+decides (requested, snoozed, off, notes, their own reminders) is kept, in `meta/upkeep.json`. `scripts/upkeep.js
+--run` runs the `script` jobs that are due, then `run-source.js --all` and, if the timeline changed, the masking
+scripts, `fetch-links.js` and `build-index.js`; each job's result goes to `.souldox-index/upkeep-runs.json` for
+the viewer's Upkeep page. `config.upkeep.exports` changes intervals, turns exports off and adds new ones.
+
+The viewer logs what's done in it to `_raw/viewer/activity.jsonl` (`ui/state.js`), and `sources/viewer.js` turns
+the owner's part of that into a day line like any other source.
+
 ## The agent's job
 
 The agent instructions live in the data repo (from `templates/data-repo/`): `CLAUDE.md` for the archive's rules,
