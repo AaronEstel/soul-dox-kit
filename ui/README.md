@@ -19,14 +19,16 @@ Then open <http://localhost:7778>. It indexes the markdown files at startup (a f
 | **Timeline** (`#/`) | The whole record as a year × month grid colored by how much was recorded, with a dot on months that have been rolled up. Stat tiles, "on this day", most-mentioned people, where the data comes from. |
 | **Year** (`#/y/2019`) | A day-by-day heatmap for the year (color by all events, or by one source), month chips with summary status, the yearly summary with every date and dossier name linked, notable days collected from the monthlies, people and sources for the year. |
 | **Month** (`#/m/2019-06`) | A calendar colored by events per day, ★ on the notable days named in the monthly summary, the summary itself, people and sources for the month. |
-| **Day** (`#/d/2019-06-09`) | Events grouped by source with a consistent color per source. Hide noisy sources (Gmail, Spotify…) with the chips; the choice sticks across days. Toggle source-file citations and the raw markdown. Shows the monthly summary's note for that day, the people named, and the same date in other years. `←` `→` move between recorded days. |
+| **Day** (`#/d/2019-06-09`) | Events grouped by source with a consistent color per source. Hide noisy sources (Gmail, Spotify…) with the chips; the choice sticks across days. **citations** shows the file each event cites and **markdown** the day file as written. Beside the events: the people named and the same date in other years; above them, the monthly summary's note for that day. `←` `→` step through the reading order. |
 | **People** (`#/people`) | Every dossier with mention counts, first and last mention, and a per-year sparkline. Mentions are counted by matching the dossier's name, unique first name, nicknames and handles from `meta/aliases.json` against the daily entries. |
 | **Person** (`#/p/jane-doe`) | The dossier, mentions per month, related dossiers, and every day that names them with a one-line preview. |
 | **Orbit** (`#/orbit`) | Who was around, week by week: the owner at the center and everyone they talked with in the chosen 4 weeks, 3 months or year placed closer the more they talked, colored by the channel they mostly used. Scrub or play through the years; below, the 40 most-talked-to people as lanes of months (click one to move the dial there). Built by `scripts/orbit.js` from the full text of texts, calls, DMs, group chats and replies (a few minutes; `--rescore` re-applies `meta/aliases.json` and `orbit.ignore` in seconds); run it again after adding a source. |
-| **Tags** (`#/tags`, `#/tag?t=…`) | Immich's tags with how many photos carry each, grouped (general, characters, AI, ratings, from/source). A tag's page shows its photos to weed out the tagger's mistakes: tap to select (shift-click for a run), ⤢ to look closer, then take the tag off them all. Removals are written into each photo's `souldox` record, so `immich_enrich.py` never puts them back, and logged to `<index>/tag-removals.jsonl`. Needs `IMMICH_URL` and `IMMICH_API_KEY` in the archive's `.env`, as does the Day page's Photos card. |
+| **Tags** (`#/tags`, `#/tag?t=…`) | In the menu only when Immich is set up. Immich's tags with how many photos carry each, grouped (general, characters, AI, ratings, from/source). A tag's page shows its photos to weed out the tagger's mistakes: tap to select (shift-click for a run), ⤢ to look closer, then take the tag off them all. Removals are written into each photo's `souldox` record, so `immich_enrich.py` never puts them back, and logged to `<index>/tag-removals.jsonl`. Needs `IMMICH_URL` and `IMMICH_API_KEY` in the archive's `.env`, as does the Day page's Photos card. |
 | **Sources** (`#/sources`) | Events by source per year or per month (the eight largest sources keep fixed colors everywhere; the rest fold into Other), a table view, and the rollup status of every month and year using the same staleness rules as `scripts/rollup-status.js`. |
 | **Questions** (`#/questions`) | What agents weren't sure of, to answer here or on the page each is about. See [Questions](#questions). |
 | **Search** | Two modes, switched on the results page and remembered per browser. *Exact words*: full text across days, summaries, dossiers and docs; several words must all appear; quote a phrase for an exact match; a histogram shows which years the matching days fall in. *By meaning*: the kit's search index (`scripts/build-index.js`), which finds passages that say the same thing in other words, ranks names and rare words too, and with `--messages` covers the full text of conversations and posts; filter by kind and date range; each passage links to its day, summary, dossier or doc. The index and model load on the first search (a few seconds, about 500 MB of memory). `/` focuses the search box. |
+
+Back and forward return to where you were on a page; a link opens the next page at its top. The theme button in the header cycles auto (follows the system), dark and light, remembered per browser; `/?theme=dark#/…` sets it from the address.
 | **Docs** | `memory/`, `life/`, `meta/` and the README, with cross-links resolved. |
 
 Markdown links in the archive (`people/x.md`, `timeline/daily/…`) are rewritten into app links, and dates and dossier names in any rendered text become links.
@@ -94,6 +96,10 @@ Every event on a day page has a small **raw** button that opens the records behi
 
 Citations with masked digits or renamed calendars are resolved back to the real file. The raw folder defaults to `_raw/` beside the archive; `SOULDOX_RAW` points elsewhere (a worktree checkout has no raw folder of its own). Raw sources are the unmasked originals, visible to every signed-in user.
 
+## What the page will and won't run
+
+The archive is mostly other people's words (messages, mail subjects, posts), and markdown lets raw HTML through. The app cleans everything it renders from the archive down to ordinary formatting (no scripts, event handlers, frames, forms or `javascript:` links), and the server sends a content security policy that only lets the app's own script files run. Browsers may still note a blocked inline handler in the console when such text is parsed; nothing ran.
+
 ## Comments
 
 Every day, month, year, person and doc page has a comments box for corrections or context. Comments are appended to `meta/comments.md` in the archive as plain markdown, so agents can read them in the main checkout: one `## ` heading per comment naming the time, the reader and the page, a `Status: open` line, and the text. `CLAUDE.md` tells agents to check for open comments before working on a page, then change the status to `resolved` and add a `Reply:` line. **Comments** (`#/comments`) in the nav lists them all, filtered by status, and readers can resolve or reopen from there too.
@@ -109,7 +115,7 @@ Agents that aren't sure of something while working on the archive (a caption or 
 | Variable | Default | Meaning |
 |---|---|---|
 | `SOULDOX_PORT` | `7778` | Port to listen on |
-| `SOULDOX_BIND` | `0.0.0.0` | Interface to bind; `127.0.0.1` for local only |
+| `SOULDOX_BIND` | every interface (`::`, falling back to `0.0.0.0`) | Interface to bind; `127.0.0.1` for local only |
 | `SOULDOX_ROOT` | the data repo | Archive folder to read (so the viewer can point at a different checkout or worktree); the data repo is the folder with `soul-dox.config.js` at or above the current one, else `SOULDOX_DATA` |
 | `SOULDOX_USERS` | none | `name:passcode,name:passcode` — require sign-in |
 | `SOULDOX_PASSCODE` | none | Single passcode for one user called `me` (ignored when `SOULDOX_USERS` is set) |
@@ -123,8 +129,11 @@ All of these can also go in `.env` at the data repo's root.
 
 ## Files
 
-- `server.js` — HTTP server, host allowlist, passcode, static files, JSON API
-- `index.js` — reads and parses the archive, watches for changes, answers queries
+- `server.js` — HTTP server, host allowlist, passcode, static files, JSON API, the Immich calls behind the photo and tag pages
+- `index.js` — reads and parses the archive, watches for changes, answers queries. Parsed days, summaries, dossiers and docs are kept by file size and modified time, and each day's name matches until the names change, so a rebuild after one file changes takes well under a second
+- `sources.js` — the raw records behind an event: source plugins first, then the built-in readers
+- `meaning.js` — search by meaning, over the kit's search index
 - `state.js` — per-user reading state in `data/`, and comments in `meta/comments.md`; answers to questions go through `../scripts/lib/questions.js` into `meta/questions.md`
-- `public/` — the single-page app (`app.js`, `style.css`, `index.html`) and the vendored `marked` markdown renderer
+- `public/` — the single-page app (`app.js`, `style.css`, `index.html`), `theme.js` (sets the theme before the first paint), the service worker, and the vendored `marked` markdown renderer
+- `tools/screenshot.js` — a page at any width and theme through headless Chrome, for checking layout; `tools/check-sources.js` — tries the raw view of a sample of events per source
 - `tools/check-index.js` — builds the index from the command line and prints what it found (useful after changing the parser)

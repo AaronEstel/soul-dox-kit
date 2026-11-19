@@ -1,7 +1,7 @@
 // Service worker: makes the app installable and lets the shell open when the PC is unreachable.
 // Network-first for the page and assets (so updates show up immediately); the API is never cached.
-const CACHE = 'souldox-shell-v1';
-const SHELL = ['/', '/style.css', '/app.js', '/vendor/marked.min.js', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
+const CACHE = 'souldox-shell-v2';
+const SHELL = ['/', '/style.css', '/theme.js', '/app.js', '/vendor/marked.min.js', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

@@ -15,9 +15,11 @@
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-title" content="Soul Dox">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<script src="/theme.js"></script>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+<a class="skip" href="#view">Skip to the page</a>
 <header id="top">
   <a class="brand" href="#/" aria-label="Soul Dox home">
     <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 6v6l4 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
@@ -40,11 +42,11 @@
   <span id="who"></span>
   <button id="theme" type="button" title="Theme: auto" aria-label="Toggle theme">◐</button>
 </header>
-<main id="view" aria-live="polite"></main>
+<main id="view" tabindex="-1"></main>
 <div id="tip" role="tooltip" hidden></div>
 <div id="drawer-backdrop" hidden></div>
-<aside id="drawer" role="dialog" aria-label="Raw source" hidden></aside>
-<div id="toast" hidden></div>
+<aside id="drawer" role="dialog" aria-modal="true" aria-label="Details" hidden></aside>
+<div id="toast" role="status" aria-live="polite" hidden></div>
 <script src="/vendor/marked.min.js"></script>
 <script src="/app.js"></script>
 </body>

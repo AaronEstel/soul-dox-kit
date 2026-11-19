@@ -21,6 +21,7 @@ const state = require('./state');
 const { createSources } = require('./sources');
 const { createMeaning } = require('./meaning');
 const { DATA } = require('../scripts/lib/paths');
+const config = require('../scripts/lib/config');
 
 const ROOT = path.resolve(process.env.SOULDOX_ROOT || DATA);
 loadDotEnv(path.join(ROOT, '.env'));
@@ -30,13 +31,13 @@ const PORT = Number(process.env.SOULDOX_PORT) || 7778;
 // '::' answers on both IPv6 and IPv4 ("localhost" resolves to ::1 first in browsers and curl,
 // and a v4-only bind costs a 200 ms timeout per request). Falls back to v4 if v6 is off.
 const BIND = process.env.SOULDOX_BIND || '::';
+const OPEN_USER = 'me'; // the implicit user when no passcodes are configured, and the one SOULDOX_PASSCODE defines
 const USERS = parseUsers();
 const LOCKED = USERS.size > 0;
 const EXTRA_HOSTS = (process.env.SOULDOX_HOSTS || '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
 const PUBLIC = path.join(__dirname, 'public');
 const COOKIE = 'souldox';
 const COOKIE_DAYS = 30;
-const OPEN_USER = 'me'; // the implicit user when no passcodes are configured
 
 const log = (msg) => console.log(`${new Date().toISOString().slice(0, 19).replace('T', ' ')} ${msg}`);
 
@@ -98,6 +99,7 @@ function currentUser(req) {
 }
 function tooManyAttempts(ip) {
   const now = Date.now();
+  if (loginAttempts.size > 500) for (const [k, v] of loginAttempts) if (now - v.at > 60_000) loginAttempts.delete(k);
   const e = loginAttempts.get(ip) || { n: 0, at: now };
   if (now - e.at > 60_000) { e.n = 0; e.at = now; }
   e.n++;
@@ -112,15 +114,16 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 
 function httpError(status, message) { const e = new Error(message); e.status = status; return e; }
 function send(res, status, body, headers = {}) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers });
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers });
   res.end(JSON.stringify(body));
 }
 function readJson(req) {
   return new Promise((resolve, reject) => {
     if (!(req.headers['content-type'] || '').startsWith('application/json')) return reject(httpError(415, 'Expected JSON'));
-    let data = '';
-    req.on('data', (c) => { data += c; if (data.length > 2e5) req.destroy(); });
-    req.on('end', () => { try { resolve(JSON.parse(data || '{}')); } catch { reject(httpError(400, 'Bad JSON')); } });
+    let data = '', over = false;
+    req.on('data', (c) => { if (over) return; data += c; if (data.length > 2e5) { over = true; data = ''; reject(httpError(413, 'Request too large')); } });
+    req.on('end', () => { if (over) return; try { resolve(JSON.parse(data || '{}')); } catch { reject(httpError(400, 'Bad JSON')); } });
+    req.on('error', () => reject(httpError(400, 'Request failed')));
   });
 }
 
@@ -157,7 +160,7 @@ async function api(req, res, url) {
     return send(res, 200, { ok: true }, { 'Set-Cookie': `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0` });
   }
   const user = currentUser(req);
-  if (p === '/api/me') return send(res, 200, { locked: LOCKED, unlocked: Boolean(user), user, users: LOCKED ? [...USERS.keys()] : [], host: HOSTNAME });
+  if (p === '/api/me') return send(res, 200, { locked: LOCKED, unlocked: Boolean(user), user, users: LOCKED ? [...USERS.keys()] : [], host: HOSTNAME, photos: Boolean(user && IMMICH().url && IMMICH().key), deviantart: Boolean(user && config.photos.deviantart) });
   if (!user) throw httpError(401, 'locked');
   const reads = state.loadReads(user);
 
@@ -340,7 +343,9 @@ const immichWeb = () => (process.env.IMMICH_WEB_URL || IMMICH().url).replace(/\/
 const AI_TAG = /^(AI|generated-image|generated-video|dalle|Gemini\/generated)$/;
 function assetKind(a, tags) {
   const p = a.originalPath || '';
-  return tags.some((t) => AI_TAG.test(t)) || p.startsWith('/mnt/outputs/') ? 'ai' : p.startsWith('/mnt/') ? 'library' : 'photo';
+  // external libraries are told by where they're mounted (config.photos.aiPaths, libraryPaths)
+  const under = (list) => (list || []).some((prefix) => p.startsWith(prefix));
+  return tags.some((t) => AI_TAG.test(t)) || under(config.photos.aiPaths) ? 'ai' : under(config.photos.libraryPaths) ? 'library' : 'photo';
 }
 const brief = (a) => ({ id: a.id, type: a.type, date: (a.localDateTime || '').slice(0, 10), time: (a.localDateTime || '').slice(11, 16), name: a.originalFileName,
   duration: a.type === 'VIDEO' && a.duration ? clock(a.duration) : null });
@@ -528,6 +533,11 @@ function gitVersionBefore(rel, isoTime) {
   } catch { return null; }
 }
 
+const SECURITY_HEADERS = {
+  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+};
 function serveStatic(res, pathname) {
   const file = path.normalize(path.join(PUBLIC, pathname === '/' ? 'index.html' : pathname));
   if (!file.startsWith(PUBLIC + path.sep)) { res.writeHead(403); return res.end(); }
@@ -537,21 +547,23 @@ function serveStatic(res, pathname) {
       if (!path.extname(pathname)) return serveStatic(res, '/');
       res.writeHead(404); return res.end('Not found');
     }
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache', ...SECURITY_HEADERS });
     res.end(buf);
   });
 }
 
 const server = http.createServer(async (req, res) => {
   if (!hostAllowed(req.headers.host)) { res.writeHead(403); return res.end('Forbidden host'); }
-  const url = new URL(req.url, 'http://localhost');
+  let url;
+  try { url = new URL(req.url, 'http://localhost'); } catch { res.writeHead(400); return res.end('Bad request'); }
   try {
     if (url.pathname.startsWith('/api/')) return await api(req, res, url);
     if (req.method !== 'GET' && req.method !== 'HEAD') throw httpError(405, 'Method not allowed');
     serveStatic(res, url.pathname);
   } catch (e) {
     if (!e.status) log(`error ${req.method} ${url.pathname}: ${e.stack || e.message}`);
-    send(res, e.status || 500, { error: e.message });
+    if (res.headersSent) return res.destroy();
+    send(res, e.status || 500, { error: e.status ? e.message : 'Something went wrong on the server; see its log.' });
   }
 });
 

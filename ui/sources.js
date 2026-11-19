@@ -219,11 +219,16 @@ function filesSig(RAW, files) {
   return files.map((f) => { try { const st = fs.statSync(path.join(RAW, f.replace(/^_raw\//, ''))); return `${st.size}:${st.mtimeMs}`; } catch { return '-'; } }).join('|');
 }
 // rel: the cited file under _raw/; plugins that name their folder are read only for files inside it
+// One click on "raw" asks twice (which adapter, then its records), and each ask used to load the plugins, re-read
+// meta/aliases.json and stat every file a plugin cites. For a few seconds the last answer stands.
+const FRESH_MS = 5000;
+let loaded = { at: 0, plugins: null, ctx: null };
 function loadedPlugins(rel) {
   const out = [];
-  let plugins;
-  try { plugins = findPlugins(); } catch { return out; }
-  const ctx = pluginContext();
+  if (Date.now() - loaded.at > FRESH_MS) {
+    try { loaded = { at: Date.now(), plugins: findPlugins(), ctx: pluginContext() }; } catch { return out; }
+  }
+  const { plugins, ctx } = loaded;
   for (const p of plugins.values()) {
     if (p.viewer === false) continue;   // the viewer has a better reader of its own (Gmail's mbox)
     // folder: a path under _raw/, a list of them, or a function of ctx giving them (folders set in the config)
@@ -231,11 +236,14 @@ function loadedPlugins(rel) {
     if (folders.length && rel && !folders.some((f) => rel.startsWith(`${f.replace(/\/$/, '')}/`))) continue;
     if (p.detect && !p.detect(ctx)) continue;
     let hit = pluginRecords.get(p.id);
-    if (!hit || hit.sig !== filesSig(ctx.RAW, hit.files)) {
+    if (hit && Date.now() - hit.checked > FRESH_MS) {
+      if (hit.sig === filesSig(ctx.RAW, hit.files)) hit.checked = Date.now(); else hit = null;   // a cited file changed: read again
+    }
+    if (!hit) {
       try {
         const records = readRecords(p, ctx);
         const files = [...new Set(records.flatMap((r) => [r.ref.file, ...(r.ref.also || [])]))];
-        hit = { records, files, sig: filesSig(ctx.RAW, files) };
+        hit = { records, files, sig: filesSig(ctx.RAW, files), checked: Date.now() };
         pluginRecords.set(p.id, hit);
       } catch { continue; }
     }
@@ -832,6 +840,7 @@ function bestText(ctype, enc, body, depth) {
 
 // ---- public API ---------------------------------------------------------------------------------------------------
 
+const MAX_MAIL = 64e6;   // one message; a longer range is not something the viewer asked for
 function createSources(rawDir, { dataDir, log = () => {}, aliases = () => ({}) } = {}) {
   const mboxes = new Map();
   const ctx = { mbox: { get(abs) { if (!mboxes.has(abs)) mboxes.set(abs, new MboxIndex(abs, dataDir, log)); const m = mboxes.get(abs); m.ensure(); return m; } } };
@@ -857,7 +866,7 @@ function createSources(rawDir, { dataDir, log = () => {}, aliases = () => ({}) }
       if (!info || !info.exists || !/\.mbox$/i.test(info.rel)) return null;
       const idx = ctx.mbox.get(info.abs);
       if (idx.status !== 'ready') return null;
-      if (!(idx.byDate.size && Number.isInteger(offset) && Number.isInteger(length) && offset >= 0 && length > 0 && offset + length <= info.size)) return null;
+      if (!(idx.byDate.size && Number.isInteger(offset) && Number.isInteger(length) && offset >= 0 && length > 0 && length <= MAX_MAIL && offset + length <= info.size)) return null;
       return idx.read(offset, length);
     },
     status() { return [...mboxes.values()].map((m) => ({ file: m.abs, status: m.status, progress: m.progress, messages: m.count })); },

@@ -24,7 +24,7 @@ const store = {
 const state = {
   overview: null, dateSet: new Set(), famSlot: new Map(), peopleRe: null, peopleMap: new Map(),
   hidden: new Set(store.get('hiddenFamilies', [])), showSources: store.get('showSources', false),
-  route: null, me: null, keys: null,
+  route: null, me: null, keys: null, seq: 0, restoreY: 0,
 };
 
 // ---- tiny DOM helpers ----------------------------------------------------------------
@@ -34,7 +34,7 @@ function h(tag, attrs, ...children) {
   if (attrs) for (const [k, v] of Object.entries(attrs)) {
     if (v === null || v === undefined || v === false) continue;
     if (k === 'class') el.className = v;
-    else if (k === 'html') el.innerHTML = v;
+    else if (k === 'html') el.append(safeHtml(v));
     else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
     else if (k === 'dataset') Object.assign(el.dataset, v);
     else el.setAttribute(k, v === true ? '' : v);
@@ -48,6 +48,34 @@ function append(el, children) {
     el.append(c instanceof Node ? c : document.createTextNode(String(c)));
   }
   return el;
+}
+// HTML from the markdown renderer, cleaned before it reaches the page. The archive is full of text other people
+// wrote (messages, mail subjects, posts), and markdown passes raw HTML through, so only ordinary formatting
+// elements and a few attributes are kept, and links and images must be http(s), mailto, an app route or a
+// relative path. Parsed in an inert document: nothing loads or runs while it's checked.
+const SAFE_TAGS = new Set('a abbr b blockquote br code dd del details div dl dt em h1 h2 h3 h4 h5 h6 hr i img ins kbd li mark ol p pre s small span strong sub summary sup table tbody td tfoot th thead tr u ul input'.split(' '));
+const SAFE_ATTRS = new Set(['href', 'src', 'alt', 'title', 'align', 'colspan', 'rowspan', 'start', 'open', 'type', 'checked', 'disabled']);
+const DROP_TAGS = /^(script|style|iframe|object|embed|template|noscript|svg|math|form|textarea|select|button|link|meta|base|audio|video|source|title)$/;
+const SAFE_URL = /^(?:https?:|mailto:|#|\/(?!\/)|\.{0,2}\/|[^:/?#]+(?:[/?#]|$))/i;
+function safeHtml(html) {
+  const doc = new DOMParser().parseFromString(`<!doctype html><body>${html}`, 'text/html');
+  for (const el of [...doc.body.querySelectorAll('*')]) {
+    if (!el.isConnected) continue;   // inside something already removed
+    const tag = el.localName;
+    if (!SAFE_TAGS.has(tag)) {
+      // script, style and embedded content go entirely; an unknown wrapper keeps what's inside it
+      if (DROP_TAGS.test(tag)) el.remove(); else el.replaceWith(...el.childNodes);
+      continue;
+    }
+    for (const a of [...el.attributes]) {
+      const name = a.name.toLowerCase();
+      if (!SAFE_ATTRS.has(name) || ((name === 'href' || name === 'src') && !SAFE_URL.test(a.value.trim()))) el.removeAttribute(a.name);
+    }
+    if (tag === 'input') { if (el.getAttribute('type') !== 'checkbox') el.remove(); else el.setAttribute('disabled', ''); }   // task-list boxes only
+  }
+  const frag = document.createDocumentFragment();
+  frag.append(...doc.body.childNodes);
+  return frag;
 }
 // replaceChildren() would render a null child as the text "null"; this drops them.
 function replace(el, ...children) { el.replaceChildren(); return append(el, children); }
@@ -66,7 +94,6 @@ function svg(tag, attrs, ...children) {
 const fmtNum = (n) => (n >= 10000 ? (n / 1000).toFixed(n >= 100000 || n % 1000 === 0 ? 0 : 1) + 'K' : Number(n || 0).toLocaleString());
 const pad2 = (n) => String(n).padStart(2, '0');
 function parseDate(d) { const [y, m, dd] = d.split('-').map(Number); return new Date(y, m - 1, dd || 1); }
-function fmtDate(d) { const dt = parseDate(d); return `${DOW[dt.getDay()]}day, ${MONTHS[dt.getMonth()]} ${dt.getDate()}, ${dt.getFullYear()}`.replace('Sunday', 'Sunday').replace('Monday', 'Monday'); }
 function dayName(d) { const dt = parseDate(d); return ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][dt.getDay()]; }
 function longDate(d) { const dt = parseDate(d); return `${dayName(d)}, ${MONTHS[dt.getMonth()]} ${dt.getDate()}, ${dt.getFullYear()}`; }
 function shortDate(d) { const dt = parseDate(d); return `${MON[dt.getMonth()]} ${dt.getDate()}, ${dt.getFullYear()}`; }
@@ -86,6 +113,14 @@ async function api(path, opts) {
   if (r.status === 401) { showLogin(); throw new Error('locked'); }
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.error || r.statusText);
+  return data;
+}
+// A page's own data. If the reader has moved on by the time it arrives, it's dropped ("stale"), so a slow page
+// can't paint over a newer one.
+async function load(path) {
+  const seq = state.seq;
+  const data = await api(path);
+  if (seq !== state.seq) throw new Error('stale');
   return data;
 }
 const post = (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
@@ -202,12 +237,14 @@ function binLegend(cuts, label = 'events') {
 
 // ---- markdown ---------------------------------------------------------------------------
 
-function mdInline(text) { return typeof marked !== 'undefined' ? marked.parseInline(text) : text; }
-function mdBlock(text) { return typeof marked !== 'undefined' ? marked.parse(text) : `<pre>${text.replace(/</g, '&lt;')}</pre>`; }
+function mdInline(text) { return typeof marked !== 'undefined' ? marked.parseInline(text) : text.replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
+function mdBlock(text) { return typeof marked !== 'undefined' ? marked.parse(text) : `<pre>${text.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</pre>`; }
 
 // Render markdown and turn dates, dossier names and relative links into app links.
 function renderMd(md, opts = {}) {
   const el = h('div', { class: 'md', html: mdBlock(md || '') });
+  // skipTitle: the page header already says it (a summary's or dossier's own "# Title" line)
+  if (opts.skipTitle && el.firstElementChild && el.firstElementChild.localName === 'h1') el.firstElementChild.remove();
   postprocess(el, opts);
   return el;
 }
@@ -431,11 +468,27 @@ function setView(...nodes) {
   replace(v, nodes);
   decorateLinks(v);
   v.classList.remove('loading');
-  window.scrollTo(0, 0);
+  window.scrollTo(0, state.restoreY);
   tip.hide();
 }
+// The scroll position rides along in the history entry, so Back returns to the same place on the page.
+let scrollTimer = null;
+window.addEventListener('scroll', () => {
+  clearTimeout(scrollTimer);
+  scrollTimer = setTimeout(() => { try { history.replaceState({ ...(history.state || {}), y: Math.round(scrollY) }, ''); } catch {} }, 200);
+}, { passive: true });
+// A view that rewrites its own address (filters, the orbit's week) keeps the entry's state.
+const setHash = (hash) => history.replaceState(history.state, '', hash);
 function setTitle(t) { document.title = t ? `${t} · Soul Dox` : 'Soul Dox'; }
-function setNav(route) { for (const a of document.querySelectorAll('#nav a')) a.classList.toggle('active', a.dataset.route === route); }
+function setNav(route) {
+  for (const a of document.querySelectorAll('#nav a')) {
+    const on = a.dataset.route === route;
+    a.classList.toggle('active', on);
+    if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    // the phone's menu scrolls sideways: keep the current item in view
+    if (on && a.parentElement.scrollWidth > a.parentElement.clientWidth) a.parentElement.scrollLeft = Math.max(0, a.offsetLeft - a.parentElement.offsetLeft - 40);
+  }
+}
 // prev/next are { id, kind } in reading order: a month's days, then its summary, then the next
 // month; the year's summary after December. The label says where the step goes.
 function pageLabel(p) {
@@ -444,10 +497,13 @@ function pageLabel(p) {
   return p.kind === 'day' ? shortDate(key) : p.kind === 'month' ? `${monthName(key)} summary` : `${key} summary`;
 }
 function pnav(prev, next, title, sub, extra) {
-  const step = (p, dir) => h('a', { class: 'step', href: p ? `#/${p.id}` : '#', 'aria-disabled': !p, title: p ? `${dir === -1 ? 'Previous' : 'Next'}: ${pageLabel(p)} (${dir === -1 ? '←' : '→'})` : '' },
-    dir === -1 ? ['‹ ', h('span', { class: 'lbl' }, p ? pageLabel(p) : 'prev')] : [h('span', { class: 'lbl' }, p ? pageLabel(p) : 'next'), ' ›']);
-  const unread = state.me?.user ? h('button', { type: 'button', class: 'step', title: 'Next page that is new to you or changed since you read it (n)', onclick: jumpUnread }, h('span', { class: 'rdot unread' }), ' next unread') : null;
-  return h('div', { class: 'pnav' }, step(prev, -1), h('h1', null, title, sub ? h('span', { class: 'sub' }, sub) : null), extra, unread, step(next, 1));
+  const arrow = (dir) => h('span', { class: 'arr', 'aria-hidden': 'true' }, dir === -1 ? '‹' : '›');
+  const step = (p, dir) => h('a', { class: `step ${dir === -1 ? 'prev' : 'next'}`, href: p ? `#/${p.id}` : null, 'aria-disabled': p ? null : 'true',
+    'aria-label': p ? `${dir === -1 ? 'Previous' : 'Next'}: ${pageLabel(p)}` : null, title: p ? `${dir === -1 ? 'Previous' : 'Next'}: ${pageLabel(p)} (${dir === -1 ? '←' : '→'})` : null },
+    dir === -1 ? [arrow(-1), h('span', { class: 'lbl' }, p ? pageLabel(p) : 'start')] : [h('span', { class: 'lbl' }, p ? pageLabel(p) : 'end'), arrow(1)]);
+  const unread = state.me?.user ? h('button', { type: 'button', class: 'step', title: 'Next page that is new to you or changed since you read it (n)', onclick: jumpUnread }, h('span', { class: 'rdot unread' }), 'next unread') : null;
+  return h('div', { class: 'pnav' }, h('h1', null, title, sub ? h('span', { class: 'sub' }, sub) : null), extra,
+    h('nav', { class: 'steps', 'aria-label': 'Reading order' }, step(prev, -1), unread, step(next, 1)));
 }
 function stateChip(st, kind) {
   if (!st || !st.exists) return h('span', { class: 'status todo' }, h('span', { class: 'ic' }, '○'), `no ${kind} summary yet`);
@@ -527,8 +583,7 @@ function viewOverview() {
       h('a', { href: '#', onclick: async (e) => { e.preventDefault(); const r = await post('/api/reindex'); toast(`Reindexed ${r.days} days in ${r.buildMs} ms`); await loadOverview(); router(); } }, 'Reindex now')));
 }
 function tile(label, value, sub, href) {
-  const t = h(href ? 'a' : 'div', { class: 'tile', href }, h('div', { class: 'label' }, label), h('div', { class: 'value' }, value), sub ? h('div', { class: 'sub' }, sub) : null);
-  if (href) t.style.color = 'inherit';
+  const t = h(href ? 'a' : 'div', { class: 'tile', href }, h('div', { class: 'label' }, label), h('div', { class: `value${typeof value === 'string' && /[a-z]{3}/i.test(value) && value.length > 12 ? ' words' : ''}` }, value), sub ? h('div', { class: 'sub' }, sub) : null);
   return t;
 }
 
@@ -536,7 +591,7 @@ function tile(label, value, sub, href) {
 
 async function viewYear(y) {
   setNav('home');
-  const d = await api(`/api/year/${y}`);
+  const d = await load(`/api/year/${y}`);
   setTitle(d.title ? `${y} — ${d.title}` : y);
   const dayMap = new Map(d.days.map((x) => [x.date, x]));
   const famNames = Object.entries(d.families).sort((a, b) => b[1] - a[1]).map(([f]) => f);
@@ -572,7 +627,7 @@ async function viewYear(y) {
     h('div', { class: 'section' }, months),
     h('div', { class: 'cols section' },
       h('div', null,
-        d.md ? h('div', { class: 'card' }, h('div', { class: 'row spread', style: 'margin-bottom:8px' }, h('span', { class: 'row' }, stateChip(d.state, 'yearly'), readChip(d.read, d.readAt, `y/${y}`)), h('span', { class: 'muted small' }, d.stamp ? `rolled up ${d.stamp.date}` : '')), renderMd(d.md, { year: y }))
+        d.md ? h('div', { class: 'card' }, h('div', { class: 'row spread', style: 'margin-bottom:8px' }, h('span', { class: 'row' }, stateChip(d.state, 'yearly'), readChip(d.read, d.readAt, `y/${y}`)), h('span', { class: 'muted small' }, d.stamp ? `rolled up ${d.stamp.date}` : '')), renderMd(d.md, { year: y, skipTitle: true }))
           : h('div', { class: 'card empty' }, 'No yearly summary yet. The year is summarized once its months are rolled up.'),
         d.md ? commentsSection(`y/${y}`) : null,
         d.notable.length ? h('details', { class: 'card section plain' }, h('summary', null, `Notable days (${d.notable.length})`),
@@ -590,7 +645,7 @@ const isLeap = (y) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
 
 async function viewMonth(ym) {
   setNav('home');
-  const d = await api(`/api/month/${ym}`);
+  const d = await load(`/api/month/${ym}`);
   const y = ym.slice(0, 4), m = +ym.slice(5);
   setTitle(monthName(ym));
   const dayMap = new Map(d.days.map((x) => [x.date, x]));
@@ -618,7 +673,7 @@ async function viewMonth(ym) {
       hasReads ? [h('span', { class: 'key' }, h('span', { class: 'rdot unread' }), 'new to you'), h('span', { class: 'key' }, h('span', { class: 'rdot changed' }), 'changed')] : null)), cal),
     h('div', { class: 'cols section' },
       h('div', null,
-        d.md ? h('div', { class: 'card' }, h('div', { class: 'row spread', style: 'margin-bottom:8px' }, h('span', { class: 'row' }, stateChip(d.state, 'monthly'), readChip(d.read, d.readAt, `m/${ym}`)), h('span', { class: 'muted small' }, d.stamp ? `rolled up ${d.stamp.date}` : '')), renderMd(d.md))
+        d.md ? h('div', { class: 'card' }, h('div', { class: 'row spread', style: 'margin-bottom:8px' }, h('span', { class: 'row' }, stateChip(d.state, 'monthly'), readChip(d.read, d.readAt, `m/${ym}`)), h('span', { class: 'muted small' }, d.stamp ? `rolled up ${d.stamp.date}` : '')), renderMd(d.md, { skipTitle: true }))
           : h('div', { class: 'card empty' }, d.days.length < 5 ? 'Too few days this month for a monthly summary; see the yearly summary.' : 'No monthly summary yet.'),
         d.md ? commentsSection(`m/${ym}`) : null),
       h('div', { class: 'rail' },
@@ -633,7 +688,7 @@ async function viewMonth(ym) {
 
 async function viewDay(date) {
   setNav('home');
-  const d = await api(`/api/day/${date}`);
+  const d = await load(`/api/day/${date}`);
   setTitle(date);
   const famOrder = [...state.famSlot.keys()];
   const groups = new Map();
@@ -648,9 +703,9 @@ async function viewDay(date) {
         onclick: () => { state.hidden.has(f) ? state.hidden.delete(f) : state.hidden.add(f); store.set('hiddenFamilies', [...state.hidden]); draw(); } },
         swatch(f), f, h('span', { class: 'n' }, groups.get(f).length))),
       state.hidden.size ? h('button', { type: 'button', class: 'chip', onclick: () => { state.hidden.clear(); store.set('hiddenFamilies', []); draw(); } }, 'show all') : null,
-      h('span', { style: 'flex:1' }),
-      h('label', { class: 'chip', style: 'cursor:pointer' }, h('input', { type: 'checkbox', checked: state.showSources, onchange: (e) => { state.showSources = e.target.checked; store.set('showSources', state.showSources); draw(); } }), 'sources'),
-      h('button', { type: 'button', class: 'chip', onclick: () => { const r = $('#raw'); r.hidden = !r.hidden; } }, 'raw'));
+      h('span', { class: 'chips views' },
+      h('button', { type: 'button', class: `chip ${state.showSources ? 'on' : ''}`, 'aria-pressed': state.showSources ? 'true' : 'false', title: 'Show the file each event cites', onclick: () => { state.showSources = !state.showSources; store.set('showSources', state.showSources); draw(); } }, 'citations'),
+      h('button', { type: 'button', class: 'chip', 'aria-pressed': 'false', title: 'Show the day file as written', onclick: (e) => { const r = $('#raw'); r.hidden = !r.hidden; e.currentTarget.classList.toggle('on', !r.hidden); e.currentTarget.setAttribute('aria-pressed', String(!r.hidden)); if (!r.hidden) r.scrollIntoView({ block: 'nearest' }); } }, 'markdown')));
     replace(body, fams.filter((f) => !state.hidden.has(f)).map((f) => {
       const list = h('ul', { class: 'events', style: `border-left-color:${famColor(f)}` }, groups.get(f).map((e) => renderEvent(e, date)));
       return h('details', { class: 'fam', open: true }, h('summary', null, swatch(f, true), f, h('span', { class: 'n' }, groups.get(f).length), h('span', { class: 'caret' }, '›')), list);
@@ -670,16 +725,21 @@ async function viewDay(date) {
     pnav(d.prev, d.next, longDate(date), `${plural(d.events.length, 'event')}${d.people.length ? ` · ${d.people.length} people` : ''}`),
     questionsSection(`d/${date}`),
     d.notable ? h('div', { class: 'notable' }, h('span', { class: 'star' }, '★'), h('div', null, h('span', { html: mdInline(d.notable) }), h('span', { class: 'muted small' }, ` — from the `, h('a', { href: `#/m/${ym}` }, 'monthly summary')))) : null,
-    h('div', { class: 'row', style: 'gap:6px 14px' },
-      d.people.length ? h('div', { class: 'chips' }, d.people.map((p) => h('a', { class: 'chip', href: `#/p/${p.slug}`, title: `${p.mentions} mention${p.mentions === 1 ? '' : 's'}` }, p.name, h('span', { class: 'n' }, p.mentions)))) : null,
-      d.sameDay.length ? h('div', { class: 'row small muted', style: 'gap:4px' }, 'Same day in', d.sameDay.map((x) => h('a', { href: `#/d/${x}` }, x.slice(0, 4)))) : null),
-    photosSection(date),
-    filters,
-    h('div', { class: 'card' }, body,
-      d.notes ? h('div', { class: 'section' }, renderMd(d.notes)) : null,
-      h('pre', { id: 'raw', hidden: true, style: 'margin-top:12px' }, d.md)),
-    commentsSection(`d/${date}`),
-    h('p', { class: 'muted small', style: 'margin-top:10px' }, h('span', { class: 'kbd' }, '←'), ' ', h('span', { class: 'kbd' }, '→'), ' previous / next recorded day'));
+    h('div', { class: 'cols' },
+      h('div', null,
+        photosSection(date),
+        filters,
+        h('div', { class: 'card' }, body,
+          d.notes ? h('div', { class: 'section daynotes' }, renderMd(d.notes)) : null,
+          h('pre', { id: 'raw', hidden: true, style: 'margin-top:12px' }, d.md)),
+        commentsSection(`d/${date}`)),
+      h('div', { class: 'rail' },
+        d.people.length ? h('div', { class: 'card' }, h('h3', null, 'People'), h('div', { class: 'chips' }, d.people.map((p) => h('a', { class: 'chip', href: `#/p/${p.slug}`, title: `${p.mentions} mention${p.mentions === 1 ? '' : 's'}` }, p.name, h('span', { class: 'n' }, p.mentions))))) : null,
+        d.sameDay.length ? h('div', { class: 'card' }, h('h3', null, `${MONTHS[+date.slice(5, 7) - 1]} ${+date.slice(8)} in other years`), h('div', { class: 'chips' }, d.sameDay.map((x) => h('a', { class: 'chip', href: `#/d/${x}` }, x.slice(0, 4))))) : null,
+        h('div', { class: 'card small ink2 keys' },
+          h('div', null, h('span', { class: 'kbd' }, '←'), ' ', h('span', { class: 'kbd' }, '→'), ' previous and next in reading order'),
+          state.me?.user ? h('div', null, h('span', { class: 'kbd' }, 'n'), ' next unread or changed page') : null,
+          h('div', null, h('span', { class: 'kbd' }, '/'), ' search')))));
   state.keys = { prev: d.prev && `#/${d.prev.id}`, next: d.next && `#/${d.next.id}` };
   state.pageId = `d/${date}`;
 }
@@ -774,7 +834,7 @@ function lightbox(items, i, web, opts = {}) {
           h('b', null, p.date && opts.showDate ? h('a', { href: `#/d/${p.date}` }, `${shortDate(p.date)} ${p.time || ''}`) : p.time || ''),
           h('span', { class: 'muted small lbname' }, p.name),
           h('span', { class: 'muted small' }, `${i + 1} / ${items.length}`),
-          p.people && p.type !== 'VIDEO' ? (daState(p.tags) && daState(p.tags) !== 'maybe on DeviantArt'
+          state.me?.deviantart && p.people && p.type !== 'VIDEO' ? (daState(p.tags) && daState(p.tags) !== 'maybe on DeviantArt'
             ? h('span', { class: 'chip small', title: 'DeviantArt' }, `DA: ${daState(p.tags)}`)
             : h('button', { type: 'button', class: 'chip', title: 'Send to Sta.sh (DeviantArt drafts); skipped if it’s already in the gallery', onclick: async (e) => {
               e.currentTarget.disabled = true;
@@ -810,7 +870,7 @@ const TAG_GROUPS = [['all', 'All', () => true], ['general', 'General', (t) => !/
   ['from', 'From / Source', (t) => /^(From|Source)\//.test(t)], ['other', 'Other', (t) => /\//.test(t) && !/^(Character|AI|From|Source)\//.test(t)]];
 async function viewTags(params) {
   setNav('tags'); setTitle('Tags');
-  const r = await api('/api/photos/tags');
+  const r = await load('/api/photos/tags');
   if (!r.configured) return setView(h('h1', null, 'Tags'), h('div', { class: 'empty' }, 'Immich isn’t set up for the viewer (IMMICH_URL and IMMICH_API_KEY in the archive’s .env).'));
   let group = params.get('g') || store.get('tagGroup', 'general'), q = params.get('q') || '';
   const input = h('input', { type: 'search', class: 'tagq', placeholder: 'Filter tags…', value: q, 'aria-label': 'Filter tags', autocapitalize: 'off' });
@@ -827,7 +887,7 @@ async function viewTags(params) {
       list.length > LIMIT ? h('p', { class: 'muted small' }, `${fmtNum(list.length - LIMIT)} more; filter to narrow it down.`) : null,
       !list.length ? h('p', { class: 'muted' }, 'No tags match.') : null);
   };
-  input.addEventListener('input', () => { q = input.value; history.replaceState(null, '', `#/tags${q ? `?q=${encodeURIComponent(q)}` : ''}`); draw(); });
+  input.addEventListener('input', () => { q = input.value; setHash(`#/tags${q ? `?q=${encodeURIComponent(q)}` : ''}`); draw(); });
   draw();
   setView(h('div', { class: 'pnav' }, h('h1', null, 'Tags', h('span', { class: 'sub' }, `${fmtNum(r.tags.length)} in Immich`))),
     r.counting ? h('p', { class: 'muted small' }, 'Counting the photos under each tag (a couple of minutes); reload for the numbers.') : null,
@@ -838,7 +898,7 @@ async function viewTags(params) {
 
 async function viewTag(tag) {
   setNav('tags'); setTitle(tag);
-  const first = await api(`/api/photos/tag?value=${encodeURIComponent(tag)}&page=1`);
+  const first = await load(`/api/photos/tag?value=${encodeURIComponent(tag)}&page=1`);
   const items = [...first.items];
   let next = first.nextPage, total = first.total, last = -1, busy = false, confirming = false;
   const sel = new Set();
@@ -874,7 +934,7 @@ async function viewTag(tag) {
       h('span', null, `${fmtNum(sel.size)} selected`),
       h('button', { type: 'button', class: 'chip', onclick: () => { for (const id of [...sel]) toggle(id, false); } }, 'clear'),
       h('span', { style: 'flex:1' }),
-      h('button', { type: 'button', class: 'chip', disabled: busy, title: 'Send the selected photos to Sta.sh (DeviantArt drafts); ones already in the gallery are skipped', onclick: async () => {
+      !state.me?.deviantart ? null : h('button', { type: 'button', class: 'chip', disabled: busy, title: 'Send the selected photos to Sta.sh (DeviantArt drafts); ones already in the gallery are skipped', onclick: async () => {
         busy = true; drawBar();
         try { await postToDA([...sel]); for (const id of [...sel]) toggle(id, false); } catch (err) { toast(err.message); }
         busy = false; drawBar();
@@ -913,7 +973,7 @@ function renderEvent(e, date) {
   const multi = e.text.includes('\n');
   const txt = h('div', { class: `txt${multi ? ' block' : ''}`, html: multi ? mdBlock(e.text) : mdInline(e.text) });
   for (const a of txt.querySelectorAll('a[href^="http"]')) { a.target = '_blank'; a.rel = 'noopener'; }
-  const raw = e.source ? h('button', { type: 'button', class: 'rawbtn', title: `Show the raw records behind this event\n${e.source}`, onclick: () => openSource(e, date) }, 'raw') : null;
+  const raw = e.source ? h('button', { type: 'button', class: 'rawbtn', title: `Show the raw records behind this event\n${e.source}`, 'aria-label': 'Raw records behind this event', onclick: () => openSource(e, date) }, 'raw') : null;
   return h('li', null,
     e.sub ? h('span', { class: 'sub' }, e.sub) : null, txt, raw,
     state.showSources && e.source ? h('span', { class: 'srcline' }, h('span', { class: 'src', title: e.source }, e.source)) : null);
@@ -928,10 +988,17 @@ const drawer = {
   show(...parts) {
     this.el = this.el || $('#drawer');
     replace(this.el, parts);
+    if (!this.open) this.from = document.activeElement;
     this.el.hidden = false; $('#drawer-backdrop').hidden = false; this.open = true;
     document.body.style.overflow = 'hidden';
+    if (!this.el.contains(document.activeElement)) this.el.querySelector('.dhead button')?.focus({ preventScroll: true });
   },
-  close() { if (!this.open) return; this.el.hidden = true; $('#drawer-backdrop').hidden = true; this.open = false; document.body.style.overflow = ''; },
+  close() {
+    if (!this.open) return;
+    this.el.hidden = true; $('#drawer-backdrop').hidden = true; this.open = false; document.body.style.overflow = '';
+    if (this.from && this.from.isConnected) this.from.focus({ preventScroll: true });
+    this.from = null;
+  },
 };
 function words(s) { return new Set((s || '').toLowerCase().match(/[a-z0-9']{4,}/g) || []); }
 
@@ -988,7 +1055,7 @@ function renderRecord(rec, e, date, hit, r) {
 
 async function viewPeople() {
   setNav('people'); setTitle('People');
-  const people = await api('/api/people');
+  const people = await load('/api/people');
   const years = state.overview.years.map((y) => y.id);
   let sort = store.get('peopleSort', 'total');
   let filter = '';
@@ -998,25 +1065,33 @@ async function viewPeople() {
     const rows = people.filter((p) => !q || p.name.toLowerCase().includes(q) || p.relationship.toLowerCase().includes(q) || p.slug.includes(q));
     rows.sort((a, b) => sort === 'name' ? a.name.localeCompare(b.name) : sort === 'last' ? (b.last || '').localeCompare(a.last || '') : sort === 'first' ? (a.first || '9').localeCompare(b.first || '9') : b.total - a.total || a.name.localeCompare(b.name));
     tbody.replaceChildren(...rows.map((p) => h('tr', null,
-      h('td', null, h('a', { href: `#/p/${p.slug}` }, p.name), ' ', readDot(p.read)),
+      h('td', null, h('a', { href: `#/p/${p.slug}` }, p.name), ' ', readDot(p.read), p.relationship ? h('div', { class: 'rel-under' }, p.relationship.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*_`]/g, '')) : null),
       postprocess(h('td', { class: 'rel', title: p.relationship.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1'), html: mdInline(p.relationship) }), { dates: false, people: false }),
       h('td', { class: 'n' }, fmtNum(p.total)), h('td', { class: 'n' }, fmtNum(p.days)),
-      h('td', { class: 'n muted' }, p.first ? p.first.slice(0, 7) : '—'), h('td', { class: 'n muted' }, p.last ? p.last.slice(0, 7) : '—'),
-      h('td', null, sparkline(years.map((y) => p.byYear[y] || 0))))));
+      h('td', { class: 'n muted wide' }, p.first ? p.first.slice(0, 7) : '—'), h('td', { class: 'n muted wide' }, p.last ? p.last.slice(0, 7) : '—'),
+      h('td', { class: 'wide' }, sparkline(years.map((y) => p.byYear[y] || 0))))));
     if (!rows.length) tbody.append(h('tr', null, h('td', { colspan: 7, class: 'empty' }, 'No one matches.')));
   };
-  const th = (label, key, cls) => h('th', { class: cls }, key ? h('button', { type: 'button', onclick: () => { sort = key; store.set('peopleSort', key); draw(); } }, label, sort === key ? ' ▾' : '') : label);
+  const heads = [];
+  const th = (label, key, cls) => {
+    const cell = h('th', { class: cls }, key ? h('button', { type: 'button', onclick: () => { sort = key; store.set('peopleSort', key); draw(); mark(); } }, label, h('span', { class: 'sorted', 'aria-hidden': 'true' }, ' ▾')) : label);
+    if (key) heads.push([key, cell]);
+    return cell;
+  };
+  // the arrow follows the sorted column (it used to stay on the one sorted when the page opened)
+  const mark = () => { for (const [key, cell] of heads) { cell.classList.toggle('sort', key === sort); cell.setAttribute('aria-sort', key !== sort ? 'none' : key === 'name' || key === 'first' ? 'ascending' : 'descending'); } };
   draw();
   setView(
     h('div', { class: 'pnav' }, h('h1', null, 'People', h('span', { class: 'sub' }, `${people.length} dossiers · mentions are counted by name across daily entries`)),
       h('input', { type: 'search', placeholder: 'Filter by name or relationship', oninput: (e) => { filter = e.target.value; draw(); }, 'aria-label': 'Filter people' })),
     h('div', { class: 'card', style: 'padding:4px 8px;overflow-x:auto' },
-      h('table', { class: 'plain' }, h('thead', null, h('tr', null, th('Name', 'name'), th('Relationship'), th('Mentions', 'total', 'n'), th('Days', 'days', 'n'), th('First', 'first', 'n'), th('Last', 'last', 'n'), th(`By year ${years[0]}–${years[years.length - 1]}`))), tbody)));
+      h('table', { class: 'plain people' }, h('thead', null, h('tr', null, th('Name', 'name'), th('Relationship', null, 'rel'), th('Mentions', 'total', 'n'), th('Days', 'days', 'n'), th('First', 'first', 'n wide'), th('Last', 'last', 'n wide'), th(`By year ${years[0]}–${years[years.length - 1]}`, null, 'wide'))), tbody)));
+  mark();
 }
 
 async function viewPerson(slug) {
   setNav('people');
-  const p = await api(`/api/person/${slug}`);
+  const p = await load(`/api/person/${slug}`);
   setTitle(p.name);
   const months = Object.keys(p.byMonth).sort();
   let series = [];
@@ -1050,7 +1125,7 @@ async function viewPerson(slug) {
       tile('Matched as', p.patterns.slice(0, 3).join(', ') || '—', p.patterns.length > 3 ? `+${p.patterns.length - 3} more` : 'name patterns')),
     series.length ? h('div', { class: 'card' }, h('div', { class: 'chart-title' }, 'Mentions per month'), h('div', { class: 'scrollx' }, columns(series, { height: 140, label: 'mentions', tickEvery: 12 }))) : null,
     h('div', { class: 'cols section' },
-      h('div', null, h('div', { class: 'card' }, renderMd(p.md)), commentsSection(`p/${slug}`)),
+      h('div', null, h('div', { class: 'card' }, renderMd(p.md, { skipTitle: true })), commentsSection(`p/${slug}`)),
       h('div', { class: 'rail' }, h('div', { class: 'card' }, h('h3', null, `Days mentioning ${p.name.split(' ')[0]}`), list, h('div', { style: 'margin-top:8px' }, more)))));
 }
 
@@ -1070,7 +1145,7 @@ const ORBIT_LANES = 40;
 
 async function viewOrbit(params) {
   setNav('orbit'); setTitle('Orbit');
-  const o = await api('/api/orbit');
+  const o = await load('/api/orbit');
   const head = (sub) => h('div', { class: 'pnav' }, h('h1', null, 'Orbit', h('span', { class: 'sub' }, sub)));
   if (o.missing) {
     return setView(head('who was around, week by week'), h('div', { class: 'card empty' },
@@ -1170,7 +1245,7 @@ async function viewOrbit(params) {
     end.setDate(end.getDate() + 6);
     replace(when, h('strong', null, `${shortDate(ymd(begin))} – ${shortDate(ymd(end))}`), ' ',
       h('a', { href: `#/m/${ymd(end).slice(0, 7)}` }, monthName(ymd(end).slice(0, 7))));
-    history.replaceState(null, '', `#/orbit?w=${ymd(weekDate(week))}`);
+    setHash(`#/orbit?w=${ymd(weekDate(week))}`);
     const scored = people.map((p) => ({ p, s: score(p) })).filter((x) => x.s * 4 / win >= 0.5).sort((a, b) => b.s - a.s);
     const shown = new Set();
     const placed = [];   // label boxes already drawn, so a name that would overlap one waits for hover
@@ -1266,7 +1341,7 @@ async function viewOrbit(params) {
 
 async function viewReviews() {
   setNav('review'); setTitle('Reviews');
-  const list = await api('/api/reviews');
+  const list = await load('/api/reviews');
   setView(h('div', { class: 'pnav' }, h('h1', null, 'Reviews', h('span', { class: 'sub' }, 'comparisons waiting for your judgment'))),
     list.length ? h('div', { class: 'card' }, list.map((r) => h('div', { class: 'mention' }, h('a', { href: `#/review/${r.name}` }, r.title), h('span', { class: 'muted small' }, ` ${plural(r.items, 'item')}`))))
       : h('div', { class: 'card empty' }, 'Nothing to review.'));
@@ -1274,7 +1349,7 @@ async function viewReviews() {
 
 async function viewReview(name) {
   setNav('review');
-  const r = await api(`/api/review/${name}`);
+  const r = await load(`/api/review/${name}`);
   setTitle(r.title);
   const picks = r.picks || {};
   const counts = () => {
@@ -1320,7 +1395,7 @@ async function viewReview(name) {
 
 async function viewSources() {
   setNav('sources'); setTitle('Sources');
-  const [src, status] = await Promise.all([api('/api/sources'), api('/api/status')]);
+  const [src, status] = await Promise.all([load('/api/sources'), load('/api/status')]);
   const top = src.families.slice(0, SLOTS);
   const years = [...new Set(src.months.map((m) => m.slice(0, 4)))];
   let gran = store.get('sourcesGran', 'year');
@@ -1375,7 +1450,7 @@ async function viewSearch(params) {
   const modes = h('div', { class: 'chips modes' }, modeChip('words', 'Exact words'), modeChip('meaning', 'By meaning'));
   if (mode === 'meaning') return viewMeaning(q, params, modes);
   if (!q.trim()) return setView(modes, h('div', { class: 'empty' }, 'Type something in the search box. Use quotes for an exact phrase; several words must all appear.'));
-  const r = await api(`/api/search?q=${encodeURIComponent(q)}&in=${kinds.join(',')}&limit=300`);
+  const r = await load(`/api/search?q=${encodeURIComponent(q)}&in=${kinds.join(',')}&limit=300`);
   const re = new RegExp(`(${r.terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi');
   const mark = (s) => h('span', null, ...s.split(re).map((part, i) => (i % 2 ? h('mark', null, part) : part)));
   const kindChip = (k, label) => h('a', { class: `chip ${kinds.includes(k) ? 'on' : ''}`, href: `#/search?q=${encodeURIComponent(q)}&in=${kinds.includes(k) ? '' : k}` }, label, h('span', { class: 'n' }, r.counts[k] ?? 0));
@@ -1403,7 +1478,7 @@ async function viewMeaning(q, params, modes) {
       'It finds passages that say it in other words too. Put a name or phrase in "quotes" to require it.'));
   }
   setView(head(`for “${q}”`), modes, h('div', { class: 'empty' }, 'Searching… (the first search after the viewer starts takes a few seconds)'));
-  const r = await api(`/api/meaning?q=${encodeURIComponent(q)}&in=${encodeURIComponent(kinds)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&limit=40`);
+  const r = await load(`/api/meaning?q=${encodeURIComponent(q)}&in=${encodeURIComponent(kinds)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&limit=40`);
   if (r.unavailable) return setView(head(`for “${q}”`), modes, h('div', { class: 'empty' }, r.unavailable));
   const terms = [...new Set((q.toLowerCase().match(/[a-z0-9&]{3,}/g) || []).filter((w) => !MEANING_STOP.has(w)))];
   const re = terms.length ? new RegExp(`\\b(${terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi') : null;
@@ -1442,7 +1517,7 @@ function hrefFor(x) { return x.kind === 'day' ? `#/d/${x.id}` : x.kind === 'mont
 
 async function viewDocs() {
   setNav('docs'); setTitle('Docs');
-  const docs = await api('/api/docs');
+  const docs = await load('/api/docs');
   const groups = new Map();
   for (const d of docs) { if (!groups.has(d.group)) groups.set(d.group, []); groups.get(d.group).push(d); }
   const names = { root: 'Project', memory: 'Memory — LLM context documents', life: 'Life — tasks, projects, recipes', meta: 'Meta — sources, setup, roadmap' };
@@ -1461,18 +1536,18 @@ async function viewDocs() {
 }
 async function viewDoc(rel) {
   setNav('docs');
-  const d = await api(`/api/doc?path=${encodeURIComponent(rel)}`);
+  const d = await load(`/api/doc?path=${encodeURIComponent(rel)}`);
   const title = (d.md.match(/^#\s+(.+)$/m) || [])[1] || rel;
   setTitle(title);
   trackRead(`doc/${rel}`);
-  setView(h('div', { class: 'crumbs' }, h('a', { href: '#/docs' }, 'Docs'), ' › ', rel, ' ', readChip(d.read, d.readAt, `doc/${rel}`)), questionsSection(`doc/${rel}`), h('div', { class: 'card' }, renderMd(d.md)), commentsSection(`doc/${rel}`));
+  setView(h('div', { class: 'crumbs' }, h('a', { href: '#/docs' }, 'Docs'), ' › ', rel, ' ', readChip(d.read, d.readAt, `doc/${rel}`)), questionsSection(`doc/${rel}`), h('div', { class: 'prose' }, h('div', { class: 'card' }, renderMd(d.md)), commentsSection(`doc/${rel}`)));
 }
 
 // What's new ------------------------------------------------------------------------------------------------
 
 async function viewNew() {
   setNav('new'); setTitle("What's new");
-  const n = await api('/api/new');
+  const n = await load('/api/new');
   const KIND = { year: 'Yearly summaries', month: 'Monthly summaries', person: 'People', doc: 'Docs', day: 'Days' };
   const groupKind = (items) => { const g = new Map(); for (const x of items) { if (!g.has(x.kind)) g.set(x.kind, []); g.get(x.kind).push(x); } return g; };
   const dayChips = (days) => {
@@ -1509,9 +1584,9 @@ function commentsSection(pageId) {
     const { comments, file } = await api(`/api/comments?page=${encodeURIComponent(pageId)}`);
     replace(wrap, h('h3', null, 'Comments', h('span', { class: 'muted', style: 'font-weight:400' }, ` ${comments.length}`)),
       h('p', { class: 'muted small', style: 'margin:0 0 6px' }, `Corrections or context for this page. They go to ${file}, which agents check when they work on it.`),
-      comments.map((c) => commentRow(c, draw, false)), commentForm(pageId, draw));
-    refreshCommentCount();
+      comments.map((c) => commentRow(c, changed, false)), commentForm(pageId, changed));
   };
+  const changed = () => { refreshCommentCount(); return draw(); };
   draw().catch(() => replace(wrap, h('div', { class: 'muted small' }, 'Comments unavailable.')));
   return wrap;
 }
@@ -1546,16 +1621,18 @@ async function refreshCommentCount() {
 }
 async function viewComments(params) {
   setNav('comments'); setTitle('Comments');
-  const { comments, file } = await api('/api/comments');
+  let { comments, file } = await load('/api/comments');
   let filter = params.get('show') || 'open';
-  const list = h('div');
+  const list = h('div'), chips = h('div', { class: 'chips', style: 'margin-bottom:12px' });
+  // resolving or reopening one re-reads the list in place (it used to reload the whole app)
+  const changed = async () => { ({ comments } = await api('/api/comments')); refreshCommentCount(); draw(); };
+  const chip = (k, label) => h('button', { type: 'button', class: `chip ${filter === k ? 'on' : ''}`, 'aria-pressed': filter === k ? 'true' : 'false', onclick: () => { filter = k; setHash(`#/comments?show=${k}`); draw(); } }, label, h('span', { class: 'n' }, k === 'all' ? comments.length : comments.filter((c) => c.status === k).length));
   const draw = () => {
     const shown = comments.filter((c) => filter === 'all' || c.status === filter);
-    replace(list, shown.length ? shown.map((c) => commentRow(c, async () => { location.reload(); }, true)) : h('div', { class: 'empty' }, filter === 'open' ? 'No open comments.' : 'Nothing here.'));
+    replace(chips, chip('open', 'open'), chip('resolved', 'resolved'), chip('all', 'all'));
+    replace(list, shown.length ? shown.map((c) => commentRow(c, changed, true)) : h('div', { class: 'empty' }, filter === 'open' ? 'No open comments.' : 'Nothing here.'));
   };
   draw();
-  const chip = (k, label) => h('button', { type: 'button', class: `chip ${filter === k ? 'on' : ''}`, onclick: () => { filter = k; history.replaceState(null, '', `#/comments?show=${k}`); draw(); for (const b of chips.children) b.classList.toggle('on', b.dataset.k === filter); }, dataset: { k } }, label, h('span', { class: 'n' }, k === 'all' ? comments.length : comments.filter((c) => c.status === k).length));
-  const chips = h('div', { class: 'chips', style: 'margin-bottom:12px' }, chip('open', 'open'), chip('resolved', 'resolved'), chip('all', 'all'));
   setView(
     h('div', { class: 'pnav' }, h('h1', null, 'Comments', h('span', { class: 'sub' }, `corrections and context left by readers · stored in ${file}`))),
     chips, h('div', { class: 'card' }, list));
@@ -1678,12 +1755,12 @@ async function refreshQuestionCount() {
 
 async function viewQuestions(params) {
   setNav('questions'); setTitle('Questions');
-  const r = await api('/api/questions');
+  const r = await load('/api/questions');
   let filter = params.get('show') || 'open', batch = params.get('batch') || '';
   const batches = [...new Set(r.questions.map((q) => q.batch).filter(Boolean))];
   const list = h('div'), chips = h('div', { class: 'chips', style: 'margin-bottom:12px' });
   const shown = () => r.questions.filter((q) => (filter === 'all' || q.status === filter) && (!batch || q.batch === batch));
-  const url = () => { const p = new URLSearchParams(); if (filter !== 'open') p.set('show', filter); if (batch) p.set('batch', batch); history.replaceState(null, '', `#/questions${p.toString() ? `?${p}` : ''}`); };
+  const url = () => { const p = new URLSearchParams(); if (filter !== 'open') p.set('show', filter); if (batch) p.set('batch', batch); setHash(`#/questions${p.toString() ? `?${p}` : ''}`); };
   const drawChips = () => {
     const n = (s) => r.questions.filter((q) => (s === 'all' || q.status === s) && (!batch || q.batch === batch)).length;
     replace(chips, ['open', 'answered', 'resolved', 'dropped', 'all'].map((k) => h('button', { type: 'button', class: `chip ${filter === k ? 'on' : ''}`, onclick: () => { filter = k; url(); draw(); } }, k, h('span', { class: 'n' }, n(k)))),
@@ -1706,6 +1783,7 @@ async function viewQuestions(params) {
 
 function showLogin() {
   setNav(null); setTitle('Locked');
+  document.body.classList.add('locked');   // the menu and search do nothing until someone signs in
   const users = state.me?.users || [];
   const who = users.length > 1 ? h('select', { 'aria-label': 'Who are you' }, users.map((u) => h('option', { value: u, selected: u === store.get('user') }, u))) : null;
   const input = h('input', { type: 'password', placeholder: 'Passcode', autocomplete: 'current-password', 'aria-label': 'Passcode' });
@@ -1728,6 +1806,10 @@ async function router() {
   const params = new URLSearchParams(query || '');
   const seg = pathPart.split('/').filter(Boolean);
   state.keys = null; state.pageId = null;
+  state.seq++;
+  // Back and forward return to where the reader was on that page; a link starts at the top.
+  clearTimeout(scrollTimer);
+  state.restoreY = (history.state && history.state.y) || 0;
   clearTimeout(readTimer); // leaving a page before the dwell time doesn't mark it read
   $('#view').classList.add('loading');
   try {
@@ -1750,10 +1832,11 @@ async function router() {
     if (a === 'new') return await viewNew();
     if (a === 'comments') return await viewComments(params);
     if (a === 'questions') return await viewQuestions(params);
-    setView(h('div', { class: 'empty' }, 'Unknown page. ', h('a', { href: '#/' }, 'Back to the timeline')));
+    setView(h('div', { class: 'card empty' }, h('h2', null, 'No such page'), h('p', null, h('a', { href: '#/' }, 'Back to the timeline'))));
   } catch (e) {
-    if (e.message === 'locked') return;
-    setView(h('div', { class: 'empty' }, e.message === 'Not found' ? 'Nothing recorded there. ' : `Error: ${e.message}. `, h('a', { href: '#/' }, 'Back to the timeline')));
+    if (e.message === 'locked' || e.message === 'stale') return;
+    setView(h('div', { class: 'card empty' }, h('h2', null, e.message === 'Not found' ? 'Nothing recorded there' : 'That didn’t load'),
+      e.message === 'Not found' ? null : h('p', null, e.message), h('p', null, h('a', { href: '#/' }, 'Back to the timeline'))));
   }
 }
 
@@ -1769,24 +1852,22 @@ async function loadOverview() {
   state.peopleRe = pats.length ? new RegExp(`(?<![\\w@/])(?:${pats.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?![\\w])`, 'g') : null;
 }
 
+// theme.js (loaded in <head>) puts the theme on <html>; this keeps the button in step with the reader's choice.
 function applyTheme() {
-  const t = store.get('theme', 'auto');
-  if (t === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.dataset.theme = t;
-  $('#theme').title = `Theme: ${t}`; $('#theme').textContent = t === 'dark' ? '●' : t === 'light' ? '○' : '◐';
+  const t = window.souldoxTheme ? window.souldoxTheme.apply() : 'auto';
+  $('#theme').title = `Theme: ${t} (click to change)`; $('#theme').setAttribute('aria-label', `Theme: ${t}. Change theme`); $('#theme').textContent = t === 'dark' ? '●' : t === 'light' ? '○' : '◐';
 }
 
 async function init() {
-  // /?theme=light|dark|auto#/… sets the theme from the URL (handy for bookmarks and screenshots).
-  const t = new URLSearchParams(location.search).get('theme');
-  if (['light', 'dark', 'auto'].includes(t)) store.set('theme', t);
-  applyTheme();
+  applyTheme();   // /?theme=light|dark|auto#/… sets it from the address (theme.js)
+  $('.skip').addEventListener('click', (e) => { e.preventDefault(); $('#view').focus(); });
   $('#theme').addEventListener('click', () => { const t = store.get('theme', 'auto'); store.set('theme', t === 'auto' ? 'dark' : t === 'dark' ? 'light' : 'auto'); applyTheme(); });
   $('#searchForm').addEventListener('submit', (e) => { e.preventDefault(); location.hash = `#/search?q=${encodeURIComponent($('#q').value.trim())}`; });
   window.addEventListener('hashchange', () => { drawer.close(); router(); });
   $('#drawer-backdrop').addEventListener('click', () => drawer.close());
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && drawer.open) { drawer.close(); return; }
-    if (e.target.closest('input, textarea, select') || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.altKey || e.ctrlKey || e.metaKey || (e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable]'))) return;
     if (drawer.open) return;
     if (e.key === '/') { e.preventDefault(); $('#q').focus(); $('#q').select(); return; }
     if (e.key === 'n' && state.me?.user) { jumpUnread(); return; }
@@ -1800,6 +1881,7 @@ async function init() {
     const me = await api('/api/me');
     state.me = me;
     if (me.locked && !me.unlocked) return showLogin();
+    $('#nav a[data-route="tags"]').hidden = me.photos === false;   // the tag pages need Immich
     if (me.locked) replace($('#who'), h('button', { type: 'button', title: 'Sign out', onclick: async () => { await post('/api/logout'); location.reload(); } }, me.user, ' ·  sign out'));
     await loadOverview();
     refreshCommentCount(); refreshQuestionCount();

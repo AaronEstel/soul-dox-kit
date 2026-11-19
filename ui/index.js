@@ -27,31 +27,33 @@ const NOT_NAMES = config.viewer.notNames;
 const MIN_SHORT = 3;                // shortest standalone first name / nickname
 const MIN_HANDLE = 5;               // shortest platform handle worth matching
 const DOC_DIRS = ['memory', 'life', 'meta'];
-const FIRST_YEAR = 2006;            // earlier dailies are one-offs or misdated (mirrors rollup-status.js)
-const SPARSE_DAYS = 5;
-const YEARLY_ONLY_DAYS = 60;
+// when a summary is due and when it's stale: the same rules rollup-status.js prints by
+const { FIRST_YEAR, SPARSE_DAYS, YEARLY_ONLY_DAYS, sourceKey, staleReasons: staleWhy } = require('../scripts/lib/rollup-rules');
+const staleReasons = (stamp, now) => staleWhy(stamp, now).map((r) => r.text);
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const readIf = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
+// A file's text, or something made from it, kept until its size or modified time changes.
+const kept = new Map(); // file -> { key, value }
+function keep(file, make = (text) => text) {
+  let st;
+  try { st = fs.statSync(file); } catch { kept.delete(file); return null; }
+  const key = `${st.size}:${st.mtimeMs}`;
+  const hit = kept.get(file);
+  if (hit && hit.key === key) return hit.value;
+  const text = readIf(file);
+  if (text === null) return null;
+  const value = make(text);
+  kept.set(file, { key, value });
+  return value;
+}
 const listMd = (dir) => { try { return fs.readdirSync(dir).filter((f) => f.endsWith('.md')).sort(); } catch { return []; } };
 
 function familyOf(label) {
   const p = label.replace(/\s*@\S+/g, '').replace(/\s*\(.*?\)/g, '').replace(/\s*\[.*?\]/g, '').trim();
   for (const f of FAMILIES) if (p === f || p.startsWith(f + ' ') || p.startsWith(f + ':')) return f;
   return p.split(':')[0].trim() || 'Other';
-}
-
-// Same grouping rollup-status.js uses for its staleness stamps.
-function sourceKey(tag) {
-  let m;
-  if ((m = tag.match(/_raw\/google\/extracted\/Takeout\/([^/]+)/))) return `google/${m[1]}`;
-  if ((m = tag.match(/_raw\/llm-chats\/([^/]+)/))) return `llm-chats/${m[1]}`;
-  if ((m = tag.match(/_raw\/([^/ *]+)/))) return m[1].toLowerCase();
-  if (/^Claude\//.test(tag)) return 'llm-chats/Claude';
-  if (/Roam Research/.test(tag)) return 'roam';
-  if (/DeviantArt/.test(tag)) return 'deviantart';
-  return 'other';
 }
 
 // ---- parsing ---------------------------------------------------------------
@@ -136,7 +138,7 @@ function buildPeople(root) {
   try { aliases = JSON.parse(fs.readFileSync(path.join(root, 'meta', 'aliases.json'), 'utf8')); } catch {}
   const people = [];
   for (const f of listMd(dir)) {
-    const md = readIf(path.join(dir, f));
+    const md = keep(path.join(dir, f));
     if (md === null) continue;
     const slug = f.slice(0, -3);
     const name = (md.match(/^#\s+(.+)$/m) || [])[1]?.trim() || slug;
@@ -182,6 +184,20 @@ function buildPeople(root) {
 // Parsed daily files, keyed by filename, kept across rebuilds so a change to one file
 // only re-reads that file (reading all 5,800 from disk is what makes a cold build slow).
 const dayCache = new Map(); // file -> { key, day }
+// Docs the same way: path -> { key, md, hash, title }, so a request never reads them from disk
+const docCache = new Map();
+function cachedDoc(root, rel) {
+  let st;
+  try { st = fs.statSync(path.join(root, rel)); } catch { docCache.delete(rel); return null; }
+  const key = `${st.size}:${st.mtimeMs}`;
+  const hit = docCache.get(rel);
+  if (hit && hit.key === key) return hit;
+  const md = readIf(path.join(root, rel));
+  if (md === null) return null;
+  const doc = { key, md, hash: hashOf(md), title: ((md.match(/^#\s+(.+)$/m) || [])[1] || '').trim() };
+  docCache.set(rel, doc);
+  return doc;
+}
 
 // `changed` (a Set of daily filenames the watcher reported) lets a rebuild skip even the stat
 // call for everything else; null means check every file.
@@ -215,27 +231,31 @@ function build(root, { changed = null } = {}) {
   for (const f of listMd(path.join(root, 'timeline', 'monthly'))) {
     const id = f.slice(0, -3);
     if (!/^\d{4}-\d{2}$/.test(id)) continue;
-    const md = readIf(path.join(root, 'timeline', 'monthly', f));
-    if (md !== null) months.set(id, parseSummary(id, md));
+    const sum = keep(path.join(root, 'timeline', 'monthly', f), (md) => parseSummary(id, md));
+    if (sum) months.set(id, sum);
   }
   const years = new Map();
   for (const f of listMd(path.join(root, 'timeline', 'yearly'))) {
     const id = f.slice(0, -3);
     if (!/^\d{4}$/.test(id)) continue;
-    const md = readIf(path.join(root, 'timeline', 'yearly', f));
-    if (md !== null) years.set(id, parseSummary(id, md));
+    const sum = keep(path.join(root, 'timeline', 'yearly', f), (md) => parseSummary(id, md));
+    if (sum) years.set(id, sum);
   }
 
   const { people, patternMap, regex, aliases } = buildPeople(root);
   timings.summaries = Date.now() - t0 - timings.parse;
   const bySlug = new Map(people.map((p) => [p.slug, p]));
+  // Matching every day against every name is the slow part of a rebuild, so a day keeps its result until its
+  // file changes or the names do (a dossier added or renamed, an alias learned).
+  const namesKey = [...patternMap].map(([pat, slug]) => `${pat}=${slug}`).join('|');
   for (const day of days.values()) {
-    day.people = {}; // recomputed every build: dossiers and aliases may have changed
-    if (!regex) continue;
-    for (const m of day.text.matchAll(regex)) {
-      const slug = patternMap.get(m[0]);
-      if (!slug) continue;
-      day.people[slug] = (day.people[slug] || 0) + 1;
+    if (day.namesKey !== namesKey) {
+      day.people = {};
+      day.namesKey = namesKey;
+      if (regex) for (const m of day.text.matchAll(regex)) {
+        const slug = patternMap.get(m[0]);
+        if (slug) day.people[slug] = (day.people[slug] || 0) + 1;
+      }
     }
     for (const [slug, n] of Object.entries(day.people)) bySlug.get(slug).mentions.set(day.date, n);
   }
@@ -259,7 +279,8 @@ function build(root, { changed = null } = {}) {
 
   // Docs: README plus every markdown file under memory/, life/, meta/ (two levels deep).
   const docs = [];
-  if (fs.existsSync(path.join(root, 'README.md'))) docs.push({ path: 'README.md', group: 'root', title: 'README' });
+  const addDoc = (rel, group, title) => { const d = cachedDoc(root, rel); if (d) docs.push({ path: rel, group, title: title || d.title || rel.split('/').pop().slice(0, -3), md: d.md, hash: d.hash }); };
+  addDoc('README.md', 'root', 'README');
   for (const g of DOC_DIRS) {
     const walk = (rel, depth) => {
       let entries = [];
@@ -267,17 +288,15 @@ function build(root, { changed = null } = {}) {
       for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
         const r = `${rel}/${e.name}`;
         if (e.isDirectory() && depth < 2 && e.name !== 'agent-logs') walk(r, depth + 1);
-        else if (e.isFile() && e.name.endsWith('.md') && r !== 'meta/comments.md' && r !== 'meta/questions.md') { // comments and questions have their own pages
-          const head = readIf(path.join(root, r)) || '';
-          const title = (head.match(/^#\s+(.+)$/m) || [])[1] || e.name.slice(0, -3);
-          docs.push({ path: r, group: g, title: title.trim() });
-        }
+        else if (e.isFile() && e.name.endsWith('.md') && r !== 'meta/comments.md' && r !== 'meta/questions.md') addDoc(r, g); // comments and questions have their own pages
       }
     };
     walk(g, 0);
   }
 
-  return { root, days, dates, months, years, people, bySlug, aliases, families, docs, builtAt: new Date().toISOString(), buildMs: Date.now() - t0, timings };
+  const docByPath = new Map(docs.map((d) => [d.path, d]));
+  for (const rel of [...docCache.keys()]) if (!docByPath.has(rel)) docCache.delete(rel);
+  return { root, days, dates, months, years, people, bySlug, aliases, families, docs, docByPath, periods: new Map(), builtAt: new Date().toISOString(), buildMs: Date.now() - t0, timings };
 }
 
 // ---- queries ---------------------------------------------------------------------
@@ -291,14 +310,24 @@ function dayStats(day) {
   return { date: day.date, events, families: day.families, people: day.people };
 }
 
+// The days of a year or month, and their totals, worked out once per build rather than by scanning every day
+// for each month on each request.
 function periodDays(S, prefix) {
-  const out = [];
-  for (const d of S.dates) if (d.startsWith(prefix)) out.push(S.days.get(d));
-  return out;
+  if (!S.byPeriod) {
+    S.byPeriod = new Map();
+    for (const d of S.dates) for (const p of [d.slice(0, 4), d.slice(0, 7)]) (S.byPeriod.get(p) || S.byPeriod.set(p, []).get(p)).push(S.days.get(d));
+  }
+  return S.byPeriod.get(prefix) || [];
 }
 
 function periodSummary(S, prefix) {
-  const ds = periodDays(S, prefix);
+  const hit = S.periods.get(prefix);
+  if (hit) return hit;
+  const sum = periodTotals(periodDays(S, prefix));
+  S.periods.set(prefix, sum);
+  return sum;
+}
+function periodTotals(ds) {
   const families = {};
   const people = {};
   const sources = {};
@@ -308,18 +337,6 @@ function periodSummary(S, prefix) {
     for (const n of Object.values(d.families)) events += n;
   }
   return { days: ds.length, events, families, people, sources };
-}
-
-// Staleness rules copied from scripts/rollup-status.js so the UI agrees with the CLI.
-function staleReasons(stamp, now) {
-  if (!stamp || !stamp.date) return ['no stamp'];
-  const reasons = [];
-  for (const [k, n] of Object.entries(now.sources)) {
-    const was = stamp.sources?.[k] || 0;
-    if (!was) reasons.push(`new source ${k} (${n})`);
-    else if (n - was >= 5 && n >= was * 1.25) reasons.push(`${k} ${was}→${n}`);
-  }
-  return reasons;
 }
 
 function summaryState(S, id, now) {
@@ -345,7 +362,12 @@ function pageInfo(S, id) {
   if ((m = id.match(/^m\/(\d{4}-\d{2})$/))) { const s = S.months.get(m[1]); return s ? { id, kind: 'month', title: s.heading, path: `timeline/monthly/${m[1]}.md`, hash: s.hash, md: s.md } : null; }
   if ((m = id.match(/^y\/(\d{4})$/))) { const s = S.years.get(m[1]); return s ? { id, kind: 'year', title: s.heading, path: `timeline/yearly/${m[1]}.md`, hash: s.hash, md: s.md } : null; }
   if ((m = id.match(/^p\/([a-z0-9-]+)$/))) { const p = S.bySlug.get(m[1]); return p ? { id, kind: 'person', title: p.name, path: `people/${m[1]}.md`, hash: p.hash, md: p.md } : null; }
-  if ((m = id.match(/^doc\/(.+)$/))) { const d = docRead(S, m[1]); return d ? { id, kind: 'doc', title: (d.md.match(/^#\s+(.+)$/m) || [])[1] || m[1], path: m[1], hash: hashOf(d.md), md: d.md } : null; }
+  if ((m = id.match(/^doc\/(.+)$/))) {
+    const d = S.docByPath.get(m[1]);   // a listed doc is already read; anything else is read now
+    if (d) return { id, kind: 'doc', title: (d.md.match(/^#\s+(.+)$/m) || [])[1] || m[1], path: m[1], hash: d.hash, md: d.md };
+    const x = docRead(S, m[1]);
+    return x ? { id, kind: 'doc', title: (x.md.match(/^#\s+(.+)$/m) || [])[1] || m[1], path: m[1], hash: hashOf(x.md), md: x.md } : null;
+  }
   return null;
 }
 
@@ -472,7 +494,7 @@ function overview(S, reads) {
   let unreadDays = 0, changedDays = 0;
   const years = yearIds.map((y) => {
     const ys = periodSummary(S, y);
-    const monthIds = [...new Set(S.dates.filter((d) => d.startsWith(y)).map((d) => d.slice(0, 7)))].sort();
+    const monthIds = [...new Set(periodDays(S, y).map((d) => d.date.slice(0, 7)))].sort();
     const months = monthIds.map((m) => {
       const ms = periodSummary(S, m);
       const st = summaryState(S, m, ms);
@@ -560,7 +582,6 @@ function monthData(S, ym, reads) {
 function dayData(S, date, reads) {
   const day = S.days.get(date);
   if (!day) return null;
-  const i = S.dates.indexOf(date);
   const mmdd = date.slice(5);
   const sameDay = S.dates.filter((d) => d !== date && d.slice(5) === mmdd);
   const month = S.months.get(date.slice(0, 7));
@@ -704,8 +725,8 @@ function search(S, q, { kinds, limit = 100, offset = 0, from, to } = {}) {
   }
   if (want.has('doc')) {
     for (const d of S.docs) {
-      const text = readIf(path.join(S.root, d.path));
-      if (text === null || !matchesAll(text)) continue;
+      const text = d.md;
+      if (!matchesAll(text)) continue;
       counts.doc++;
       hits.push({ kind: 'doc', id: d.path, title: d.title, n: countFirst(text), snippet: snippet(text, first) });
     }
@@ -750,11 +771,16 @@ function createStore(root, { log = () => {} } = {}) {
     const dir = path.join(root, rel);
     if (!fs.existsSync(dir)) continue;
     try {
-      const w = fs.watch(dir, { persistent: false }, (_, name) => {
+      const onChange = (_, name) => {
         if (name && !/\.(md|json)$/.test(name)) return;
+        if (rel === 'meta' && /^(comments|questions)\.md(\.tmp-\d+)?$/.test(name || '')) return;   // the viewer's own pages; read when asked for
         if (rel === 'timeline/daily') { if (name && changed) changed.add(name); else changed = null; }
         schedule();
-      });
+      };
+      // doc folders have subfolders (memory/keep, life/projects): watched too where the platform can
+      let w;
+      try { w = fs.watch(dir, { persistent: false, recursive: !rel.startsWith('timeline/') }, onChange); }
+      catch { w = fs.watch(dir, { persistent: false }, onChange); }
       w.on('error', () => { changed = null; });
     } catch (e) { log(`cannot watch ${rel}: ${e.message}`); }
   }
@@ -774,7 +800,7 @@ function createStore(root, { log = () => {} } = {}) {
     familiesByMonth: () => familiesByMonth(S),
     status: () => status(S),
     search: (q, o) => search(S, q, o),
-    docs: () => S.docs,
+    docs: () => S.docs.map(({ path: p, group, title }) => ({ path: p, group, title })),
     doc: (rel) => docRead(S, rel),
   };
 }
