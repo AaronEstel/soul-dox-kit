@@ -152,4 +152,52 @@ function setCommentStatus(root, id, status, reply) {
   return listComments(root).find((c) => c.id === id) || null;
 }
 
-module.exports = { loadReads, markRead, markAllRead, snapshot, listComments, addComment, setCommentStatus, COMMENTS_REL };
+// ---- activity log -----------------------------------------------------------------------
+// What's done in the viewer is itself part of the record (an evening spent rereading a year, a correction, a
+// search), so each action is a line in <raw>/viewer/activity.jsonl, which sources/viewer.js turns into day lines:
+//   { at (ISO, UTC), user, kind: 'read' | 'search' | 'comment' | 'answer' | 'untag' | 'tag' | 'upkeep', … }
+// It sits with the exports, so it's never committed. A failure to write it never fails the request.
+const activityFile = (raw) => path.join(raw, 'viewer', 'activity.jsonl');
+const lastSearch = new Map();   // user -> the query just logged, so paging through results isn't logged again
+function logActivity(raw, user, entry) {
+  try {
+    if (entry.kind === 'search') {
+      const q = String(entry.q || '').trim();
+      if (q.length < 2 || lastSearch.get(user) === q) return;
+      lastSearch.set(user, q);
+      entry = { ...entry, q: q.slice(0, 200) };
+    }
+    fs.mkdirSync(path.dirname(activityFile(raw)), { recursive: true });
+    fs.appendFileSync(activityFile(raw), `${JSON.stringify({ at: new Date().toISOString(), user: user || 'me', ...entry })}\n`);
+  } catch { /* the log is a nicety */ }
+}
+
+// The first time, the log starts with what was already known: each page's latest read, the comments in
+// meta/comments.md and the answers in meta/questions.md (their times are this computer's local time).
+function backfillActivity(raw, root) {
+  if (fs.existsSync(activityFile(raw)) || !fs.existsSync(raw)) return 0;
+  const rows = [];
+  try {
+    for (const f of fs.readdirSync(DATA)) {
+      const m = f.match(/^reads-(.+)\.json$/);
+      if (!m) continue;
+      for (const [page, r] of Object.entries(JSON.parse(fs.readFileSync(path.join(DATA, f), 'utf8')))) if (r && r.at) rows.push({ at: r.at, user: m[1], kind: 'read', page });
+    }
+  } catch { /* no reading state */ }
+  const local = (s) => { const d = new Date(s.replace(' ', 'T')); return isNaN(d) ? null : d.toISOString(); };
+  for (const c of listComments(root)) { const at = local(c.at || ''); if (at) rows.push({ at, user: c.user, kind: 'comment', page: c.page, text: String(c.text || '').slice(0, 300) }); }
+  try {
+    const text = fs.readFileSync(path.join(root, 'meta', 'questions.md'), 'utf8');
+    for (const block of text.split(/^## /m).slice(1)) {
+      const page = (block.match(/\]\(([^)]+)\)/) || [])[1];
+      for (const a of block.matchAll(/^Answer \(([^,]+), (\d{4}-\d{2}-\d{2} \d{2}:\d{2})\):/gm)) { const at = local(a[2]); if (at) rows.push({ at, user: a[1], kind: 'answer', page: page ? pathToId(page) || page : null }); }
+    }
+  } catch { /* no questions */ }
+  if (!rows.length) return 0;
+  rows.sort((a, b) => (a.at < b.at ? -1 : 1));
+  fs.mkdirSync(path.dirname(activityFile(raw)), { recursive: true });
+  fs.writeFileSync(activityFile(raw), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  return rows.length;
+}
+
+module.exports = { loadReads, markRead, markAllRead, snapshot, listComments, addComment, setCommentStatus, logActivity, backfillActivity, COMMENTS_REL };
