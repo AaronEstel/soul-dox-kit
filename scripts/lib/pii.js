@@ -130,6 +130,9 @@ function maskPII(text) {
     .replace(/(\breceipt\b[^#·"]{0,40}\[?#)[A-Z0-9]{3,}(?:\s?-[A-Z0-9]+)*/gi, '$1[receipt]')
     .replace(/(\(Order #)[A-Z0-9]{10,}\b/g, '$1[order]')
     .replace(/\b((?:ending|ends) (?:in|with) )\d{4}\b/gi, '$1[last 4]')
+    // W-2 box d and card statements' "Account Ending 1-23456"
+    .replace(/(\bcontrol (?:number|no\.?|#)\s*:?\s*)[A-Z0-9-]{5,}\b/gi, '$1[number]')
+    .replace(/(\baccount ending\s*:?\s*)[\d-]{4,}\b/gi, '$1[last digits]')
     // Chase alert subjects: "account ending in (...1234)"
     .replace(/\b((?:ending|ends) (?:in|with) )\(\.\.\.\d{3,4}\)/gi, '$1[last 4]')
     // Two-factor setup links carry the shared secret (and a %40-encoded email): drop the whole URL
