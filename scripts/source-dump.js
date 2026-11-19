@@ -5,30 +5,47 @@
 // Usage:
 //   node scripts/source-dump.js 2009-07            # one month
 //   node scripts/source-dump.js 2008               # whole year
+//   node scripts/source-dump.js 2009-07 --days     # the month's day files first (citations left off), then the sources
+//   node scripts/source-dump.js 2009-07 --days-only
+//   node scripts/source-dump.js 2009-07 --days-only --cites=netflix,google/Fit   # only the day lines those sources wrote
 //   node scripts/source-dump.js 2009-07 --only=messenger,twitter
 //   node scripts/source-dump.js 2024 --all          # also the records too many to read (most Twitter likes)
 //   node scripts/source-dump.js 2019-06-23 --only=photos --all --ids   # one day; --ids adds each entry's locator
+//   node scripts/source-dump.js 2009-07 --flat      # every message line with its date and sender (for scripts)
+//   node scripts/source-dump.js 2009-07 --fresh     # re-read the exports rather than the saved records
 //
 // Every source is a plugin (sources/*.js; docs/plugins.md): those with dump: 'thread' print as conversations,
 // those with 'posts' as entries on their days. --only takes plugin ids (or a family, like messenger). Sources whose
-// day lines already carry their full content (Netflix, Amazon, Calendar, YouTube…) have no dump; read the daily
-// files for those. Links fetch-links.js has read get their title and description after them. Times are shown on the
+// day lines already carry their full content (Netflix, Amazon, Calendar, YouTube…) have no dump; --days prints
+// those lines. Links fetch-links.js has read get their title and description after them. Times are shown on the
 // owner's clock: config.timezone, or the zone config.timezones gives for that date (lib/local-time.js).
+//
+// Conversations are printed to be read in as few words as possible: a heading per day, then "HH:MM Sender: text",
+// with "^" for the sender when it's the same as the line above. --flat prints "YYYY-MM-DD HH:MM Sender: text" on
+// every line instead, which is what the search index and orbit.js parse.
+//
+// Records are read from the copy lib/record-cache.js keeps (a few seconds instead of a minute), which is made
+// again whenever an export, the config or the kit's code changes.
 
+const fs = require('fs');
+const path = require('path');
 const { dumpRecords, withPluginFlags } = require('./lib/plugins');
-withPluginFlags();
+withPluginFlags((p) => p.dump);   // only the plugins it prints
 const { loadStore: loadLinks, annotate } = require('./lib/links');
-const { DATA } = require('./lib/paths');
+const { DATA, DAILY } = require('./lib/paths');
 const { localStamp, localMidnight } = require('./lib/local-time');
 
-const period = process.argv[2];
+const args = process.argv.slice(2);
+const period = args[0];
 if (!/^\d{4}(-\d{2}){0,2}$/.test(period || '')) {
-  console.error('Usage: node scripts/source-dump.js YYYY[-MM[-DD]] [--only=a,b] [--all] [--ids]');
+  console.error('Usage: node scripts/source-dump.js YYYY[-MM[-DD]] [--days|--days-only] [--cites=a,b] [--only=a,b] [--all] [--ids] [--flat] [--fresh]');
   process.exit(1);
 }
-const onlyArg = process.argv.find(a => a.startsWith('--only='));
+const has = (flag) => args.includes(flag);
+const onlyArg = args.find(a => a.startsWith('--only='));
 const ONLY = onlyArg ? new Set(onlyArg.slice(7).split(',')) : null;
 const want = s => !ONLY || ONLY.has(s);
+const flat = has('--flat');
 
 const firstDay = period.length === 4 ? `${period}-01-01` : period.length === 7 ? `${period}-01` : period;
 const nextDay = (() => {
@@ -40,25 +57,68 @@ const nextDay = (() => {
 })();
 const start = localMidnight(firstDay), end = localMidnight(nextDay);
 const inRange = ms => ms >= start && ms < end;
-const stamp = localStamp;
+const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const dow = day => DOW[new Date(`${day}T12:00:00Z`).getUTCDay()];
+const out = [];
+const print = line => out.push(line);
+// A line inside a message that starts like one of this file's headings (an AI's "### Summary") gets a space in
+// front, so neither a reader nor a script takes it for the start of a day or a conversation.
+const entry = (line, links) => annotate(line, links).replace(/\n(?=#{2,4} )/g, '\n ');
 
-const byDay = {};   // day → [{ms, line}]
-const { threads: pt, posts } = dumpRecords(inRange, want, { all: process.argv.includes('--all'), ids: process.argv.includes('--ids') });
-for (const p of posts) {
-  const { day, time } = stamp(p.ms);
-  (byDay[day] ||= []).push({ ms: p.ms, line: `[${time}] ${p.text}` });
+// ---- the day files, without their citations ----
+// --cites keeps only the lines citing those sources, named as rollup-status.js names them (the folder under _raw/)
+const citesArg = args.find(a => a.startsWith('--cites='));
+const CITES = citesArg ? new Set(citesArg.slice(8).split(',')) : null;
+if (has('--days') || has('--days-only')) {
+  const { sourceKey } = require('./lib/rollup-rules');
+  const cited = l => [...l.matchAll(/\*Source: ([^*]+)\*/g)].some(m => CITES.has(sourceKey(m[1])));
+  const files = fs.existsSync(DAILY) ? fs.readdirSync(DAILY).filter(f => f.startsWith(period) && /^\d{4}-\d{2}-\d{2}\.md$/.test(f)).sort() : [];
+  print(`# Day files: ${files.length} in timeline/daily/ for ${period} (filed by UTC day; "— *Source: …*" left off each line${CITES ? `; only lines from ${[...CITES].join(', ')}` : ''})`);
+  for (const f of files) {
+    const day = f.slice(0, 10);
+    const lines = [];
+    for (const l of fs.readFileSync(path.join(DAILY, f), 'utf8').split(/\r?\n/)) {
+      if (!l.trim() || /^# \d{4}-\d{2}-\d{2}\s*$/.test(l) || /^## Events\s*$/.test(l)) continue;
+      if (CITES && !cited(l)) continue;
+      lines.push(/^## /.test(l) ? `${l.slice(3).trim()}:` : l.replace(/\s+—\s+\*Source: [^*]*\*\s*$/, ''));
+    }
+    if (lines.length) print(`\n## ${day} ${dow(day)}\n${lines.join('\n')}`);
+  }
+  if (!has('--days-only')) print(`\n# Full sources for ${period} (local time)`);
 }
-const threads = pt.map(t => ({
-  title: t.title,
-  msgs: t.msgs.map(m => { const { day, time } = stamp(m.ms); return { ms: m.ms, line: `${day} ${time} ${m.author}: ${m.text}` }; }),
-}));
 
-const LINKS = loadLinks(DATA);
-for (const day of Object.keys(byDay).sort()) {
-  console.log(`\n## ${day}`);
-  for (const { line } of byDay[day].sort((a, b) => a.ms - b.ms)) console.log(annotate(line, LINKS));
+// ---- the sources ----
+if (!has('--days-only')) {
+  const { threads, posts } = dumpRecords(inRange, want, { all: has('--all'), ids: has('--ids'), from: start, to: end, fresh: has('--fresh') });
+  const LINKS = loadLinks(DATA);
+
+  const byDay = {};   // day → [{ms, line}]
+  for (const p of posts) {
+    const { day, time } = localStamp(p.ms);
+    (byDay[day] ||= []).push({ ms: p.ms, line: `[${time}] ${p.text}` });
+  }
+  for (const day of Object.keys(byDay).sort()) {
+    print(`\n## ${day}${flat ? '' : ` ${dow(day)}`}`);
+    for (const { line } of byDay[day].sort((a, b) => a.ms - b.ms)) print(entry(line, LINKS));
+  }
+
+  for (const t of threads) t.msgs.sort((a, b) => a.ms - b.ms);
+  threads.sort((a, b) => a.msgs[0].ms - b.msgs[0].ms || (a.title < b.title ? -1 : a.title > b.title ? 1 : 0));
+  if (threads.length && !flat) print('\n(In conversations, "^" is the same sender as the line above.)');
+  for (const t of threads) {
+    print(`\n### ${t.title} — ${t.msgs.length} messages`);
+    let day = null, last = null, run = 0;
+    for (const m of t.msgs) {
+      const s = localStamp(m.ms);
+      if (flat) { print(entry(`${s.day} ${s.time} ${m.author}: ${m.text}`, LINKS)); continue; }
+      if (s.day !== day) { day = s.day; last = null; print(`#### ${day} ${dow(day)}`); }
+      // the sender again after ten lines of "^", so a reader who starts partway down is never far from a name
+      const same = m.author === last && run < 10;
+      run = same ? run + 1 : 0;
+      last = m.author;
+      print(entry(`${s.time} ${same ? '^' : `${m.author}:`} ${m.text}`, LINKS));
+    }
+  }
 }
-for (const t of threads.sort((a, b) => a.msgs[0].ms - b.msgs[0].ms)) {
-  console.log(`\n### ${t.title} — ${t.msgs.length} messages`);
-  for (const { line } of t.msgs.sort((a, b) => a.ms - b.ms)) console.log(annotate(line, LINKS));
-}
+
+process.stdout.write(`${out.join('\n')}\n`);

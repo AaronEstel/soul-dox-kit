@@ -8,6 +8,7 @@ const config = require('./config');
 const { maskPII } = require('./pii');
 const { redactDeadnames } = require('../redact-deadname');
 const { transcript, voiceTag, videoTag, caption } = require('./voice');
+const { cachedRecords } = require('./record-cache');
 
 // maskPII until nothing changes: one pass can uncover another identifier ("6120 W 100 N": the road number goes
 // first, then the house number), which is why a parse used to be followed by redact-pii.js
@@ -54,11 +55,20 @@ function findPlugins() {
   return out;
 }
 
-// A plugin that needs Node flags (node:sqlite wants --experimental-sqlite in Node 22) can only be read by a process
+// The Node flags these plugins list that this process was started without and still needs: node:sqlite loads
+// without --experimental-sqlite from Node 22.13 on, so there it isn't one.
+function missingFlags(plugins) {
+  const [major, minor] = process.versions.node.split('.').map(Number);
+  const builtIn = (f) => f === '--experimental-sqlite' && (major > 22 || (major === 22 && minor >= 13));
+  return [...new Set(plugins.flatMap((p) => p.node || []))].filter((f) => !process.execArgv.includes(f) && !builtIn(f));
+}
+
+// A plugin that needs Node flags (node:sqlite wants --experimental-sqlite before Node 22.13) can only be read by a process
 // started with them. A script that reads every plugin calls this first: if this process lacks any of those flags,
 // it runs the same script again with them, waits, and exits with its status.
-function withPluginFlags() {
-  const flags = [...new Set([...findPlugins().values()].flatMap((p) => p.node || []))].filter((f) => !process.execArgv.includes(f));
+// `only` narrows it to the plugins the script will read (source-dump.js reads only those with a dump).
+function withPluginFlags(only = () => true) {
+  const flags = missingFlags([...findPlugins().values()].filter(only));
   if (!flags.length) return;
   const r = require('child_process').spawnSync(process.execPath, [...process.execArgv, ...flags, ...process.argv.slice(1)], { stdio: 'inherit' });
   process.exit(r.status ?? 1);
@@ -74,6 +84,11 @@ function check(r, plugin, seen) {
   seen.add(r.id);
   if (!r.kind) throw new Error(`${where}: no kind`);
   if (!(Number.isFinite(r.time) || /^\d{4}-\d{2}-\d{2}$/.test(r.day || ''))) throw new Error(`${where}: needs a time (UTC ms) or a day (YYYY-MM-DD)`);
+  // seconds since 1970 read as milliseconds land in early 1970: said once per plugin, since some files really are dated then
+  if (Number.isFinite(r.time) && !r.day && r.time > 0 && r.time < 1e11 && !seen.warned) {
+    seen.warned = true;
+    console.error(`${where}: time ${r.time} is in ${new Date(r.time).getUTCFullYear()}. If that's wrong, it may be in seconds (it should be UTC milliseconds).`);
+  }
   if (!r.ref || !r.ref.file) throw new Error(`${where}: no ref.file`);
   return { source: plugin.id, ...r };
 }
@@ -82,6 +97,11 @@ function readRecords(plugin, ctx = context()) {
   const seen = new Set();
   return [...plugin.read(ctx)].map((r) => check(r, plugin, seen));
 }
+
+// The same records for readers (source-dump.js, the media list), from the copy lib/record-cache.js keeps while
+// the export hasn't changed. range: { from, to } in UTC ms narrows them to the months around it; fresh: true
+// re-reads the export. These have no `data`; a plugin's own lines() gets its records from readRecords().
+const savedRecords = (plugin, ctx, range = {}) => cachedRecords(plugin, ctx, () => readRecords(plugin, ctx), range);
 
 const hhmm = (ms) => new Date(ms).toISOString().slice(11, 16);
 // a line with no label is just its text (TikTok's lines were written that way)
@@ -137,7 +157,7 @@ function render(plugin, records, ctx = context()) {
 function timelineLookup() {
   const DAILY = path.join(DATA, 'timeline', 'daily');
   const days = new Map();
-  let cites = null;
+  let cites = null, folders = null;
   const read = (d) => { if (!days.has(d)) { const f = path.join(DAILY, `${d}.md`); days.set(d, fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : ''); } return days.get(d); };
   const cited = (rel) => {
     if (!cites) {
@@ -146,8 +166,9 @@ function timelineLookup() {
         for (const m of read(f.slice(0, 10)).matchAll(/Source: _raw\/([^*]+?)\s*\*/g)) for (const s of m[1].split(/;\s*_raw\//)) cites.add(s.trim());
       }
     }
+    folders ||= [...cites].filter((c) => c.endsWith('/'));
     const r = rel.replace(/^_raw\//, '');
-    return cites.has(r) || [...cites].some((c) => c.endsWith('/') && r.startsWith(c));
+    return cites.has(r) || folders.some((c) => r.startsWith(c));
   };
   const shift = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
   return { read, cited, shift };
@@ -174,7 +195,7 @@ function write(byDay, { dry = false, present: isPresent = null } = {}) {
       // replaces(old) says yes (true: this line instead) or gives the line to put there (old, with its counts updated)
       const r = old !== l.line && l.replaces(old);
       const next = typeof r === 'string' ? scrub(r) : r ? l.line : old;
-      if (next !== old) { existing = existing.replace(old, next); swapped = true; replaced++; fresh.push(`${day} ${next} (replacing a line)`); }
+      if (next !== old) { existing = existing.replace(old, () => next); swapped = true; replaced++; fresh.push(`${day} ${next} (replacing a line)`); }
       return false;
     });
     const seen = new Set();
@@ -233,13 +254,14 @@ const msOf = (r) =>(Number.isFinite(r.time) ? r.time : Date.parse(`${r.day}T12:0
 // plugins as entries that each stand alone (a post, a note, a review). -> { threads: [{ title, msgs }], posts }
 // A record marked `detail` (one of thousands of likes) is left out unless `all` (the search index asks for it).
 // `ids` adds each record's ref.locator in brackets (an Immich asset id, a message number) to quote back.
-function dumpRecords(inRange, want = () => true, { all = false, ids = false } = {}) {
+// `from` and `to` (UTC ms) say which months' records to load at all; `fresh` re-reads the exports.
+function dumpRecords(inRange, want = () => true, { all = false, ids = false, from, to, fresh = false } = {}) {
   const ctx = context();
   const threads = [], posts = [];
   for (const p of findPlugins().values()) {
     if (!dumps(p) || !(want(p.id) || (p.family && want(p.family))) || (p.detect && !p.detect(ctx))) continue;
     const byThread = new Map();
-    for (const r of readRecords(p, ctx)) {
+    for (const r of savedRecords(p, ctx, { from, to, fresh })) {
       const mode = dumpMode(p, r);
       if (!mode || r.shadowed || (r.detail && !all)) continue;   // shadowed: another record has this one, more fully
       const ms = msOf(r);
@@ -258,7 +280,6 @@ function dumpRecords(inRange, want = () => true, { all = false, ids = false } = 
   }
   return { threads, posts };
 }
-const dumpThreads = (inRange, want) => dumpRecords(inRange, want).threads;
 
 // Every plugin's attachments, with what the record says about them: when, which conversation, who sent it.
 // -> [{ path, rel, type, ms, day, source, thread, author, people, record, transcript, tried, caption }]
@@ -268,7 +289,7 @@ function media(want = () => true) {
   const out = [];
   for (const p of findPlugins().values()) {
     if (!want(p.id) || (p.detect && !p.detect(ctx))) continue;
-    for (const r of readRecords(p, ctx)) {
+    for (const r of savedRecords(p, ctx)) {
       for (const a of r.attachments || []) {
         if (!a.path) continue;
         out.push({
@@ -282,4 +303,4 @@ function media(want = () => true) {
   return out;
 }
 
-module.exports = { findPlugins, withPluginFlags, context, readRecords, render, write, dumpRecords, dumpThreads, media, attachmentTag, recordText, dayOf, scrub };
+module.exports = { findPlugins, withPluginFlags, missingFlags, context, readRecords, savedRecords, render, write, dumpRecords, media, attachmentTag, recordText, dayOf, scrub };

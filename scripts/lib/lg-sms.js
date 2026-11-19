@@ -33,6 +33,7 @@ function undouble(text) {
 }
 
 function loadLgTexts(RAW) {
+  if (!DIR) return [];   // no such phone in the config
   const dir = path.join(RAW, DIR, 'internal', 'Others');
   if (!fs.existsSync(dir)) return [];
   const numbersFile = path.join(RAW, DIR, 'numbers.json');

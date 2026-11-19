@@ -63,7 +63,7 @@ function nameIndex() {
 
 function dumpYear(year) {
   return new Promise((resolve, reject) => {
-    execFile(process.execPath, [DUMP, String(year), '--all'], { cwd: DATA, env: { ...process.env, SOULDOX_DATA: DATA }, maxBuffer: 1 << 30 },
+    execFile(process.execPath, [DUMP, String(year), '--all', '--flat'], { cwd: DATA, env: { ...process.env, SOULDOX_DATA: DATA }, maxBuffer: 1 << 30 },
       (err, out) => err ? reject(err) : resolve(out));
   });
 }

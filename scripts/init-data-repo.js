@@ -7,12 +7,43 @@
 //   --owner  the name the archive is about, as it should appear in timeline lines
 //   --tz     the time zone exports' local times are in (default: this computer's)
 //   --git    also run `git init` in the new folder
+//
+//        node scripts/init-data-repo.js --update      (from an existing data repo)
+//   Writes the kit's current /rollup and /ingest commands over the archive's, after the kit has been updated.
+//   CLAUDE.md, the config and everything else are left alone: the archive's own rules belong in its CLAUDE.md.
 
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
 const args = process.argv.slice(2);
+
+if (args.includes('--update')) {
+  const { DATA } = require('./lib/paths');
+  const config = require('./lib/config');
+  const kit = path.resolve(__dirname, '..');
+  const from = path.join(kit, 'templates', 'data-repo', '.claude', 'commands'), to = path.join(DATA, '.claude', 'commands');
+  // the kit's path as the archive's commands already write it, else as a new archive would
+  let kitRef = null;
+  for (const name of fs.existsSync(to) ? fs.readdirSync(to) : []) {
+    const m = fs.readFileSync(path.join(to, name), 'utf8').match(/node (\S+?)\/scripts\/[\w-]+\.js/);
+    if (m) { kitRef = m[1]; break; }
+  }
+  if (!kitRef) { const r = path.relative(DATA, kit).split(path.sep).join('/') || '.'; kitRef = r.startsWith('../../..') ? kit.split(path.sep).join('/') : r; }
+  fs.mkdirSync(to, { recursive: true });
+  let changed = 0;
+  for (const name of fs.readdirSync(from)) {
+    const text = fs.readFileSync(path.join(from, name), 'utf8').split('{{OWNER}}').join(config.owner.name).split('{{KIT}}').join(kitRef);
+    const out = path.join(to, name);
+    const old = fs.existsSync(out) ? fs.readFileSync(out, 'utf8').replace(/\r\n/g, '\n') : null;
+    if (old === text) { console.log(`  ${name}: already current`); continue; }
+    fs.writeFileSync(out, text);
+    changed++;
+    console.log(`  ${name}: ${old === null ? 'added' : 'updated'}`);
+  }
+  console.log(changed ? `Updated ${changed} command file(s) in ${to}. Review the change with git diff before committing.` : 'Nothing to update.');
+  process.exit(0);
+}
 const opt = name => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : null; };
 const target = args.find((a, i) => !a.startsWith('--') && !['--owner', '--tz'].includes(args[i - 1]));
 const owner = opt('--owner');
@@ -68,5 +99,5 @@ if (args.includes('--git')) execFileSync('git', ['init', '-q'], { cwd: dest, std
 console.log(`Created ${dest} (${n} files). Next:
   1. Fill in soul-dox.config.js (your display names, handles, time zone).
   2. Request your exports: ${kitRel}/docs/sources.md, and unpack them under _raw/ as it describes.
-  3. From ${dest}, run the parsers, e.g. node ${kitRel}/scripts/parse-facebook-posts.js
+  3. From ${dest}: node ${kitRel}/scripts/run-source.js --all   (adds the day lines for every export it finds)
   4. Open an agent in ${dest} and run /rollup for the months that have data.`);

@@ -27,7 +27,7 @@ function threadName(title) {
 
 function dumpYear(DATA, year) {
   return new Promise((resolve, reject) => {
-    execFile(process.execPath, [DUMP, String(year), '--all'], { cwd: DATA, env: { ...process.env, SOULDOX_DATA: DATA }, maxBuffer: 1 << 30 },
+    execFile(process.execPath, [DUMP, String(year), '--all', '--flat'], { cwd: DATA, env: { ...process.env, SOULDOX_DATA: DATA }, maxBuffer: 1 << 30 },
       (err, out) => err ? reject(err) : resolve(out));
   });
 }
@@ -93,7 +93,8 @@ function parseDump(text) {
   return out;
 }
 
-// Every year the archive has day files for, three source-dump runs at a time
+// Every year the archive has day files for, three source-dump runs at a time (after the first, which saves the
+// records for the others to read: lib/record-cache.js)
 async function messageChunks(DATA, progress = () => {}) {
   const days = fs.readdirSync(path.join(DATA, 'timeline', 'daily')).filter(f => /^\d{4}-/.test(f)).sort();
   if (!days.length) return [];
@@ -102,6 +103,8 @@ async function messageChunks(DATA, progress = () => {}) {
   for (let y = first; y <= last; y++) years.push(y);
   const results = new Array(years.length);
   let next = 0, done = 0;
+  results[next++] = parseDump(await dumpYear(DATA, years[0]));
+  progress(++done, years.length);
   await Promise.all([0, 1, 2].map(async () => {
     while (next < years.length) {
       const i = next++;

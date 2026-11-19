@@ -4,6 +4,7 @@
 // Timeline: one "**Texts: Name**" line per conversation per day and one "**Calls: Name**" per person per day,
 // leaving out short codes and unknown numbers; source-dump.js has every message, masked.
 
+const fs = require('fs');
 const path = require('path');
 const { loadLgTexts } = require('../scripts/lib/lg-sms');
 const { loadAndroidTexts, loadAndroidCalls, KNOWN } = require('../scripts/lib/android-sms');
@@ -16,7 +17,7 @@ module.exports = {
   name: 'Texts and calls',
   describe: 'phones: config.devices.lgSms and config.devices.smsExports (see lib/lg-sms.js and lib/android-sms.js)',
   folder: (ctx) => [...((ctx.config.devices || {}).smsExports || []).map((x) => x.rel), (ctx.config.devices || {}).lgSms],
-  detect: () => true,
+  detect(ctx) { return this.folder(ctx).some((f) => f && fs.existsSync(path.join(ctx.RAW, f))); },
   dedupe: 'label',
   dump: 'posts',
   maskDump: true,

@@ -54,10 +54,14 @@ const DEFAULTS = {
   spotify: { musicCutoff: null },  // last day the extended streaming history covers
   calendar: { quietNames: [] },    // calendar names not shown in brackets on calendar lines
   orbit: { ignore: [] },           // contacts that aren't people (a bot, a gate intercom, a shop), left off the Orbit page
+  rollup: { firstYear: null },     // rollup-status.js leaves out years before it (stray or misdated day files)
   viewer: { notNames: [] },        // first names that are also common words or shared by public figures
   // photos: savedAlbums are Immich albums of saved pictures (art, memes), not camera photos (names or regexes);
   // albumSpans gives a device album's real dates where its name's years are rough: { name: ['YYYY-MM-DD', 'YYYY-MM-DD'] }
-  photos: { savedAlbums: [], albumSpans: {} },
+  // aiPaths and libraryPaths: where Immich external libraries of generated pictures and of other collections are
+  // mounted (path prefixes), so the viewer can tell them from camera photos; deviantart: show "Post to DA" in the
+  // viewer (needs immich_deviantart.py running beside Immich)
+  photos: { savedAlbums: [], albumSpans: {}, aiPaths: [], libraryPaths: [], deviantart: false },
   captionHost: 'localhost',
 };
 

@@ -108,6 +108,14 @@ module.exports = {
   spotify: { musicCutoff: null },              // first day not covered by the extended streaming history
   calendar: { quietNames: ['jane@example.com'] }, // calendars whose name isn't repeated on each line
   orbit: { ignore: ['Acme Pharmacy'] },          // contacts that aren't people, left off the viewer's Orbit page
+  photos: {                                      // the photos source and the viewer's photo pages (Immich)
+    savedAlbums: ['Memes', /^art refs/i],        // albums of saved pictures, not camera photos (names or regexes)
+    albumSpans: { 'Old phone (2015–2017)': ['2014-09-29', '2017-12-31'] },   // a device album's real dates
+    aiPaths: ['/mnt/generated/'],                // where an external library of generated pictures is mounted
+    libraryPaths: ['/mnt/collections/'],         // …and of other collections that aren't the owner's photos
+    deviantart: false,                           // true: the viewer offers "Post to DA" (immich_deviantart.py)
+  },
+  rollup: { firstYear: 2004 },                   // rollup-status.js leaves out earlier years (stray or misdated day files)
   viewer: { notNames: ['Eve', 'Grace'] },       // first names that are also words or public figures' names
   captionHost: 'localhost',                    // where scripts/caption_service.py runs
 };
