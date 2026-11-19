@@ -213,9 +213,10 @@ function status({ through = null } = {}) {
     const lacks = e.by === 'script' ? missing(e) : null;
     let st;
     if (e.off || mine.off) st = 'off';   // e.off: switched off in the config, which only the config can undo
+    // snoozing comes first, so a job known to be broken for now (an account in trouble) can be left alone a while
+    else if (mine.snoozed && mine.snoozed > now) st = 'snoozed';
     else if (lacks) st = 'blocked';
     else if (e.by === 'script' && lastRun && !lastRun.ok) st = 'failed';
-    else if (mine.snoozed && mine.snoozed > now) st = 'snoozed';
     else if (requested) st = 'waiting';
     else if (!fetched) st = e.by === 'script' ? 'due' : 'never';
     else if (!e.every) st = 'ok';

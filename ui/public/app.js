@@ -1881,11 +1881,11 @@ async function viewUpkeep() {
         acts(page(),
           e.by === 'request' ? btn('I’ve requested it', () => requested(e), 'primary') : btn('Done', () => arrived(e), 'primary', 'The new files are in place'),
           btn('Snooze 2 weeks', () => snooze(e)), noteBtn(), btn('Don’t track', () => untrack(e), 'quiet'))],
-      // a scheduled job that can't run or didn't work. Snoozing wouldn't hide it, so the only way out is to stop tracking it.
+      // a scheduled job that can't run or didn't work: snooze it while the cause is known, or stop tracking it
       broken: () => [
         head(e.status === 'failed' ? mark('failed', '✕', 'failed') : mark('todo', '!', 'can’t run')),
         why(), how(true),
-        acts(btn('Don’t track', () => untrack(e), 'quiet'))],
+        acts(btn('Snooze 2 weeks', () => snooze(e)), btn('Don’t track', () => untrack(e), 'quiet'))],
       waiting: () => {
         const late = e.waited > (e.arrives ?? 14) * 2 + 3;   // well past the usual wait (a month when that isn't known)
         return [
