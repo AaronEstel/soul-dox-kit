@@ -16,6 +16,8 @@ const trips = (config.trips || [])
   .map((t) => ({ from: Date.parse(`${t.from}T00:00:00Z`), until: Date.parse(`${t.to || t.from}T00:00:00Z`) + 2 * DAY, zone: t.zone }))
   .filter((t) => Number.isFinite(t.from) && Number.isFinite(t.until) && t.zone)
   .sort((a, b) => a.from - b.from);
+// back-to-back legs (a night in Nebraska, then Utah): each ends where the next begins
+for (let i = 0; i + 1 < trips.length; i++) trips[i].until = Math.min(trips[i].until, trips[i + 1].from);
 
 function homeZoneAt(ms) {
   let zone = config.timezone;
@@ -23,7 +25,12 @@ function homeZoneAt(ms) {
   return zone;
 }
 
+// migrate-local-days.js renders lines the old way (UTC days) to recognize what earlier runs wrote
+let utc = false;
+const useUtc = (on) => { utc = Boolean(on); };
+
 function zoneAt(ms) {
+  if (utc) return 'UTC';
   for (const t of trips) if (t.from <= ms && ms < t.until) return t.zone;
   return homeZoneAt(ms);
 }
@@ -56,4 +63,4 @@ function localMidnight(day) {
   return guess - offset;
 }
 
-module.exports = { zoneAt, homeZoneAt, localStamp, localMidnight };
+module.exports = { zoneAt, homeZoneAt, localStamp, localMidnight, useUtc };

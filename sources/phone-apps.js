@@ -6,6 +6,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { localStamp } = require('../scripts/lib/local-time');
 
 const NAMES = {
   'com.facebook.katana': 'Facebook', 'com.facebook.orca': 'Messenger', 'com.instagram.android': 'Instagram', 'com.zhiliaoapp.musically': 'TikTok',
@@ -43,7 +44,7 @@ module.exports = {
       const apps = JSON.parse(fs.readFileSync(path.join(base, file), 'utf8')).apps
         .map((a) => ({ ...a, ms: new Date(String(a.firstInstall).replace(' ', 'T')).getTime() }))
         .filter((a) => a.ms && new Date(a.ms).getFullYear() >= 2010);   // preinstalled apps carry a 2008/2009 date
-      const firstDay = apps.map((a) => new Date(a.ms).toISOString().slice(0, 10)).sort()[0];
+      const firstDay = apps.map((a) => localStamp(a.ms).day).sort()[0];
       for (const a of apps) {
         yield { id: `${dir}:${a.package}`, kind: 'install', time: a.ms, text: names[a.package] || a.package,
           data: { phone, named: names[a.package] || null, firstDay }, ref: { file: ctx.rel(path.join(base, file)) } };
@@ -59,7 +60,7 @@ module.exports = {
       xs.sort((a, b) => a.time - b.time);
       const named = [...new Set(xs.map((x) => x.data.named).filter(Boolean))];
       if (!named.length) continue;
-      const day = new Date(xs[0].time).toISOString().slice(0, 10);
+      const day = localStamp(xs[0].time).day;
       const setup = xs.length >= SETUP_MIN ? `${xs.length} apps restored from the previous phone` : day === xs[0].data.firstDay ? 'its first apps' : null;
       out.push(setup ? { time: xs[0].time, label: `Set up ${phone}`, aside: setup, text: named.join(', '), ref: xs[0].ref }
         : { time: xs[0].time, label: `Installed on ${phone}`, text: named.join(', '), ref: xs[0].ref });

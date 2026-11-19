@@ -4,6 +4,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { localStamp } = require('../scripts/lib/local-time');
 
 const dir = (ctx) => path.join(ctx.RAW, 'google', 'extracted', 'Takeout', 'Keep');
 const truncate = (t, max) => (!t || t.length <= max ? t : `${t.slice(0, max).replace(/\s+\S*$/, '')}…`);
@@ -47,7 +48,7 @@ module.exports = {
       if (r.data.trashed || r.data.flat.length <= 300) continue;
       const f = path.join(out, `${r.data.file.replace('.json', '')}.md`);
       if (fs.existsSync(f)) continue;
-      const day = new Date(r.time).toISOString().slice(0, 10);
+      const day = localStamp(r.time).day;
       fs.mkdirSync(out, { recursive: true });
       fs.writeFileSync(f, ctx.scrub(`${r.data.title ? `# ${r.data.title}\n\n` : `# Keep Note — ${day}\n\n`}*Created: ${day} | Source: ${r.ref.file}*\n\n${r.data.full}\n`));
       n++;

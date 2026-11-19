@@ -10,11 +10,12 @@
 
 const fs = require('fs');
 const path = require('path');
+const { localStamp } = require('../scripts/lib/local-time');
 
 const DAY = 864e5;
 const safe = (s) => s.replace(/[\x3c\x3e:"/\\|?*\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'untitled';
 const when = (s) => { const m = (s || '').match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : null; };
-const day = (ms) => new Date(ms).toISOString().slice(0, 10);
+const day = (ms) => localStamp(ms).day;
 const decode = (s) => s.replace(/&nbsp;/g, ' ').replace(/&lt;/g, '\x3c').replace(/&gt;/g, '\x3e').replace(/&quot;/g, '"').replace(/&apos;|&#39;/g, "'").replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(+d)).replace(/&amp;/g, '&');
 const TAG = /\x3c[^\x3e]+\x3e/g;
 // ENML (Evernote's XHTML) -> text; to-do boxes become [ ] and [x]

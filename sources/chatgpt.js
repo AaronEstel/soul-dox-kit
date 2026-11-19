@@ -8,6 +8,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { localStamp } = require('../scripts/lib/local-time');
 
 const dir = (ctx) => path.join(ctx.RAW, 'llm-chats', 'OpenAI', 'extracted');
 const truncate = (t, max = 80) => (!t || t.length <= max ? t : `${t.slice(0, max).replace(/\s+\S*$/, '')}…`);
@@ -57,7 +58,7 @@ module.exports = {
           data: { model: c.default_model_slug || '', images: imagePrompts(c.mapping), convo: c.id || null }, ref,
         };
         // the day it began is in the heading, since a month's dump may hold only the end of a long conversation
-        const began = new Date(c.create_time * 1000).toISOString().slice(0, 10);
+        const began = localStamp(c.create_time * 1000).day;
         let thread = `ChatGPT: "${title}" (began ${began})`;
         for (let n = 2; titles.has(thread); n++) thread = `ChatGPT: "${title}" (began ${began}, #${n})`;
         titles.add(thread);

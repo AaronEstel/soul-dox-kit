@@ -6,10 +6,11 @@
 
 const fs = require('fs');
 const path = require('path');
+const { localStamp } = require('../scripts/lib/local-time');
 const { loadLgTexts } = require('../scripts/lib/lg-sms');
 const { loadAndroidTexts, loadAndroidCalls, KNOWN } = require('../scripts/lib/android-sms');
 
-const hhmm = (ms) => new Date(ms).toISOString().slice(11, 16);
+const hhmm = (ms) => localStamp(ms).time;
 const KIND = { image: 'photo', video: 'video', audio: 'voice', file: 'file' };
 
 module.exports = {

@@ -6,10 +6,11 @@
 
 const fs = require('fs');
 const path = require('path');
+const { localStamp } = require('../scripts/lib/local-time');
 
 const file = (ctx) => path.join(ctx.RAW, 'immich', 'photos.jsonl');
 const PER_DAY = 12;
-const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10);
+const dayOf = (ms) => localStamp(ms).day;
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 // Immich gives a video's length in milliseconds here ("0:00:15.86" elsewhere)
 const clock = (d) => {
@@ -88,7 +89,7 @@ module.exports = {
       // older picture kept on that phone (copied from an earlier phone, or someone else's); one dated after carries
       // the date it was copied off, so it has no day.
       // config.photos.albumSpans gives exact dates where the name's years are only roughly right
-      const day = new Date(a.time).toISOString().slice(0, 10);
+      const day = localStamp(a.time).day;
       const span = a.albums.map((x) => {
         const set = spans[x] || spans[x.replace(/^google-photos\//, '')];
         if (set) return [x, set[0], set[1]];

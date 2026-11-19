@@ -74,7 +74,9 @@ function withPluginFlags(only = () => true) {
   process.exit(r.status ?? 1);
 }
 
-const dayOf = (r) => r.day || new Date(r.time).toISOString().slice(0, 10);
+// A record's day and clock time are the owner's at that moment (config.timezones and config.trips, lib/local-time.js)
+const { localStamp } = require('./local-time');
+const dayOf = (r) => r.day || localStamp(r.time).day;
 
 function check(r, plugin, seen) {
   const where = `${plugin.id} record ${r && r.id}`;
@@ -103,7 +105,7 @@ function readRecords(plugin, ctx = context()) {
 // re-reads the export. These have no `data`; a plugin's own lines() gets its records from readRecords().
 const savedRecords = (plugin, ctx, range = {}) => cachedRecords(plugin, ctx, () => readRecords(plugin, ctx), range);
 
-const hhmm = (ms) => new Date(ms).toISOString().slice(11, 16);
+const hhmm = (ms) => localStamp(ms).time;
 // a line with no label is just its text (TikTok's lines were written that way)
 const format = (l) => (!l.label ? `- ${l.text} — *Source: ${l.ref.file}*` : `- ${Number.isFinite(l.time) ? `[${hhmm(l.time)}] ` : ''}**${l.label}**${l.aside ? ` (${l.aside})` : ''}${l.after || ''}${l.text ? `: ${l.text}` : ''} — *Source: ${l.ref.file}*`);
 
