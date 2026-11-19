@@ -62,7 +62,10 @@ function runCommand(cmd, minutes = 30) {
   const r = kind === 'powershell'
     ? spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', file, '-Data', DATA, ...rest], { cwd: DATA, encoding: 'utf8', timeout: minutes * 60000, env: { ...process.env, SOULDOX_DATA: DATA } })
     : spawnSync(process.execPath, [file, ...rest], { cwd: DATA, encoding: 'utf8', timeout: minutes * 60000, maxBuffer: 1 << 28, env: { ...process.env, SOULDOX_DATA: DATA } });
-  const lines = `${r.stdout || ''}\n${r.stderr || ''}`.split(/[\r\n]+/).map((l) => l.trim()).filter((l) => l && !/ExperimentalWarning|--trace-warnings/.test(l));
+  // what it printed last: its own report, or when it failed or said nothing, the last thing it complained of
+  const tidy = (text) => String(text || '').split(/[\r\n]+/).map((l) => l.trim()).filter((l) => l && !/ExperimentalWarning|--trace-warnings/.test(l));
+  const out = tidy(r.stdout), err = tidy(r.stderr);
+  const lines = r.status === 0 && out.length ? out : [...out, ...err];
   const timedOut = r.error && r.error.code === 'ETIMEDOUT';
   return { ok: r.status === 0, summary: timedOut ? `stopped after ${minutes} minutes` : (lines.pop() || (r.error ? r.error.message : '')).slice(0, 300), ms: Date.now() - t0 };
 }
