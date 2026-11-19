@@ -2,6 +2,7 @@
 // Build Immich upload metadata for all Grok assets:
 //   - _raw/Grok/extracted/assets/   (export dump — mix of generated + user uploads)
 //   - _raw/Grok/imagine download/   (manually downloaded — imagine_*.jpg + generated_video_*.mp4)
+//   - _raw/Grok/generated/          (a later download of the whole library; only files not in imagine download/)
 //
 // Uses media_posts from prod-grok-backend.json to get timestamps and prompts.
 // Asset UUIDs that match media_post IDs are Grok Imagine generated images.
@@ -16,6 +17,7 @@ const { DATA } = require('./lib/paths');
 const ROOT = DATA;
 const ASSETS_DIR = path.join(ROOT, '_raw/Grok/extracted/assets');
 const IMAGINE_DIR = path.join(ROOT, '_raw/Grok/imagine download');
+const GENERATED_DIR = path.join(ROOT, '_raw/Grok/generated');
 const GROK_DIR = path.join(ROOT, '_raw/Grok/extracted/ttl/30d/export_data');
 const OUT_PATH = path.join(ROOT, 'meta/upload-metadata-grok.json');
 
@@ -98,6 +100,29 @@ for (const file of imagineFiles) {
   }
 }
 
+// ── generated/ ────────────────────────────────────────────────────────────────
+// A later full download of the library (imagine_* + generated_video_<id>.mp4, beside _manifest.json), and of the
+// Imagine posts it didn't list (imagine_*, and edited_image_* for edits of an uploaded picture; _manifest-unsaved-posts.json).
+// Files already in imagine download/ under the same name are the same bytes, so only the rest are added.
+let generatedNew = 0;
+if (fs.existsSync(GENERATED_DIR)) {
+  for (const file of fs.readdirSync(GENERATED_DIR)) {
+    if (imagineFiles.includes(file)) continue;
+    const m = file.match(/^(imagine|edited_image|generated_video)_([0-9a-f-]{36})\.(jpg|png|webp|mp4)$/);
+    if (!m) continue;
+    const post = postById[m[2]];
+    const entry = m[1] === 'generated_video'
+      ? { tags: ['grok', 'grok-aurora', 'generated-video'], albums: ['grok/aurora-generated'] }
+      : { tags: ['grok', 'grok-imagine', 'generated-image', ...(m[1] === 'edited_image' ? ['grok-edit'] : [])], albums: ['grok/imagine-generated'] };
+    if (post?.create_time) entry.timestamp = post.create_time;
+    const desc = descFromPost(post);
+    if (desc) entry.description = desc;
+    output[`_raw/Grok/generated/${file}`] = entry;
+    if (m[1] === 'generated_video') videoCount++; else imagineUUIDs.add(m[2]);
+    generatedNew++;
+  }
+}
+
 // ── extracted/assets/ ─────────────────────────────────────────────────────────
 const assetFiles = fs.readdirSync(ASSETS_DIR).filter(f => /\.(jpg|jpeg|webp|png)$/i.test(f));
 
@@ -137,6 +162,7 @@ fs.writeFileSync(OUT_PATH, JSON.stringify(output, null, 2));
 console.log(`\nOutput: ${Object.keys(output).length} files → ${OUT_PATH}`);
 console.log(`  Generated images (imagine/): ${imagineUUIDs.size}`);
 console.log(`  Generated videos (aurora):   ${videoCount}`);
+console.log(`  New in generated/:           ${generatedNew}`);
 console.log(`  Assets - generated:          ${assetsGenerated} (${assetsDupe} also in imagine download, will dedupe)`);
 console.log(`  Assets - user uploads:       ${assetsUploaded}`);
 if (skippedOther > 0) {
