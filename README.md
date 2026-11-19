@@ -26,11 +26,13 @@ my-archive/              ← your data repo (private)
    `templates/soul-dox.config.example.js`.
 3. **Request your exports.** [docs/sources.md](docs/sources.md) lists every supported source, how to request
    it, and where to unpack it under `_raw/`. Some take weeks, so request them all now.
-4. **Parse.** From your data repo: `node ../soul-dox-kit/scripts/parse-facebook-posts.js` and so on; then
-   `redact-deadname.js` and `redact-pii.js`.
+4. **Parse.** From your data repo: `node ../soul-dox-kit/scripts/run-source.js` lists every source and whether
+   its export is there; `run-source.js --all` adds the day lines for all that are (or `run-source.js <id>` for
+   one). Running it again adds nothing twice, so re-run it whenever another export arrives.
 5. **Roll up.** Open Claude Code (or another agent) in your data repo. Its `CLAUDE.md` and the `/rollup` and
-   `/ingest` commands tell it how to read each month's full sources, update the dossiers and memory files, and
-   write the monthly and yearly summaries. `node ../soul-dox-kit/scripts/rollup-status.js` shows what's missing
+   `/ingest` commands tell it how to read each month's full sources (`source-dump.js YYYY-MM --days` prints a
+   month's day lines and every conversation and post in it), update the dossiers and memory files, and write
+   the monthly and yearly summaries. `node ../soul-dox-kit/scripts/rollup-status.js` shows what's missing
    or stale as new sources arrive.
 6. **Browse.** `node ../soul-dox-kit/ui/server.js` from your data repo (see [ui/README.md](ui/README.md)).
 7. **Search.** `node ../soul-dox-kit/scripts/build-index.js` indexes the archive for search by meaning and
@@ -73,7 +75,12 @@ shows them under the link.
 
 See [docs/architecture.md](docs/architecture.md): the parsers' line format and dedupe, identifier masking,
 former-name redaction, alias resolution, staleness tracking, and how the agent's rollups work. To add a source
-of your own, write a plugin: [docs/plugins.md](docs/plugins.md).
+of your own, write a plugin: `run-source.js --new <id>` starts one in your data repo's `sources/`, and
+[docs/plugins.md](docs/plugins.md) explains it.
+
+After updating the kit, `node ../soul-dox-kit/scripts/init-data-repo.js --update` (from your data repo) brings
+its `/rollup` and `/ingest` commands up to date with the kit's. Your own rules belong in the data repo's
+`CLAUDE.md`, which the update leaves alone.
 
 ## Privacy
 
@@ -84,3 +91,7 @@ of your own, write a plugin: [docs/plugins.md](docs/plugins.md).
 - Contributing back to the kit: keep personal details out. New personal knobs go in `scripts/lib/config.js`
   with a default and an example in `templates/soul-dox.config.example.js`, and `scripts/check-kit-leaks.js`
   (run from your data repo) searches the kit for your archive's names, handles and places before you commit.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

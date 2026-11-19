@@ -16,5 +16,13 @@ data. The archive itself lives in a separate data repo (see README.md and docs/a
   and `redactDeadnames` before writing, and file days by UTC.
 - **Test against a data repo**: run scripts from a data repo (or from elsewhere with `SOULDOX_DATA` set) and check that a
   second run adds nothing.
+- **New sources are plugins** in `sources/` (docs/plugins.md; `run-source.js --new <id>` starts one from
+  `templates/source.example.js`). A plugin only reads the export into records; masking, day lines, the dump, search
+  and the viewer are shared code in `scripts/lib/plugins.js`.
+- **`source-dump.js` has two readers.** Agents read its default output, so keep that short: every word is paid
+  for on each rollup. Scripts (`lib/message-chunks.js`, `orbit.js`) parse `--flat`, so keep that format as it is,
+  or the search index re-embeds every message.
+- **Readers get saved records** (`lib/record-cache.js`, in the data repo's `.souldox-index/records/`). They're
+  remade when anything under `scripts/lib/` changes, so the first dump after an edit there is slow.
 - Agent instructions for archives live in `templates/data-repo/` (copied by `scripts/init-data-repo.js`); keep
   `{{OWNER}}` and `{{KIT}}` placeholders in them.

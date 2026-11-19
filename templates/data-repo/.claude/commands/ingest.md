@@ -26,17 +26,13 @@ If no arguments given, list months that have parsed-but-not-ingested content.
 
 ### Step 1 — Load the month
 
-Find all daily timeline files for the given month in `timeline/daily/YYYY-MM-*.md`.
-For each file, identify which source(s) contributed entries (check the `Source:` tags).
+Start with `node {{KIT}}/scripts/source-dump.js YYYY-MM --days > .claude/dump-YYYY-MM.txt`, which prints the month's day files (citations left off) and then the full content of every source that has more than its day lines: posts, notes, comments, texts and every message thread, in local time. Read it to the end. `--only=<plugin ids>` narrows it to some sources; `node {{KIT}}/scripts/run-source.js` lists the ids.
 
-Start with `node {{KIT}}/scripts/source-dump.js YYYY-MM`, which prints the full raw content for the month (Facebook posts, notes, comments and Messenger threads, plus tweets and Twitter DMs) in local time. Extend it with an adapter when a month uses a source it doesn't cover.
+**AI conversations** (Claude, ChatGPT, Grok) are in the dump whole, both sides, each under its title and the day it began. Read every one to the end, whatever its title: conversations often start as one thing and become something entirely different, and the personal turn may come late.
 
-Load full source content for each conversation/document:
-- **Claude**: `_raw/llm-chats/Claude/extracted/conversations.json` — filter by `created_at` date, read all `chat_messages` for every conversation regardless of title. Do not truncate. Conversations frequently start as one thing and become something entirely different.
-- **ChatGPT**: `_raw/llm-chats/OpenAI/extracted/` (conversations.json) — read every message of each conversation active this month.
-- **Discord/DMs**: For any DM thread active this month, read the actual message files in `_raw/discord/` to get conversation content. The timeline stubs only show message counts — the content is what matters.
-- **Google Keep**: Full notes are in `memory/keep/` for long notes; shorter ones are in the timeline stub. Read the full note files when referenced.
-- Other sources: The timeline stubs are the primary view. Read `meta/sources.md` for where to find full content for any source.
+Beyond the dump:
+- **Google Keep**: long notes are also saved whole in `memory/keep/`.
+- Other sources: the day line is the whole record. `meta/sources.md` says where each source's files are.
 
 ### Step 2 — Read current knowledge base
 

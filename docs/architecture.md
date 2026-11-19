@@ -14,9 +14,11 @@
 
 ## Parser conventions
 
-New sources are written as plugins: a file in `sources/` that reads an export into standard records, which
+Every source is a plugin: a file in `sources/` that reads an export into standard records, which
 `scripts/run-source.js` turns into lines with everything below handled for it. See [plugins.md](plugins.md).
-Telegram and Steam are plugins so far; the older `parse-*.js` scripts follow the same rules by hand.
+The `parse-<source>.js` scripts are the old names for `run-source.js <source>`, kept so earlier notes still work;
+a few (Gmail, Epic, Bluesky, Discord's games, Claude Code, photos) first save a small file from a large or
+encoded export, which the plugin then reads.
 
 - **Run from the data repo.** `scripts/lib/paths.js` finds it (the nearest folder with `soul-dox.config.js` at or
   above the current one, else `SOULDOX_DATA`), and `_raw/` and the search index (also from a worktree, whose
@@ -25,6 +27,10 @@ Telegram and Steam are plugins so far; the older `parse-*.js` scripts follow the
   time), so a summary added after the label later doesn't cause a duplicate. Keep labels stable.
 - **Days are UTC**; times in lines are `[HH:MM]` UTC. `source-dump.js` prints a period's full content in your
   local time (`timezone` in the config), which is what the agent reads.
+- **Records are kept between runs.** Readers (`source-dump.js`, `media-list.js`) take a plugin's records from
+  `.souldox-index/records/<id>/YYYY-MM.jsonl` (`lib/record-cache.js`) rather than parsing the export again. The
+  copy is remade when the plugin's file, `scripts/lib/`, the config, `meta/aliases.json`, a file the records
+  cite, or the folders around those files change. `run-source.js` always reads the export itself.
 - **Masking on write.** Every line passes through `lib/pii.js` (`maskPII`) and `redact-deadname.js`
   (`redactDeadnames`) before it's compared and written. Running `redact-pii.js` and `redact-deadname.js` over the
   whole timeline afterwards catches anything written by hand.
@@ -42,7 +48,10 @@ per-source maps. `templates/soul-dox.config.example.js` documents each key.
 
 Every summary ends with a hidden stamp: `<!-- rollup: {"date":…,"days":…,"sources":{…}} -->`, the sources and
 line counts it was built from. `rollup-status.js` compares the stamps with the current daily files and lists
-summaries that are missing, or stale because a new source arrived or a source grew by 25%+.
+summaries that are missing, or stale because a new source arrived or a source grew by 25%+. For a stale month it
+prints the `source-dump.js … --cites=… --only=…` command for just the new material (those sources' day lines
+and full text), so the summary can be revised rather
+than rewritten. `rollup-status.js --stamp YYYY-MM` refreshes a stamp after the summary is rewritten.
 
 ## Search
 
@@ -67,10 +76,18 @@ summaries that are missing, or stale because a new source arrived or a source gr
 - **Serving.** `search-archive.js` (command line) and `mcp-archive.js` (MCP over stdio: `search_archive`,
   `read_archive` limited to `.md` files under `timeline/`, `people/`, `memory/` and `life/`). The server loads the
   model and index on the first search and reloads the index after a rebuild.
-`rollup-status.js --stamp YYYY-MM` refreshes a stamp after the summary is rewritten.
 
 ## The agent's job
 
 The agent instructions live in the data repo (from `templates/data-repo/`): `CLAUDE.md` for the archive's rules,
 and `.claude/commands/rollup.md` and `ingest.md` for the monthly and yearly work. The key rule: **a rollup
 includes the ingest.** Stubs are pointers; every summary is written from the full sources for the period.
+
+What the agent reads is kept short, since a busy month's sources run to hundreds of thousands of characters:
+`source-dump.js YYYY-MM --days` prints the month's day files without their citations (about a third of their
+length) and then the sources, with conversations under a heading per day and the sender named only when it
+changes. `--flat` gives every message line its date and sender, for scripts that parse the output (the search
+index, `orbit.js`).
+
+`init-data-repo.js --update`, run from a data repo, writes the kit's current commands over the data repo's, so
+the archive's own rules belong in its `CLAUDE.md`.

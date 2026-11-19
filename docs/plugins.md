@@ -9,8 +9,9 @@ a new source needs.
 Plugins live in `sources/` in the kit, or in `sources/` in your own data repo, for sources only you care about. A
 plugin in your data repo with the same `id` as one in the kit replaces it.
 
-Run one with `node <kit>/scripts/run-source.js <id>`; `run-source.js` with no arguments lists the plugins and
-whether their exports are in `_raw/`. See `sources/telegram.js` (a messenger), `sources/steam.js` (activity
+Start one with `node <kit>/scripts/run-source.js --new <id>`, which writes `sources/<id>.js` in your data repo
+from `templates/source.example.js`. Run one with `run-source.js <id>`; `run-source.js` with no arguments lists
+the plugins and whether their exports are in `_raw/`, and `run-source.js --all` runs every one whose export is. See `sources/telegram.js` (a messenger), `sources/steam.js` (activity
 rolled up per day), `sources/twitter.js` (posts and conversations in one export) and `sources/discord.js` (two
 exports of the same messages, one fuller) for complete examples.
 
@@ -153,4 +154,11 @@ it reads the records' `links` directly.
 ## Checking a plugin
 
 `node <kit>/scripts/run-source.js <id> --check` renders every line and reports how many are already in the
-timeline; `--dry` prints the lines that would be added; `--records` prints the records as JSON lines.
+timeline; `--dry` prints the lines that would be added; `--records` prints the records as JSON lines. A record
+with no id, kind, time or `ref.file`, or an id used twice, stops the run with the record named; a time that
+lands in the early 1970s gets a warning, since that's usually seconds given as milliseconds.
+
+`source-dump.js` and `media-list.js` read a plugin's records from a saved copy (`lib/record-cache.js`), remade
+when the plugin's file or its export changes. While writing a plugin that's automatic; if a dump ever looks
+behind the export, `source-dump.js <period> --fresh` re-reads it. The saved records leave out `data`, which is
+for the plugin's own `lines()`.

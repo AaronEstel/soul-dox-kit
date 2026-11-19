@@ -11,7 +11,7 @@ Synthesize processed daily files into a monthly or yearly narrative.
 
 A rollup can be re-run at any time as more data sources are ingested. It overwrites the existing file with a fresh synthesis.
 
-**Don't wait for complete data.** Write summaries with whatever sources exist now; they get re-run as new sources land. `node {{KIT}}/scripts/rollup-status.js` lists months/years still to write and flags existing summaries as stale (a new source, or a source's entry count up 25%+). Work chronologically.
+**Don't wait for complete data.** Write summaries with whatever sources exist now; they get re-run as new sources land. `node {{KIT}}/scripts/rollup-status.js` lists months/years still to write and flags existing summaries as stale (a new source, or a source's entry count up 25%+). Work chronologically. A stale month is revised from what's new, not rewritten from everything: see "Revising a stale summary".
 
 **Sparse periods:** months with fewer than 5 days of data get no monthly file, and years with fewer than 60 days get a yearly summary only, written straight from the daily files.
 
@@ -23,11 +23,18 @@ A rollup can be re-run at any time as more data sources are ingested. It overwri
 
 ### Step 1 — Load the daily files and the full sources
 
-Glob all `timeline/daily/YYYY-MM-*.md` for the given month. If none exist, report that and stop.
+One command prints everything for the month: `node {{KIT}}/scripts/source-dump.js YYYY-MM --days > .claude/dump-YYYY-MM.txt` (`.claude/` is gitignored). The file holds:
 
-Then read the full raw content: `node {{KIT}}/scripts/source-dump.js YYYY-MM` prints every post, note, comment, tweet and message thread for the period in local time (redirect to a file under the gitignored `.claude/` folder if it's long, then read it all). If the daily files cite a source that `source-dump.js` doesn't cover yet, add an adapter for it first. Don't fall back to the stubs. For sources with their own reading rules (Claude/ChatGPT conversations, Discord DMs, Keep, Roam), follow `/ingest` Step 1.
+1. **The day files**: every line of `timeline/daily/YYYY-MM-*.md` with its `— *Source: …*` citation left off. Read them here rather than opening thirty files. If there are none, report that and stop.
+2. **The full sources** in local time: every post, note, comment and tweet under its day, then each conversation under its own heading, with a line per day and `HH:MM Sender: text` under it (`^` in place of the sender means the same sender as the line above).
+
+Read the file to the end, in pieces if it's long. Don't fall back to the stubs. Sources whose day lines already say everything (plays, purchases, searches, calendar) have no second copy under the full sources. Conversations with Claude, ChatGPT and Grok are there whole, both sides; read each to the end, since they often start as a small question and turn personal. `/ingest` Step 1 says what lies beyond the dump.
+
+**Photos** (when the photos source is set up). The dump's `Photo`, `Video` and `Screenshot` entries are a day's sample of {{OWNER}}'s own camera roll, each with who's in it (named faces), place, album and a local model's caption. Use them for what the day looked like: who was there, where, events and trips, projects in progress, pets, food, the house. Fold that into the day's `**Photos**` line as a short summary after its counts, and into the monthly narrative. Captions describe; they don't know context, so read them against the messages around them, and when one looks wrong (a misnamed face, a misread scene) ask about it with `ask.js --photo <asset id>` (`source-dump.js YYYY-MM-DD --only=photos --ids` prints each entry's asset id). Don't identify unnamed people from their looks. For more than the sample: `source-dump.js YYYY-MM-DD --only=photos --all`. Monthly `Photos` lines count `other images` too (saved or received pictures); they're in the search index but not the dump, since the message records hold most of them.
 
 Also read `memory/core-profile.md` and the dossiers of people who appear, for context and to avoid repeating known facts.
+
+Check what {{OWNER}} has already answered or flagged for the period: `node {{KIT}}/scripts/ask.js --list answered --from YYYY-MM --to YYYY-MM` (and `--list open` for questions still waiting, so you don't ask them again), plus open comments in `meta/comments.md`. Apply the answers in Step 1b and mark each one with `ask.js --applied <id> "what changed"`.
 
 ### Step 1b — Ingest updates
 
@@ -36,13 +43,15 @@ Following `/ingest` Steps 3 and 5, write:
 - **`meta/aliases.json`**: platform names for anyone with a dossier.
 - **Memory files**: `core-profile`, `beliefs-values`, `relationships-overview`, `compliments`, `fandoms`, `skills-knowledge`. Correct existing claims the sources contradict.
 - **Former names and pronouns**: run `node {{KIT}}/scripts/redact-deadname.js` (parsers copy former names from raw text; the names to replace are in `soul-dox.config.js` under `formerNames`; never write one yourself, even when quoting). In lines you touch, fix the pronouns of anyone whose pronouns have changed, bracketing the change (`[they are]`, `[them]`). Leave other people's pronouns alone.
-- **Daily files**: give stub entries a one-line content summary after the bold label, keeping the label intact (e.g. `- **Messenger: Jane Doe**: plans the move-in — *Source…*`) so the parsers' dedupe still matches. Add events the parsers missed.
+- **Daily files**: give stub entries a one-line content summary after the bold label, keeping the label intact (e.g. `- **Messenger: Jane Doe**: plans the move-in — *Source…*`) so the parsers' dedupe still matches. Add events the parsers missed. To edit a line, match on its bold label in that date's file; there's no need to read the file first.
 
-Write these directly; git keeps them reviewable. Report corrections, uncertain inferences and open questions to {{OWNER}} at the end. Hold back only what's speculative or sensitive enough that they should confirm it first.
+Write these directly; git keeps them reviewable. Hold back only what's speculative or sensitive enough that {{OWNER}} should confirm it first.
+
+**Questions go in the viewer, not the chat.** Whenever something is uncertain (a caption or label that looks wrong from the surrounding context, a name you can't place, a guessed date, an inference to confirm, something you held back), ask it with `ask.js` on the page it's about, quoting the line, with `--batch "YYYY-MM rollup"`; see "Open questions" in `CLAUDE.md`. Write your best reading into the files meanwhile and say in the question what you assumed. At the end, report the corrections you made and how many questions you asked, with a link to `#/questions?batch=…`, rather than listing them.
 
 ### Step 2 — Synthesize
 
-Read all daily files and the source dump in full. You are writing a narrative summary of the month, not a list. Look for:
+Read the day files and the full sources (the file from Step 1) to the end. You are writing a narrative summary of the month, not a list. Look for:
 
 - **Dominant activity patterns** — was it heavy on music production? coding? late nights? creative output?
 - **Emotional or thematic texture** — what was {{OWNER}} clearly engaged with, wrestling with, celebrating?
@@ -93,9 +102,13 @@ Omit any section that would be empty or trivially short (e.g. if nobody signific
 
 ### Step 4 — Stamp
 
-Run `node {{KIT}}/scripts/rollup-status.js --stamp YYYY-MM`. It appends a hidden note recording the sources the summary was built from, which is what lets `rollup-status.js` detect staleness later.
+Run `node {{KIT}}/scripts/rollup-status.js --stamp YYYY-MM` (it takes several periods at once). It appends a hidden note recording the sources the summary was built from, which is what lets `rollup-status.js` detect staleness later.
 
 Then refresh the search index so the new summary, dossiers and daily-file changes are searchable: `node {{KIT}}/scripts/build-index.js --quick`. During Step 1, `search_archive` (or `search-archive.js`) is a quick way to find how earlier months talked about the people and threads that come up.
+
+### Revising a stale summary
+
+When `rollup-status.js` lists a month as stale, a source arrived or grew after its summary was written, and the line ends with the command that prints just that: `source-dump.js YYYY-MM --days --cites=<the new sources> --only=<their plugins>` (`--days-only` when the new material is all in the day lines). `--cites` narrows the day lines to the ones those sources wrote. Read the existing summary and the new material; do the Step 1b updates for what the new material shows; and work it into the summary where it belongs: a new Notable Day, a changed theme, a person who now appears, the Sources line. Keep what's there unless the new material corrects it. Then stamp. Rewrite from the full dump only when the summary has no stamp, or the new material changes the month's story.
 
 ---
 
@@ -103,7 +116,7 @@ Then refresh the search index so the new summary, dossiers and daily-file change
 
 ### Step 1 — Load monthly summaries
 
-Read all `timeline/monthly/YYYY-MM.md` that exist for the given year. For a yearly-only year (under 60 days of data), read the daily files and `node {{KIT}}/scripts/source-dump.js YYYY` instead, and do the Step 1b ingest updates here.
+Read all `timeline/monthly/YYYY-MM.md` that exist for the given year. For a yearly-only year (under 60 days of data), read `node {{KIT}}/scripts/source-dump.js YYYY --days` instead (the day files, then the full sources), and do the Step 1b ingest updates here.
 
 If monthly summaries are missing for some months but daily files exist, note those gaps (the user can run `/rollup YYYY-MM` to fill them before re-running the yearly).
 

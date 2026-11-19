@@ -9,6 +9,11 @@ Platforms change their export formats. When a parser chokes on a new layout, the
 (and it's worth upstreaming to the kit). For a source that isn't listed, write a plugin
 ([plugins.md](plugins.md)); `node <kit>/scripts/run-source.js` lists the ones it has and which exports it found.
 
+**All at once:** `node <kit>/scripts/run-source.js --all` runs every source whose export is in place, and can be
+run again whenever another one arrives. The script named in each row runs that source alone. Six of them (Gmail, Epic, Bluesky, Discord's games, Claude
+Code, photos) first save a small file from a large or encoded export, so run those by name after each new export;
+`--all` reads what they saved.
+
 ## Social and messaging
 
 | Source | How to get it | Unpack to | Script | Notes |

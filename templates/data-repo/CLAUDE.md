@@ -4,6 +4,10 @@ This repo aggregates {{OWNER}}'s personal data from many sources into a structur
 The tools that build it live in a separate repo, soul-dox-kit, at `{{KIT}}`. Run them from this folder
 (`node {{KIT}}/scripts/<script>.js`); they find this archive through `soul-dox.config.js`.
 
+**Sources.** Every source is a plugin (`{{KIT}}/docs/plugins.md`). `node {{KIT}}/scripts/run-source.js` lists them and whether their exports are in `_raw/`; `run-source.js <id>` adds that source's day lines (`--dry` prints them instead), and `run-source.js --all` runs every source whose export is there. Re-runs add nothing twice. A source the kit doesn't have yet: `run-source.js --new <id>` starts a plugin in this repo's `sources/`.
+
+**Reading a period.** `node {{KIT}}/scripts/source-dump.js YYYY-MM --days` prints a month's day files (citations left off) and then the full text of its posts, notes and conversations: read that instead of opening the day files one at a time. `--only=<ids>` narrows it to some sources.
+
 **Search.** The `soul-dox` MCP server (`.mcp.json`) gives `search_archive` (meaning + keyword search over the timeline, summaries, dossiers and memory docs, with date and kind filters) and `read_archive`; from a shell, `node {{KIT}}/scripts/search-archive.js "question"`. Use it to find earlier mentions of a person, place or topic before writing a summary or dossier. Build the index once with `node {{KIT}}/scripts/build-index.js --messages` (it downloads a small embedding model the first time; `--messages` adds the full text of conversations and posts). Refresh it after a rollup or dossier pass with `build-index.js --quick` (markdown only) and after adding a source with `build-index.js`; it only embeds what changed.
 
 **Links.** `node {{KIT}}/scripts/fetch-links.js` saves what each link in the archive pointed to into `links/` (title, description, the start of the page; the Wayback Machine's copy when it's gone). `source-dump.js` prints that after each link. Run it after adding a source, then rebuild the index. In summaries, say what a shared link was about rather than pasting the URL.
@@ -21,7 +25,8 @@ The tools that build it live in a separate repo, soul-dox-kit, at `{{KIT}}`. Run
 - `timeline/yearly/` — one `YYYY.md` per year
 - `people/` — one `firstname-lastname.md` per person
 - `memory/` — LLM context documents (core profile, beliefs and values, relationships, skills, fandoms, compliments)
-- `meta/` — `sources.md` (what's been collected and processed), `aliases.json` (handles → people), `comments.md` (reader comments)
+- `meta/` — `sources.md` (what's been collected and processed), `aliases.json` (handles → people), `comments.md` (reader comments), `questions.md` (agents' questions and the owner's answers)
+- `sources/` — source plugins of your own, for exports the kit doesn't read (optional)
 - `soul-dox.config.js` — everything personal the tools need: the owner's names and handles, time zone, identifier
   masking rules, former names, devices. Options: `{{KIT}}/templates/soul-dox.config.example.js`
 
@@ -58,7 +63,7 @@ so the parsers' dedupe still matches. Days are filed by UTC.
 - Keep daily entries factual and brief; summaries can be more narrative
 - Update `meta/sources.md` when a source is fully processed
 - If a date is uncertain, use the closest known date and note the uncertainty
-- A rollup includes the ingest: read the full sources (`node {{KIT}}/scripts/source-dump.js YYYY-MM`), never just
+- A rollup includes the ingest: read the full sources (`node {{KIT}}/scripts/source-dump.js YYYY-MM --days`), never just
   the stubs. See `.claude/commands/rollup.md` and `ingest.md`. `node {{KIT}}/scripts/rollup-status.js` lists what's
   missing or stale.
 
@@ -100,6 +105,15 @@ The identifier and former-name rules above still apply.
 When you meet an unrecognized name or handle, check this file first. When you discover a new alias, add it here
 rather than hardcoding it in a script. Platforms starting with "Phone contacts" let a first-name-only phone contact
 resolve to the person. When creating a dossier, add an entry if any handles or alternate names are known.
+
+### Open questions
+When you aren't sure of something in the archive, ask {{OWNER}} in the viewer rather than in chat: they answer on the page itself, where they can see the context. Examples: a caption, tag or label that looks wrong from the surrounding context, a name you can't place, a guessed date, an inference to confirm, or something you held back.
+```
+node {{KIT}}/scripts/ask.js "Is 'Sam' here Sam Lee? I assumed so." --page 2019-06-09 --quote "Messenger: Sam" [--photo <asset id>] [--options "yes|no|someone else"] [--batch "2019-06 rollup"]
+```
+`--page` takes a date, a month, a year, `p/<slug>` or a path. Quote the line exactly as it appears on the page, so the viewer can mark it. Give `--photo` for questions about an image; the viewer shows it with its current caption. Add `--options` when a tap would answer it. Many questions at once: `--file q.jsonl`. They go into the main checkout's `meta/questions.md`, also from a worktree.
+
+Before working on a period or dossier, run `ask.js --list answered` (narrow it with `--from/--to` or `--page`) and apply the answers. Then mark each one with `ask.js --applied <id> "what changed and where"`. Run `--list open` too, so you don't ask the same thing twice. To retire a question that no longer matters: `ask.js --drop <id> "why"`.
 
 ### Reader comments
 `meta/comments.md` holds corrections and context left from the web viewer (`{{KIT}}/ui/`), one `## ` entry per
