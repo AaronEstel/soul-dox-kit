@@ -26,7 +26,7 @@ const SELF_NAMES = [config.owner.name];       // never a mention of someone else
 const NOT_NAMES = config.viewer.notNames;
 const MIN_SHORT = 3;                // shortest standalone first name / nickname
 const MIN_HANDLE = 5;               // shortest platform handle worth matching
-const DOC_DIRS = ['memory', 'life', 'meta'];
+const DOC_DIRS = ['memory', 'life', 'meta', 'genetics'];
 // when a summary is due and when it's stale: the same rules rollup-status.js prints by
 const { FIRST_YEAR, SPARSE_DAYS, YEARLY_ONLY_DAYS, sourceKey, staleReasons: staleWhy } = require('../scripts/lib/rollup-rules');
 const staleReasons = (stamp, now) => staleWhy(stamp, now).map((r) => r.text);
@@ -277,7 +277,7 @@ function build(root, { changed = null } = {}) {
   for (const day of days.values()) for (const [f, n] of Object.entries(day.families)) famTotals[f] = (famTotals[f] || 0) + n;
   const families = Object.entries(famTotals).sort((a, b) => b[1] - a[1]).map(([name, total]) => ({ name, total }));
 
-  // Docs: README plus every markdown file under memory/, life/, meta/ (two levels deep).
+  // Docs: README plus every markdown file under memory/, life/, meta/, genetics/ (two levels deep).
   const docs = [];
   const addDoc = (rel, group, title) => { const d = cachedDoc(root, rel); if (d) docs.push({ path: rel, group, title: title || d.title || rel.split('/').pop().slice(0, -3), md: d.md, hash: d.hash }); };
   addDoc('README.md', 'root', 'README');
@@ -776,7 +776,7 @@ function createStore(root, { log = () => {} } = {}) {
     if (again) { again = false; schedule(); }
   };
   const schedule = () => { clearTimeout(timer); timer = setTimeout(rebuild, 1500); };
-  const watched = ['timeline/daily', 'timeline/monthly', 'timeline/yearly', 'people', 'memory', 'life', 'meta'];
+  const watched = ['timeline/daily', 'timeline/monthly', 'timeline/yearly', 'people', 'memory', 'life', 'meta', 'genetics'];
   for (const rel of watched) {
     const dir = path.join(root, rel);
     if (!fs.existsSync(dir)) continue;

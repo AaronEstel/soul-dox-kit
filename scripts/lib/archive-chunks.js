@@ -1,5 +1,5 @@
 // Splits the archive's markdown into passages for the search index: day files, monthly and yearly summaries,
-// dossiers, memory docs and life/ notes. Each passage keeps its file, first line, date and a short heading, so a
+// dossiers, memory docs, life/ notes and genetics/ (annotate-genome.js). Each passage keeps its file, first line, date and a short heading, so a
 // hit can be cited and opened. The text that gets embedded drops what only adds noise for matching (source
 // paths, bold markers, rollup stamps) and starts with context the passage itself may not say ("2014-03-07,
 // Friday", "Dossier: Jane Doe — 2016").
@@ -52,7 +52,7 @@ const ACTIVITY = new RegExp(`^(?:\\[[^\\]]*\\]\\s*)?(?:${[
   'Google Maps', 'Google Play', 'Play Store', 'Read from Google Discover', 'Viewed on Android', 'YouTube', 'Spotify',
   'Prime Video', 'Netflix', 'Phone apps used', 'Alexa', 'Xbox', 'Steam', 'Gmail', 'Facebook Reaction',
   'Facebook Friend Added', 'Bluesky Follow', 'Instagram Follow', 'Followed on TikTok', 'Screenshots', 'Edge',
-  'Chrome', 'Brave', 'Firefox', 'Browser', 'Bookmarks', 'Searches', 'Amazon subscription', 'Web pages',
+  'Chrome', 'Brave', 'Firefox', 'Safari', 'MacBook downloads', 'Mac downloads', 'Browser', 'Bookmarks', 'Searches', 'Amazon subscription', 'Web pages',
 ].join('|')})\\b`);
 
 function dayChunks(rel, text) {
@@ -141,7 +141,7 @@ function archiveChunks(DATA) {
     const text = [e.url, e.title, e.site && e.published ? `${e.site}, ${e.published}` : e.site || e.published, e.description, e.excerpt].filter(Boolean).join('\n');
     for (const c of pack([{ n: 0, text }])) out.push({ file: `timeline/daily/${e.first}.md`, kind: 'link', date: e.first, title: head, line: null, text: c.text, embed: `${head}\n${c.text}` });
   }
-  for (const dir of ['memory', 'life']) {
+  for (const dir of ['memory', 'life', 'genetics']) {
     for (const rel of listMd(dir)) {
       const text = read(rel);
       const t = docTitle(text, path.basename(rel, '.md'));

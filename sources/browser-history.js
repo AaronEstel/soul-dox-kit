@@ -37,7 +37,18 @@ function downloadName(dataUrl, originUrl) {
     return named ? (host ? `${seg} (${host})` : seg) : host ? `a file from ${host}` : '';
   } catch { return ''; }
 }
+// config.browserHistory.hideTitles: host patterns (regex source strings) whose pages show as the site name only,
+// for admin tools whose titles carry other people's details (a research registry's participant pages, error
+// reports quoting users)
+let hidden = null;
+const hideTitle = (url) => {
+  if (!hidden) hidden = ((require('../scripts/lib/config').browserHistory || {}).hideTitles || []).map((s) => new RegExp(s, 'i'));
+  if (!hidden.length) return null;
+  try { const host = new URL(url).hostname; return hidden.some((re) => re.test(host)) ? host.replace(/^(www|m)\./, '') : null; } catch { return null; }
+};
 function pageName(title, url) {
+  const site = hideTitle(url);
+  if (site) return site;
   if (title && title.trim()) return title.replace(/\s+/g, ' ').trim().slice(0, 90);
   try {
     const u = new URL(url), host = u.hostname.replace(/^(www|m)\./, '');

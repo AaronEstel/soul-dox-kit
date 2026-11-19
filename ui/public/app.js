@@ -7,6 +7,7 @@
 //   #/tags            Immich's tags                #/tag?t=<tag>   the photos under one tag (weed out wrong ones)
 //   #/docs  #/doc/<path>                           memory / life / meta documents
 //   #/upkeep          what needs doing to keep the archive current
+//   #/genetics        browse the annotated DNA findings (annotate-genome.js)
 'use strict';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -262,7 +263,7 @@ function postprocess(el, { year = null, people = true, dates = true } = {}) {
     else if ((m = clean.match(/timeline\/daily\/(\d{4}-\d{2}-\d{2})\.md/))) a.href = `#/d/${m[1]}`;
     else if ((m = clean.match(/timeline\/monthly\/(\d{4}-\d{2})\.md/))) a.href = `#/m/${m[1]}`;
     else if ((m = clean.match(/timeline\/yearly\/(\d{4})\.md/))) a.href = `#/y/${m[1]}`;
-    else if (/^(memory|life|meta)\/.*\.md$/.test(clean) || clean === 'README.md') a.href = `#/doc/${clean}`;
+    else if (/^(memory|life|meta|genetics)\/.*\.md$/.test(clean) || clean === 'README.md') a.href = `#/doc/${clean}`;
   }
   // Source citations: "*Source: path*"
   for (const em of el.querySelectorAll('em')) if (/^Source:/.test(em.textContent)) em.classList.add('src');
@@ -1521,7 +1522,7 @@ async function viewDocs() {
   const docs = await load('/api/docs');
   const groups = new Map();
   for (const d of docs) { if (!groups.has(d.group)) groups.set(d.group, []); groups.get(d.group).push(d); }
-  const names = { root: 'Project', memory: 'Memory — LLM context documents', life: 'Life — tasks, projects, recipes', meta: 'Meta — sources, setup, roadmap' };
+  const names = { root: 'Project', memory: 'Memory — LLM context documents', life: 'Life — tasks, projects, recipes', meta: 'Meta — sources, setup, roadmap', genetics: 'Genetics — what the raw DNA data says' };
   const link = (d) => h('a', { href: `#/doc/${d.path}` }, d.title, h('span', { class: 'p' }, d.path.split('/').pop()));
   // Files directly in the folder are listed; each subfolder (memory/keep, life/projects…) folds into its own section.
   const section = (list) => {
@@ -2047,6 +2048,49 @@ function showLogin() {
 
 // Router ------------------------------------------------------------------------------------------------------
 
+// Genetics --------------------------------------------------------------------------------------------------
+// annotate-genome.js's findings, one row each, filtered and paged by the server; the summaries are docs.
+
+async function viewGenetics(params) {
+  setNav('genetics'); setTitle('Genetics');
+  const source = params.get('source') || '', q = params.get('q') || '', strong = params.get('strong') === '1', page = Math.max(1, Number(params.get('page')) || 1);
+  const d = await load(`/api/genetics?source=${encodeURIComponent(source)}&q=${encodeURIComponent(q)}&strong=${strong ? 1 : ''}&page=${page}`);
+  const go = (over) => {
+    const p = new URLSearchParams({ source, q, strong: strong ? '1' : '', page: '1', ...over });
+    for (const [k, v] of [...p]) if (!v || (k === 'page' && v === '1')) p.delete(k);
+    location.hash = `#/genetics${p.toString() ? `?${p}` : ''}`;
+  };
+  const head = h('div', { class: 'pnav' }, h('h1', null, 'Genetics', h('span', { class: 'sub' }, d.people.length ? `${d.people.join(', ')}'s raw DNA data, matched against ClinVar, PharmGKB and the GWAS Catalog` : '')));
+  if (!d.people.length) return setView(head, h('div', { class: 'card empty' }, h('p', null, 'Nothing here yet: add config.genetics in soul-dox.config.js and run the kit’s annotate-genome.js.')));
+  const docs = h('div', { class: 'card' },
+    h('p', { style: 'margin:0 0 6px' }, h('a', { href: '#/doc/memory/genetics.md' }, 'The plain-language summary'), ' · ',
+      h('a', { href: '#/doc/genetics/clinical.md' }, 'Clinical variants'), ' · ', h('a', { href: '#/doc/genetics/drug-response.md' }, 'Drug response'), ' · ',
+      h('a', { href: '#/doc/genetics/traits.md' }, 'Trait associations'), ' · ', h('a', { href: '#/doc/genetics/README.md' }, 'How far to trust it')),
+    h('p', { class: 'muted small', style: 'margin:0' }, 'Consumer chips call common variants well and rare ones poorly: confirm anything rare and serious with a clinical test. Drug genes like CYP2D6 need real pharmacogenetic typing. Trait associations are small nudges, and everyone carries plenty of “risk” alleles.'));
+  const tabs = h('div', { class: 'chips' }, [['', 'All'], ['ClinVar', 'Clinical (ClinVar)'], ['PharmGKB', 'Drug response (PharmGKB)'], ['GWAS', 'Traits (GWAS Catalog)']].map(([k, label]) =>
+    h('button', { type: 'button', class: `chip${k === source ? ' on' : ''}`, onclick: () => go({ source: k }) }, label, ' ', h('span', { class: 'muted' }, fmtNum(k ? d.counts[k] || 0 : Object.values(d.counts).reduce((a, b) => a + b, 0))))));
+  const input = h('input', { type: 'search', placeholder: 'Gene, drug, trait or rsid (e.g. APOE, caffeine, migraine)…', value: q, style: 'min-width:min(420px,100%)', onkeydown: (e) => { if (e.key === 'Enter') go({ q: input.value.trim() }); } });
+  const strongBox = h('label', { class: 'small', style: 'margin-left:12px' }, h('input', { type: 'checkbox', checked: strong, onchange: (e) => go({ strong: e.target.checked ? '1' : '' }) }), ' Stronger evidence only');
+  const rows = d.rows.map((r) => h('tr', null,
+    h('td', { class: 'small' }, r.source),
+    h('td', null, h('b', null, r.gene || '—')),
+    h('td', { class: 'small', style: 'white-space:nowrap' }, r.url ? h('a', { href: r.url, target: '_blank', rel: 'noopener' }, r.rsid) : r.rsid, ' ', h('code', null, r.genotype)),
+    h('td', null, h('div', null, r.what), h('div', { class: 'muted small' }, r.label !== r.what ? r.label : null), h('div', { class: 'small' }, r.detail)),
+    h('td', { class: 'small', style: 'white-space:nowrap' }, r.evidence)));
+  const pages = Math.ceil(d.total / d.per);
+  const pager = pages > 1 ? h('p', { class: 'small' },
+    page > 1 ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); go({ page: String(page - 1) }); } }, '← Previous') : null,
+    ` Page ${page} of ${fmtNum(pages)} `,
+    page < pages ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); go({ page: String(page + 1) }); } }, 'Next →') : null) : null;
+  setView(head, docs,
+    h('div', { class: 'card' }, tabs, h('div', { style: 'margin:10px 0' }, input, strongBox),
+      h('p', { class: 'muted small' }, `${fmtNum(d.total)} finding${d.total === 1 ? '' : 's'}${q ? ` matching “${q}”` : ''}. Sorted by source, then strongest evidence first.`),
+      h('div', { style: 'overflow-x:auto' }, h('table', { class: 'plain' },
+        h('thead', null, h('tr', null, h('th', null, 'Source'), h('th', null, 'Gene'), h('th', null, 'Variant'), h('th', null, 'Finding'), h('th', null, 'Evidence'))),
+        h('tbody', null, rows))),
+      pager));
+}
+
 async function router() {
   const hash = location.hash.replace(/^#\/?/, '');
   const [pathPart, query] = hash.split('?');
@@ -2080,6 +2124,7 @@ async function router() {
     if (a === 'comments') return await viewComments(params);
     if (a === 'questions') return await viewQuestions(params);
     if (a === 'upkeep') return await viewUpkeep();
+    if (a === 'genetics') return await viewGenetics(params);
     setView(h('div', { class: 'card empty' }, h('h2', null, 'No such page'), h('p', null, h('a', { href: '#/' }, 'Back to the timeline'))));
   } catch (e) {
     if (e.message === 'locked' || e.message === 'stale') return;

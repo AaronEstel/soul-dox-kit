@@ -269,6 +269,7 @@ async function api(req, res, url) {
   if (p === '/api/sources') return send(res, 200, store.familiesByMonth());
   if (p === '/api/status') return send(res, 200, store.status());
   if (p === '/api/docs') return send(res, 200, store.docs());
+  if (p === '/api/genetics') return send(res, 200, geneticsQuery(q));
   if (p === '/api/doc') {
     const d = store.doc(q.get('path') || '');
     if (!d) throw httpError(404, 'Not found');
@@ -561,6 +562,43 @@ function orbitData() {
 function withPage(x) {
   const page = pathToId(x.path), info = store.page(page);
   return { ...x, page, title: info ? info.title : x.title, exists: Boolean(info) };
+}
+
+// Genetics: annotate-genome.js's variants.jsonl in each config.genetics folder, as one row per finding, filtered
+// and paged here (there are tens of thousands of trait associations)
+let genCache = null;
+function geneticsRows() {
+  const outs = (config.genetics || []).map((g) => ({ name: g.name, file: path.join(ROOT, g.out || 'genetics', 'variants.jsonl') }));
+  const stamp = outs.map((o) => { try { return fs.statSync(o.file).mtimeMs; } catch { return 0; } }).join(',');
+  if (genCache && genCache.stamp === stamp) return genCache;
+  const rows = [];
+  for (const o of outs) {
+    let text = '';
+    try { text = fs.readFileSync(o.file, 'utf8'); } catch { continue; }
+    for (const line of text.split('\n')) {
+      if (!line.trim()) continue;
+      const v = JSON.parse(line);
+      const base = { person: o.name, rsid: v.rsid, chr: v.chr, pos: v.pos, genotype: v.genotype, gene: v.gene || '' };
+      for (const c of v.clinvar || []) rows.push({ ...base, source: 'ClinVar', gene: c.gene || base.gene, what: c.conditions.join('; ') || '(no condition named)', label: c.significance, detail: `${c.zygosity}; review: ${c.review}`, rank: (/pathogenic/i.test(c.significance) && !/conflicting/i.test(c.significance) ? 0 : 1) * 10 - c.stars, evidence: '★'.repeat(c.stars) || '0★' });
+      for (const a of v.pharmgkb || []) rows.push({ ...base, source: 'PharmGKB', gene: a.gene || base.gene, what: a.drugs, label: `${a.category}${a.phenotypes ? ` · ${a.phenotypes}` : ''}`, detail: a.text, rank: ['1A', '1B', '2A', '2B', '3'].indexOf(a.level), evidence: `level ${a.level}`, url: a.url });
+      for (const a of v.gwas || []) rows.push({ ...base, source: 'GWAS', what: a.mapped || a.trait, label: a.trait, detail: `${a.copies} cop${a.copies === 1 ? 'y' : 'ies'} of ${a.risk}${a.or != null ? `; OR/beta ${a.or}` : ''}${a.freq ? `; risk allele frequency ${a.freq}` : ''} (${a.author} ${a.year}, PMID ${a.pmid})`, rank: Math.log10(a.p), evidence: a.p < 1e-300 ? "p < 1e-300" : `p ${a.p.toExponential(0)}`, or: a.or, copies: a.copies, url: a.pmid ? `https://pubmed.ncbi.nlm.nih.gov/${a.pmid}/` : null });
+    }
+  }
+  const counts = {};
+  for (const r of rows) counts[r.source] = (counts[r.source] || 0) + 1;
+  genCache = { stamp, rows, counts, people: outs.map((o) => o.name) };
+  return genCache;
+}
+function geneticsQuery(q) {
+  const { rows, counts, people } = geneticsRows();
+  const source = q.get('source') || '', text = (q.get('q') || '').toLowerCase().trim(), strong = q.get('strong') === '1';
+  const page = Math.max(1, Number(q.get('page')) || 1), per = 200;
+  const words = text.split(/\s+/).filter(Boolean);
+  const hit = rows.filter((r) => (!source || r.source === source)
+    && (!strong || (r.source === 'ClinVar' ? r.rank < 10 || r.evidence !== '0★' : r.source === 'PharmGKB' ? r.rank < 4 : r.or >= 1.3 && r.or < 20 && r.rank <= -10))
+    && words.every((w) => `${r.rsid} ${r.gene} ${r.what} ${r.label} ${r.detail}`.toLowerCase().includes(w)));
+  hit.sort((a, b) => a.source.localeCompare(b.source) || a.rank - b.rank);
+  return { people, counts, total: hit.length, page, per, rows: hit.slice((page - 1) * per, page * per) };
 }
 
 function found(res, data) { if (!data) throw httpError(404, 'Not found'); send(res, 200, data); }
