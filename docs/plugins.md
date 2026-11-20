@@ -2,7 +2,7 @@
 
 A source plugin teaches the kit to read one kind of export. It turns the export into **records**, one per thing
 that happened, and everything after that is shared: masking identifiers, replacing former names, resolving
-people through `meta/aliases.json`, writing the daily timeline lines, `source-dump.js` (what rollups read), the
+people through `meta/aliases.json`, making the daily timeline lines, `source-dump.js` (what rollups read), the
 search index, the viewer, saved links, and transcribing, uploading and captioning media. A plugin is the only code
 a new source needs.
 
@@ -10,7 +10,8 @@ Plugins live in `sources/` in the kit, or in `sources/` in your own data repo, f
 plugin in your data repo with the same `id` as one in the kit replaces it.
 
 Start one with `node <kit>/scripts/run-source.js --new <id>`, which writes `sources/<id>.js` in your data repo
-from `templates/source.example.js`. Run one with `run-source.js <id>`; `run-source.js` with no arguments lists
+from `templates/source.example.js`. Run one with `run-source.js <id>`, which reads the export and keeps its
+records in the archive's store; `run-source.js` with no arguments lists
 the plugins and whether their exports are in `_raw/`, and `run-source.js --all` runs every one whose export is. See `sources/telegram.js` (a messenger), `sources/steam.js` (activity
 rolled up per day), `sources/twitter.js` (posts and conversations in one export) and `sources/discord.js` (two
 exports of the same messages, one fuller) for complete examples.
@@ -34,7 +35,7 @@ module.exports = {
   // becomes a line of its own.
   lines(records, ctx) { return [/* { label, text, ref } */]; },
 
-  dedupe: 'label',                     // how a line already in a day file is recognized: 'label' or 'line'
+  dedupe: 'label',                     // how a day file's line is recognized as standing for one of these: 'label' or 'line'
   dump: 'thread',                      // source-dump.js: 'thread' prints records as conversations, 'posts' as
                                        // entries that stand alone (posts, notes, reviews); false prints nothing;
                                        // or by kind: { message: 'thread', post: 'posts' }
@@ -78,35 +79,47 @@ the file in `_raw/` when the export includes it, and `label` is how to show it w
 (default: `[photo]`, `[video]` and so on). Readers show a voice note or video with its transcript
 (`[voice message: "…"]`) and a photo with its caption (`[photo: "…"]`) once those exist.
 
-Write records as the export has them. Don't mask or redact them yourself: the runner masks identifiers
-(`lib/pii.js`) and former names (`redact-deadname.js`) in every line it writes, so a plugin can't forget.
+Write records as the export has them. Don't mask or redact them yourself: identifiers (`lib/pii.js`) and former
+names (`redact-deadname.js`) are masked in every line as it is rendered, so a plugin can't forget.
+
+Records are kept in the store, and `lines()` runs on the kept copy, often one day at a time and in a later
+process than `read()`. So everything `lines()` needs must be in the record, and `data` must come back from JSON
+as it went in: plain objects, arrays, strings, numbers and booleans (no Date, Map or function, and don't tell
+`undefined` from a missing key). Don't lean on something `read()` left in a variable.
 
 ## Lines
 
-The timeline has one Markdown line per thing worth a glance:
+A day has one Markdown line per thing worth a glance:
 
 ```
 - **Telegram: Sam Lee**: 7 messages — *Source: _raw/telegram/result.json*
 ```
 
-`lines(records)` gets one day's records (days are UTC) and returns `{ label, text, ref, time?, aside?, after? }`
+Nothing writes these into the day files. They are generated from the records and merged into a day when it is
+read (`lib/days.js`; [architecture.md](architecture.md), "The merged day"); a day file holds only the lines someone
+gave a summary or wrote by hand, and such a line stands for the generated one it is recognized as.
+
+`lines(records)` gets one day's records (the owner's local day) and returns `{ label, text, ref, time?, aside?, after? }`
 objects: the bold label, what follows it, the source to cite, an optional time shown as `[HH:MM]`, and text placed
 right after the label, in parentheses (`aside`: `**Twitter DM @me** (with Sam): 3 messages`) or as is (`after`).
 A line may also list `seenAs`: other text that, found in the day file, means the line is already there (the start
 of a note whose end rollups rewrite, or the same minute's line under a contact's old name). A line with
-`replaces(oldLine)` updates the day's line under its label instead of being skipped: return `true` to put the new
-line there (a later browser snapshot that saw more of the day), or a string to put that instead (the old line
-with its counts updated, keeping a rollup's summary after them). A line with no `label` is written as its text
-alone.
+`replaces(oldLine)` is asked about the day file's line under its label, when there is one that differs: return
+`true` to show the new line in its place (a later browser snapshot that saw more of the day), or a string to show
+that instead (the old line with its counts updated, keeping a rollup's summary after them). The file itself is
+left as it is. A line with no `label` is its text alone.
 
 When a line can be recorded somewhere its day file doesn't show, the plugin can test that itself with
 `present(line, { day, read, cited, shift })`: `line` is the line object with its rendered text in `line.line`,
-`read(day)` any day file's text, `cited(file)` whether the timeline cites a file (or a folder holding it) anywhere,
-and `shift(day, n)` a neighbouring day. Old documents use it (a save already cited on another day), and old blogs
-(a post recorded on the day before or after, since archive copies were dated by day).
+`read(day)` any day file's text, `cited(file)` whether a day file cites a file (or a folder holding it) anywhere,
+and `shift(day, n)` a neighbouring day. Both look at the day files, at what is written down, never at generated
+lines. Old documents use it (a save already cited on another day), and old blogs (a post recorded on the day
+before or after, since archive copies were dated by day). Because `replaces` and `present` are functions, a day
+with such a line has that plugin's `lines()` run again when the day is merged; plugins without them are served
+from the stored lines.
 
-Lines are masked until masking changes nothing (one pass can uncover another identifier) and normalised as the
-file will store them, so text cut through an emoji still matches once written.
+Lines are masked until masking changes nothing (one pass can uncover another identifier) and normalised as a
+file would store them, so text cut through an emoji still matches a copy of the line in a day file.
 
 ## Exports that need more than a synchronous read
 
@@ -118,12 +131,14 @@ plugin whose cited file the viewer already reads better (Gmail's mbox, Discord's
 `run-source.js` restarts itself with them. Conversations usually get one
 line per thread per day; activity (searches, achievements, plays) usually gets one line per kind per day.
 
-**Keep labels stable.** Rollups add a summary after a line's label, and later runs recognize the line by its label
-(`dedupe: 'label'`) or by its whole text (`dedupe: 'line'`, for sources with several same-labeled lines a day; a
-label that comes twice in one day is matched by its whole line either way). Whole-line matching tolerates the
-bracketed pronoun corrections rollups make (`[they]`). `dedupe: 'file'` leaves alone a day that already cites the
-line's source file, for sources whose lines rollups rewrite whole.
-Changing a label's wording after a source has been written makes duplicates.
+**Keep labels stable.** Rollups put a line into the day file with a summary after its label (`annotate.js`), and
+that line stands for the generated one as long as it is recognized: by its label (`dedupe: 'label'`) or by its
+whole text (`dedupe: 'line'`, for sources with several same-labeled lines a day; a label that comes twice in one
+day is matched by its whole line either way). Whole-line matching tolerates the bracketed pronoun corrections
+rollups make (`[they]`). With `dedupe: 'file'`, a day file that cites the line's source file stands for all of
+that source's lines for the day, for sources whose lines rollups rewrite whole.
+Changing a label's wording makes duplicates: the day shows the line with its summary under the old label and the
+generated one under the new.
 
 ## In the viewer
 
@@ -153,12 +168,13 @@ it reads the records' `links` directly.
 
 ## Checking a plugin
 
-`node <kit>/scripts/run-source.js <id> --check` renders every line and reports how many are already in the
-timeline; `--dry` prints the lines that would be added; `--records` prints the records as JSON lines. A record
+`node <kit>/scripts/run-source.js <id> --check` reads the export, renders every line and reports how many would
+be new to the timeline, changed or gone, keeping nothing; `--dry` prints them; `--records` prints the records as
+JSON lines. `source-dump.js YYYY-MM-DD --days-only` shows a day as it reads. A record
 with no id, kind, time or `ref.file`, or an id used twice, stops the run with the record named; a time that
 lands in the early 1970s gets a warning, since that's usually seconds given as milliseconds.
 
 `source-dump.js`, `media-list.js` and `stats.js` read a plugin's records from the archive's store
 (`lib/store.js`), remade when the plugin's file or its export changes. While writing a plugin that's automatic; if a dump ever looks
-behind the export, `source-dump.js <period> --fresh` re-reads it. The saved records leave out `data`, which is
-for the plugin's own `lines()`.
+behind the export, `source-dump.js <period> --fresh` re-reads it. Readers get the saved records without `data`,
+which is kept for the plugin's own `lines()`.

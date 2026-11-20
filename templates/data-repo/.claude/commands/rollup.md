@@ -1,6 +1,6 @@
 # /rollup — Monthly and Yearly Timeline Summaries
 
-Synthesize processed daily files into a monthly or yearly narrative.
+Synthesize a month's or a year's days into a narrative.
 
 ## Usage
 ```
@@ -13,24 +13,24 @@ A rollup can be re-run at any time as more data sources are ingested. It overwri
 
 **Don't wait for complete data.** Write summaries with whatever sources exist now; they get re-run as new sources land. `node {{KIT}}/scripts/rollup-status.js` lists months/years still to write and flags existing summaries as stale (a new source, or a source's entry count up 25%+). Work chronologically. A stale month is revised from what's new, not rewritten from everything: see "Revising a stale summary".
 
-**Sparse periods:** months with fewer than 5 days of data get no monthly file, and years with fewer than 60 days get a yearly summary only, written straight from the daily files.
+**Sparse periods:** months with fewer than 5 days of data get no monthly file, and years with fewer than 60 days get a yearly summary only, written straight from the days.
 
-**A rollup includes the ingest.** Never summarize from daily-file stubs alone. Stubs like "Messenger: Jane Doe" or comments cut off with "…" are pointers, not content. Every rollup reads the full source data for the period and does the `/ingest` updates (dossiers, aliases, memory files, daily-file enrichment) before writing the summary.
+**A rollup includes the ingest.** Never summarize from stub lines alone. Stubs like "Messenger: Jane Doe" or comments cut off with "…" are pointers, not content. Every rollup reads the full source data for the period and does the `/ingest` updates (dossiers, aliases, memory files, daily-file enrichment) before writing the summary.
 
 ---
 
 ## Monthly Rollup (`/rollup YYYY-MM`)
 
-### Step 1 — Load the daily files and the full sources
+### Step 1 — Load the days and the full sources
 
 One command prints everything for the month: `node {{KIT}}/scripts/source-dump.js YYYY-MM --days > .claude/dump-YYYY-MM.txt` (`.claude/` is gitignored). The file holds:
 
-1. **The day files**: every line of `timeline/daily/YYYY-MM-*.md` with its `— *Source: …*` citation left off. Read them here rather than opening thirty files. If there are none, report that and stop.
+1. **The days**: each day of the month as it reads, with the `— *Source: …*` citations left off: the lines generated from the sources together with what the day's file holds (summaries, hand-written events, notes). This is the only place to read them: a file in `timeline/daily/` has just the hand-written part, and many days have no file. If there are no days, report that and stop.
 2. **The full sources** in local time: every post, note, comment and tweet under its day, then each conversation under its own heading, with a line per day and `HH:MM Sender: text` under it (`^` in place of the sender means the same sender as the line above).
 
 `node {{KIT}}/scripts/stats.js threads YYYY-MM` shows at a glance which conversations fill the month and who said how much, which helps to know before reading. Read the file to the end, in pieces if it's long. Don't fall back to the stubs. Sources whose day lines already say everything (plays, purchases, searches, calendar) have no second copy under the full sources. Conversations with Claude, ChatGPT and Grok are there whole, both sides; read each to the end, since they often start as a small question and turn personal. `/ingest` Step 1 says what lies beyond the dump.
 
-**Photos** (when the photos source is set up). The dump's `Photo`, `Video` and `Screenshot` entries are a day's sample of {{OWNER}}'s own camera roll, each with who's in it (named faces), place, album and a local model's caption. Use them for what the day looked like: who was there, where, events and trips, projects in progress, pets, food, the house. Fold that into the day's `**Photos**` line as a short summary after its counts, and into the monthly narrative. Captions describe; they don't know context, so read them against the messages around them, and when one looks wrong (a misnamed face, a misread scene) ask about it with `ask.js --photo <asset id>` (`source-dump.js YYYY-MM-DD --only=photos --ids` prints each entry's asset id). Don't identify unnamed people from their looks. For more than the sample: `source-dump.js YYYY-MM-DD --only=photos --all`. Monthly `Photos` lines count `other images` too (saved or received pictures); they're in the search index but not the dump, since the message records hold most of them.
+**Photos** (when the photos source is set up). The dump's `Photo`, `Video` and `Screenshot` entries are a day's sample of {{OWNER}}'s own camera roll, each with who's in it (named faces), place, album and a local model's caption. Use them for what the day looked like: who was there, where, events and trips, projects in progress, pets, food, the house. Give the day's `**Photos**` line a short summary (`annotate.js YYYY-MM-DD "Photos" "…"` puts it after the counts), and fold it into the monthly narrative. Captions describe; they don't know context, so read them against the messages around them, and when one looks wrong (a misnamed face, a misread scene) ask about it with `ask.js --photo <asset id>` (`source-dump.js YYYY-MM-DD --only=photos --ids` prints each entry's asset id). Don't identify unnamed people from their looks. For more than the sample: `source-dump.js YYYY-MM-DD --only=photos --all`. Monthly `Photos` lines count `other images` too (saved or received pictures); they're in the search index but not the dump, since the message records hold most of them.
 
 Also read `memory/core-profile.md` and the dossiers of people who appear, for context and to avoid repeating known facts.
 
@@ -42,8 +42,8 @@ Following `/ingest` Steps 3 and 5, write:
 - **Dossiers.** Everyone who will be listed in the year's "People of Note" must have a `people/` dossier; create it if missing, with a **First record:** line. Add new facts to existing dossiers. Passing mentions stay in the monthly People section only.
 - **`meta/aliases.json`**: platform names for anyone with a dossier.
 - **Memory files**: `core-profile`, `beliefs-values`, `relationships-overview`, `compliments`, `fandoms`, `skills-knowledge`. Correct existing claims the sources contradict.
-- **Former names and pronouns**: run `node {{KIT}}/scripts/redact-deadname.js` (parsers copy former names from raw text; the names to replace are in `soul-dox.config.js` under `formerNames`; never write one yourself, even when quoting). In lines you touch, fix the pronouns of anyone whose pronouns have changed, bracketing the change (`[they are]`, `[them]`). Leave other people's pronouns alone.
-- **Daily files**: give stub entries a one-line content summary after the bold label, keeping the label intact (e.g. `- **Messenger: Jane Doe**: plans the move-in — *Source…*`) so the parsers' dedupe still matches. Add events the parsers missed. To edit a line, match on its bold label in that date's file; there's no need to read the file first.
+- **Former names and pronouns**: generated lines already have former names replaced (the names are in `soul-dox.config.js` under `formerNames`; never write one yourself, even when quoting). After writing, run `node {{KIT}}/scripts/redact-deadname.js` over the day files. In lines you write, use the pronouns people use now. To correct the words of a generated line (a pronoun in a quoted post), `annotate.js YYYY-MM-DD "Label" --materialize` puts it into the day file as it is; then edit it there, bracketing the change (`[they are]`, `[them]`). Leave other people's pronouns alone.
+- **Day lines**: give stub lines a one-line content summary with `annotate.js`, which writes the line into the day file with your text after its bold label (e.g. `- **Messenger: Jane Doe**: plans the move-in — *Source…*`). Write the month's summaries into one file, a line each (`{"day": "2019-06-12", "label": "Messenger: Jane Doe", "text": "plans the move-in"}`, with `"match": "part of the line"` when the label comes more than once that day), and apply them in one call: `node {{KIT}}/scripts/annotate.js --file .claude/notes-YYYY-MM.jsonl`. It reports any it couldn't place. A line that already has a summary stands in the day file: edit it there (or `"replace": true`). Add events the sources missed, and notes, by editing the day file (create it with `# YYYY-MM-DD` and `## Events` if the day has none). Don't read a day file to see the day, and don't paste generated lines into one.
 
 Write these directly; git keeps them reviewable. Hold back only what's speculative or sensitive enough that {{OWNER}} should confirm it first.
 
@@ -51,7 +51,7 @@ Write these directly; git keeps them reviewable. Hold back only what's speculati
 
 ### Step 2 — Synthesize
 
-Read the day files and the full sources (the file from Step 1) to the end. You are writing a narrative summary of the month, not a list. Look for:
+Read the days and the full sources (the file from Step 1) to the end. You are writing a narrative summary of the month, not a list. Look for:
 
 - **Dominant activity patterns** — was it heavy on music production? coding? late nights? creative output?
 - **Emotional or thematic texture** — what was {{OWNER}} clearly engaged with, wrestling with, celebrating?
@@ -63,7 +63,7 @@ Read the day files and the full sources (the file from Step 1) to the end. You a
 
 Be honest about what the data shows vs. what it doesn't. Each source captures one slice of life; a quiet month in the data might be a busy month offline. Facebook exports only {{OWNER}}'s side of comment threads.
 
-Use local dates. Daily files are filed by UTC, so late-evening events can sit in the next day's file; the source dump shows local time.
+Days and times are {{OWNER}}'s local ones, in the day lines and in the source dump alike.
 
 ### Step 3 — Write the file
 
@@ -104,7 +104,7 @@ Omit any section that would be empty or trivially short (e.g. if nobody signific
 
 Run `node {{KIT}}/scripts/rollup-status.js --stamp YYYY-MM` (it takes several periods at once). It appends a hidden note recording the sources the summary was built from, which is what lets `rollup-status.js` detect staleness later.
 
-Then refresh the search index so the new summary, dossiers and daily-file changes are searchable: `node {{KIT}}/scripts/build-index.js --quick`. During Step 1, `search_archive` (or `search-archive.js`) is a quick way to find how earlier months talked about the people and threads that come up.
+Then run `node {{KIT}}/scripts/redact-pii.js` over what you wrote, and refresh the search index so the new summary, dossiers and day lines are searchable: `node {{KIT}}/scripts/build-index.js --quick`. During Step 1, `search_archive` (or `search-archive.js`) is a quick way to find how earlier months talked about the people and threads that come up.
 
 ### Revising a stale summary
 
@@ -116,9 +116,9 @@ When `rollup-status.js` lists a month as stale, a source arrived or grew after i
 
 ### Step 1 — Load monthly summaries
 
-Read all `timeline/monthly/YYYY-MM.md` that exist for the given year. For a yearly-only year (under 60 days of data), read `node {{KIT}}/scripts/source-dump.js YYYY --days` instead (the day files, then the full sources), and do the Step 1b ingest updates here.
+Read all `timeline/monthly/YYYY-MM.md` that exist for the given year. For a yearly-only year (under 60 days of data), read `node {{KIT}}/scripts/source-dump.js YYYY --days` instead (the days, then the full sources), and do the Step 1b ingest updates here.
 
-If monthly summaries are missing for some months but daily files exist, note those gaps (the user can run `/rollup YYYY-MM` to fill them before re-running the yearly).
+If monthly summaries are missing for some months that have days (`rollup-status.js` lists them), note those gaps (the user can run `/rollup YYYY-MM` to fill them before re-running the yearly).
 
 Also read:
 - `memory/core-profile.md`
@@ -189,6 +189,6 @@ Every name under "People of Note" must have a `people/` dossier. Then stamp: `no
 
 - Rollup is synthesis, not extraction. You are writing a human-readable narrative, not a list of facts.
 - The "Year of X" title is the soul of the yearly rollup — spend a moment on it. A flat or generic title defeats the purpose.
-- If a month has very few daily files (1–3), the summary will be thin. Say so honestly rather than padding it.
+- If a month has very few days (1–3), the summary will be thin. Say so honestly rather than padding it.
 - Do not invent events or feelings not present in the source files. You can note what seems emotionally significant, but ground it in actual content.
 - After writing, confirm the file path and offer to run the next natural rollup (e.g., after writing November, note that December is next).

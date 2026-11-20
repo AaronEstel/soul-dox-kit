@@ -16,8 +16,8 @@ If no arguments given, list months that have parsed-but-not-ingested content.
 ### Resolving `next`
 
 1. Read `meta/sources.md` and extract all months listed as ingested (look for patterns like `Ingested: YYYY-MM` or `[month YYYY-MM ingested...]` in the Notes column)
-2. Glob `timeline/daily/YYYY-MM-*.md` to find all months that have daily files
-3. The next month = earliest month with daily files that isn't in the ingested list
+2. `node {{KIT}}/scripts/rollup-status.js` shows which months have days (a month's days aren't all files in `timeline/daily/`: most lines are generated)
+3. The next month = earliest month with days that isn't in the ingested list
 4. Announce which month you're processing ("No month specified — next uningested month is YYYY-MM. Processing…") then proceed normally
 
 ---
@@ -26,7 +26,7 @@ If no arguments given, list months that have parsed-but-not-ingested content.
 
 ### Step 1 — Load the month
 
-Start with `node {{KIT}}/scripts/source-dump.js YYYY-MM --days > .claude/dump-YYYY-MM.txt`, which prints the month's day files (citations left off) and then the full content of every source that has more than its day lines: posts, notes, comments, texts and every message thread, in local time. Read it to the end. `--only=<plugin ids>` narrows it to some sources; `node {{KIT}}/scripts/run-source.js` lists the ids.
+Start with `node {{KIT}}/scripts/source-dump.js YYYY-MM --days > .claude/dump-YYYY-MM.txt`, which prints the month's days as they read (citations left off; don't read the files in `timeline/daily/` instead, they hold only what was written by hand) and then the full content of every source that has more than its day lines: posts, notes, comments, texts and every message thread, in local time. Read it to the end. `--only=<plugin ids>` narrows it to some sources; `node {{KIT}}/scripts/run-source.js` lists the ids.
 
 **AI conversations** (Claude, ChatGPT, Grok) are in the dump whole, both sides, each under its title and the day it began. Read every one to the end, whatever its title: conversations often start as one thing and become something entirely different, and the personal turn may come late.
 
@@ -71,10 +71,10 @@ Relationship dynamics, community context, mentions of conflicts or closeness
 **→ people/firstname-lastname.md** (create if missing)
 Any named person who matters this month (always anyone who'll appear in the year's "People of Note"); new facts about existing people. Add a **First record:** line (date + source) when creating one. Add their platform names to `meta/aliases.json`.
 
-**→ timeline/daily/YYYY-MM-DD.md** (enrichment + blurb updates)
-Significant personal events worth more than the auto-parsed one-liner — moves, health events, major decisions, emotional milestones. Not every conversation needs enrichment.
+**→ the day's lines** (enrichment + blurb updates)
+Significant personal events worth more than the generated one-liner — moves, health events, major decisions, emotional milestones. Not every conversation needs enrichment. A summary on a generated line goes in with `node {{KIT}}/scripts/annotate.js YYYY-MM-DD "Label" "summary"` (or many at once from a file; see `CLAUDE.md`, "Days"); an event of your own is added to `timeline/daily/YYYY-MM-DD.md` under `## Events`, creating the file with its `# YYYY-MM-DD` and `## Events` headings if the day has none.
 
-Also update the event blurb on any entry where the auto-parsed text is weak — this happens when the conversation had no summary and the parser fell back to the raw first message (e.g. "hi!" or a mid-sentence technical query). Replace these with a one-line description of what the conversation was actually about. Do not update blurbs that are already clear and accurate.
+Also give a summary to any entry where the generated text is weak — this happens when the conversation had no summary and the source fell back to the raw first message (e.g. "hi!" or a mid-sentence technical query). Add a one-line description of what the conversation was actually about. Leave alone blurbs that are already clear and accurate.
 
 **→ memory/compliments.md**
 Compliments and genuine positive feedback from real people — not AI responses, not self-assessment. Look for: praise of {{OWNER}}'s art, creative work, personality, or skills; gratitude; expressions of admiration; positive reactions to something {{OWNER}} made or did. Direct quotes preferred over paraphrase. Add a row to the table with date, person, source, and the quote or a close summary. When in doubt about whether something counts, include it.
@@ -92,7 +92,7 @@ Any fandom, game, book, TV show, or film that {{OWNER}} is actively engaging wit
 
 ### Quantified Self signals
 
-{{OWNER}} is interested in finding patterns in the data — not just recording events but synthesizing behavioral signals from the aggregate. When ingesting a month, look across all sources together and note the following in each day's `## Notes` section (or the monthly summary if doing a rollup). Use hedged language ("estimated", "suggests") — these are inferences, not facts.
+{{OWNER}} is interested in finding patterns in the data — not just recording events but synthesizing behavioral signals from the aggregate. When ingesting a month, look across all sources together and note the following in each day's `## Notes` section, in `timeline/daily/YYYY-MM-DD.md` (create the file with `# YYYY-MM-DD`, `## Events` and `## Notes` if the day has none), or in the monthly summary if doing a rollup. Use hedged language ("estimated", "suggests") — these are inferences, not facts.
 
 #### Sleep / wake time
 Synthesize a best-guess sleep window from available signals. Note it as a `## Notes` bullet like:
@@ -183,6 +183,6 @@ Append to `meta/sources.md` notes column for the relevant source:
 - When a person is mentioned ambiguously (first name only, or a pronoun), don't create a dossier — note it in your review output so the user can clarify.
 - The Claude `memories.json` is already synthesized — don't re-extract facts that clearly came from there.
 - Prefer adding to existing sections over creating new ones unless there's a clear structural gap.
-- The daily timeline files are the aggregate view. When a source is listed as `Source: _raw/...`, that's where full content lives. Don't just read the stub — go read the source when the content matters.
-- QS signals (sleep, mood, etc.) belong in `## Notes` on daily files, not in `## Events`. They're inferences, not recorded facts.
+- The days (`source-dump.js … --days`) are the aggregate view. When a line cites `Source: _raw/...`, that's where full content lives. Don't just read the stub — go read the source when the content matters.
+- QS signals (sleep, mood, etc.) belong in `## Notes` of the day's file, not in `## Events`. They're inferences, not recorded facts.
 - Before adding a fact to a dossier or memory file, `search_archive` (or `node {{KIT}}/scripts/search-archive.js "..."`) shows whether it's already recorded and where. When the ingest is done, refresh the index: `node {{KIT}}/scripts/build-index.js` (add `--quick` if no source was added or re-parsed).

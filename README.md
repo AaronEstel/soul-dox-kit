@@ -14,7 +14,7 @@ soul-dox-kit/            ← this repo: parsers, agent instructions, viewer (sha
 my-archive/              ← your data repo (private)
   soul-dox.config.js     ← your personal settings
   _raw/                  ← the exports you download (never committed)
-  timeline/daily/        ← one file per day, filled by the parsers
+  timeline/daily/        ← what you and the agent write for a day; the rest of a day is generated from the exports
   timeline/monthly/, timeline/yearly/   ← written by the agent
   people/, memory/, meta/
 ```
@@ -27,11 +27,13 @@ my-archive/              ← your data repo (private)
 3. **Request your exports.** [docs/sources.md](docs/sources.md) lists every supported source, how to request
    it, and where to unpack it under `_raw/`. Some take weeks, so request them all now.
 4. **Parse.** From your data repo: `node ../soul-dox-kit/scripts/run-source.js` lists every source and whether
-   its export is there; `run-source.js --all` adds the day lines for all that are (or `run-source.js <id>` for
-   one). Running it again adds nothing twice, so re-run it whenever another export arrives.
+   its export is there; `run-source.js --all` reads all that are (or `run-source.js <id>` one) into the
+   archive's store, and says which day lines are new. The lines are generated from there whenever a day is read;
+   the day files in `timeline/daily/` hold only what you or an agent write. Re-run it whenever another export
+   arrives, and keep the exports in `_raw/`: the lines come from them.
 5. **Roll up.** Open Claude Code (or another agent) in your data repo. Its `CLAUDE.md` and the `/rollup` and
    `/ingest` commands tell it how to read each month's full sources (`source-dump.js YYYY-MM --days` prints a
-   month's day lines and every conversation and post in it), update the dossiers and memory files, and write
+   month's days and every conversation and post in it), update the dossiers and memory files, and write
    the monthly and yearly summaries. `node ../soul-dox-kit/scripts/rollup-status.js` shows what's missing
    or stale as new sources arrive.
 6. **Browse.** `node ../soul-dox-kit/ui/server.js` from your data repo (see [ui/README.md](ui/README.md)).
@@ -76,8 +78,9 @@ comments still open; your own reminders; and what runs by itself.
 
 What can be fetched without you is: `upkeep.js --run` reads photos from Immich, Claude Code's prompts before the
 transcripts are deleted, the browsers' history databases, a Bluesky repository, DeviantArt and Steam through their
-APIs, and the viewer's own activity log; then it adds the day lines for anything new in `_raw/` (so an export you
-unzipped is picked up), masks identifiers, saves new links and refreshes the search index. It never commits.
+APIs, and the viewer's own activity log; then it reads anything new in `_raw/` into the store (so an export you
+unzipped is picked up, and its day lines with it), masks identifiers, saves new links and refreshes the search
+index. It never commits.
 `scripts/install-upkeep.ps1 -Data <archive>` runs it daily as a Windows scheduled task; on other systems, call
 `node scripts/upkeep.js --run` from cron in your data repo.
 
@@ -86,7 +89,7 @@ Reading, searching, commenting and answering questions in the viewer is itself r
 
 ## Links
 
-Links rot. `fetch-links.js` visits every link in the day files and in the messages and posts `source-dump.js`
+Links rot. `fetch-links.js` visits every link in the days and in the messages and posts `source-dump.js`
 prints, and saves what each one was in the data repo's `links/`: title, site, description, publish date and the
 first 1,500 characters of the page. A page that's gone (or refuses the visit, or redirects to a home page) is
 taken from the Wayback Machine's copy closest to the day the link was first shared; YouTube videos are read
@@ -99,7 +102,7 @@ shows them under the link.
 
 ## How it fits together
 
-See [docs/architecture.md](docs/architecture.md): the parsers' line format and dedupe, identifier masking,
+See [docs/architecture.md](docs/architecture.md): how a day is made from its file and the generated lines, identifier masking,
 former-name redaction, alias resolution, staleness tracking, and how the agent's rollups work. To add a source
 of your own, write a plugin: `run-source.js --new <id>` starts one in your data repo's `sources/`, and
 [docs/plugins.md](docs/plugins.md) explains it.

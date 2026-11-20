@@ -18,7 +18,10 @@ collected. The same list is on the viewer's Upkeep page, where {{OWNER}} marks e
 ## Step 2 — Fetch what needs no one
 
 `node {{KIT}}/scripts/upkeep.js --run` runs the jobs that are due (photos, Claude Code prompts, browser history
-and the like), adds the day lines for anything new in `_raw/`, masks identifiers and refreshes the search index.
+and the like), reads anything new in `_raw/` into the store (its day lines are generated from there; no day file
+is written), masks identifiers and refreshes the search index. Its "Records and day lines" job ends with how many
+day lines are new, changed and gone; lines that are gone deserve a look, since an export that shrank or wasn't
+read in full takes its lines with it (`run-source.js <id> --dry` lists them).
 For a job that failed, read the reason, fix what you can (a missing folder, a changed export layout in the
 plugin), and run it again with `--run --only=<id>`. If it needs something only {{OWNER}} has (a key in `.env`, a
 login that expired), leave a reminder saying exactly what: `upkeep.js --remind "Renew the DeviantArt login: node
@@ -29,9 +32,10 @@ scripts/deviantart-auth.js"`.
 A `waiting` export may have arrived without being marked. Look for it where downloads land and in the place its
 "how" line names. When {{OWNER}} has unzipped one under `_raw/` (or asks you to), check it sits where the line
 says, then run the commands the Upkeep page lists for it: any extract step first (`parse-gmail.js` and the like),
-then `run-source.js --all`. Look over the new day lines (`git diff --stat timeline/`), run `redact-deadname.js`
-and `redact-pii.js`, `fetch-links.js` and `build-index.js`, and tell {{OWNER}} what arrived and which months it
-made stale (`rollup-status.js`). Roll those up with `/rollup` when asked, or straight away if {{OWNER}} has said
+then `run-source.js <id>` for its sources (or `--all`), which reports the new day lines (`--dry` first prints
+them without keeping anything). Unzip a new export beside the older ones, not over them: the day lines are
+generated from what is in `_raw/`. Then `fetch-links.js` and `build-index.js`, and tell {{OWNER}} what arrived
+and which months it made stale (`rollup-status.js`). Roll those up with `/rollup` when asked, or straight away if {{OWNER}} has said
 to keep summaries current.
 
 ## Step 4 — Exports to request (only with {{OWNER}}'s browser)
@@ -53,5 +57,5 @@ the "how" line names, from the service's own site only; unzip, then do Step 3.
 
 ## Step 5 — Report
 
-Say what was fetched, what was requested, what arrived and was parsed, which months are now stale, and the
-reminders you left for {{OWNER}}. Don't commit unless asked.
+Say what was fetched, what was requested, what arrived and was read, how many day lines are new (and any that
+are gone), which months are now stale, and the reminders you left for {{OWNER}}. Don't commit unless asked.
