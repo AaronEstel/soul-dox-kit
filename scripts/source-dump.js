@@ -24,7 +24,7 @@
 // with "^" for the sender when it's the same as the line above. --flat prints "YYYY-MM-DD HH:MM Sender: text" on
 // every line instead, which is what the search index and orbit.js parse.
 //
-// Records are read from the copy lib/record-cache.js keeps (a few seconds instead of a minute), which is made
+// Records are read from the archive's store (lib/store.js; a few seconds instead of a minute), which is made
 // again whenever an export, the config or the kit's code changes.
 
 const fs = require('fs');

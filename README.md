@@ -39,8 +39,8 @@ my-archive/              ← your data repo (private)
    keywords; `search-archive.js "question"` searches it, and the data repo's `.mcp.json` gives an agent the same
    search as a tool. See [Search](#search).
 
-Node 22+ (some parsers use `node:sqlite` with `--experimental-sqlite`). `npm install` adds the packages the
-Bluesky parser and the search need.
+Node 22.13 or later (the archive's store and some parsers use the built-in `node:sqlite`). `npm install` adds the
+packages the Bluesky parser and the search need.
 
 ## Search
 
@@ -57,6 +57,13 @@ moving" finds the passages that say it in other words, and a name finds every pa
 the same search, plus reading archive files, to MCP clients such as Claude Code and Claude Desktop. The viewer's search page has it too ("By meaning").
 
 The index (`.souldox-index/` in the data repo) holds the archive's text, so it's gitignored like `_raw/`.
+
+## Counting
+
+Every source's records are also kept in one SQLite file, `.souldox-index/archive.db`, rebuilt from `_raw/`
+whenever an export changes. `node ../soul-dox-kit/scripts/stats.js` answers from it: `threads 2019-06` lists the
+month's conversations with who said how much, `person "Jane Doe"` the messages exchanged with someone by year
+and source, `sources 2019` what each source holds, and `sql "SELECT …"` anything else.
 
 ## Keeping it current
 

@@ -22,7 +22,9 @@ data. The archive itself lives in a separate data repo (see README.md and docs/a
 - **`source-dump.js` has two readers.** Agents read its default output, so keep that short: every word is paid
   for on each rollup. Scripts (`lib/message-chunks.js`, `orbit.js`) parse `--flat`, so keep that format as it is,
   or the search index re-embeds every message.
-- **Readers get saved records** (`lib/record-cache.js`, in the data repo's `.souldox-index/records/`). They're
-  remade when anything under `scripts/lib/` changes, so the first dump after an edit there is slow.
+- **Readers get stored records** (`lib/store.js`: one SQLite file, `.souldox-index/archive.db`, in the data repo).
+  A plugin's records are read from its export again when the plugin's file or a file it requires changes, when
+  the config changes (apart from masking and other settings applied after records), or when the export does.
+  The store is derived: never write anything there that can't be rebuilt from `_raw/` and the day files.
 - Agent instructions for archives live in `templates/data-repo/` (copied by `scripts/init-data-repo.js`); keep
   `{{OWNER}}` and `{{KIT}}` placeholders in them.

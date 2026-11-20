@@ -5,7 +5,7 @@
   "license": "MIT",
   "description": "Tools for turning your own data exports into a private, day-by-day archive of your life that you and an AI agent can read.",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13"
   },
   "scripts": {
     "init-archive": "node scripts/init-data-repo.js",

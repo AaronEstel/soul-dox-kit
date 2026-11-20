@@ -94,7 +94,7 @@ function parseDump(text) {
 }
 
 // Every year the archive has day files for, three source-dump runs at a time (after the first, which saves the
-// records for the others to read: lib/record-cache.js)
+// records for the others to read: lib/store.js)
 async function messageChunks(DATA, progress = () => {}) {
   const days = fs.readdirSync(path.join(DATA, 'timeline', 'daily')).filter(f => /^\d{4}-/.test(f)).sort();
   if (!days.length) return [];

@@ -8,7 +8,7 @@ const config = require('./config');
 const { maskPII } = require('./pii');
 const { redactDeadnames } = require('../redact-deadname');
 const { transcript, voiceTag, videoTag, caption } = require('./voice');
-const { cachedRecords } = require('./record-cache');
+const { cachedRecords } = require('./store');
 
 // maskPII until nothing changes: one pass can uncover another identifier ("6120 W 100 N": the road number goes
 // first, then the house number), which is why a parse used to be followed by redact-pii.js
@@ -31,14 +31,22 @@ function aliasNames() {
 
 function context() {
   const names = aliasNames();
-  return {
+  // while a plugin's records are being read for the store, ctx.aliasLog collects what it looked up and got, so
+  // the store knows which alias changes would change them (lib/store.js)
+  const find = (platform, handle) => {
+    const hit = names.get(`${String(platform).toLowerCase()}|${String(handle).trim().toLowerCase()}`) || null;
+    if (ctx.aliasLog) ctx.aliasLog.set(`${platform}\u0001${handle}`, hit ? `${hit.name}\u0001${hit.slug}` : '');
+    return hit;
+  };
+  const ctx = {
     RAW, DATA, config, scrub,
     rel: (p) => `_raw/${path.relative(RAW, p).replace(/\\/g, '/')}`,
     aliases: {
-      name: (platform, handle) => (names.get(`${String(platform).toLowerCase()}|${String(handle).trim().toLowerCase()}`) || {}).name || null,
-      slug: (platform, handle) => (names.get(`${String(platform).toLowerCase()}|${String(handle).trim().toLowerCase()}`) || {}).slug || null,
+      name: (platform, handle) => (find(platform, handle) || {}).name || null,
+      slug: (platform, handle) => (find(platform, handle) || {}).slug || null,
     },
   };
+  return ctx;
 }
 
 // id -> plugin; the data repo's sources/ overrides the kit's
@@ -100,7 +108,7 @@ function readRecords(plugin, ctx = context()) {
   return [...plugin.read(ctx)].map((r) => check(r, plugin, seen));
 }
 
-// The same records for readers (source-dump.js, the media list), from the copy lib/record-cache.js keeps while
+// The same records for readers (source-dump.js, the media list), from the copy lib/store.js keeps while
 // the export hasn't changed. range: { from, to } in UTC ms narrows them to the months around it; fresh: true
 // re-reads the export. These have no `data`; a plugin's own lines() gets its records from readRecords().
 const savedRecords = (plugin, ctx, range = {}) => cachedRecords(plugin, ctx, () => readRecords(plugin, ctx), range);

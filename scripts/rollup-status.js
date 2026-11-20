@@ -24,25 +24,11 @@ const ROOT        = DATA;
 const DAILY_DIR   = path.join(ROOT, 'timeline/daily');
 const MONTHLY_DIR = path.join(ROOT, 'timeline/monthly');
 const YEARLY_DIR  = path.join(ROOT, 'timeline/yearly');
-const { SPARSE_DAYS, YEARLY_ONLY_DAYS, FIRST_YEAR, sourceKey, staleReasons } = require('./lib/rollup-rules');
+const { SPARSE_DAYS, YEARLY_ONLY_DAYS, FIRST_YEAR, staleReasons } = require('./lib/rollup-rules');
 
-// Every day file read once: month → { days, sources: {key: count}, files: {key: Set of cited paths} }
-function tallyAll() {
-  const months = new Map();
-  for (const f of fs.readdirSync(DAILY_DIR)) {
-    if (!/^\d{4}-\d{2}-\d{2}\.md$/.test(f)) continue;
-    const m = f.slice(0, 7);
-    const t = months.get(m) || months.set(m, { days: 0, sources: {}, files: {} }).get(m);
-    t.days++;
-    for (const [, tag] of fs.readFileSync(path.join(DAILY_DIR, f), 'utf8').matchAll(/\*Source: ([^*]+)\*/g)) {
-      const k = sourceKey(tag);
-      t.sources[k] = (t.sources[k] || 0) + 1;
-      (t.files[k] ||= new Set()).add(tag.trim());
-    }
-  }
-  return months;
-}
-const MONTHS = tallyAll();
+// month → { days, sources: {key: count} }, from the store's index of the day files (only changed ones are re-read)
+const store = require('./lib/store');
+const MONTHS = store.tallyByMonth();
 
 // period ("YYYY" or "YYYY-MM") → { days, sources: {key: count} }
 function tally(period) {
@@ -86,7 +72,7 @@ function whatToRead(month, reasons) {
   }
   const ids = new Set();
   for (const r of reasons) {
-    for (const file of MONTHS.get(month).files[r.key] || []) {
+    for (const file of store.citedFiles(month, r.key)) {
       const hits = pluginFolders.filter((p) => `${file}/`.startsWith(p.folder));
       const longest = Math.max(0, ...hits.map((p) => p.folder.length));
       for (const p of hits) if (p.folder.length === longest && p.dumps) ids.add(p.id);

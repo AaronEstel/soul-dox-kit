@@ -158,7 +158,7 @@ timeline; `--dry` prints the lines that would be added; `--records` prints the r
 with no id, kind, time or `ref.file`, or an id used twice, stops the run with the record named; a time that
 lands in the early 1970s gets a warning, since that's usually seconds given as milliseconds.
 
-`source-dump.js` and `media-list.js` read a plugin's records from a saved copy (`lib/record-cache.js`), remade
-when the plugin's file or its export changes. While writing a plugin that's automatic; if a dump ever looks
+`source-dump.js`, `media-list.js` and `stats.js` read a plugin's records from the archive's store
+(`lib/store.js`), remade when the plugin's file or its export changes. While writing a plugin that's automatic; if a dump ever looks
 behind the export, `source-dump.js <period> --fresh` re-reads it. The saved records leave out `data`, which is
 for the plugin's own `lines()`.

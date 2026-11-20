@@ -27,10 +27,12 @@ encoded export, which the plugin then reads.
   time), so a summary added after the label later doesn't cause a duplicate. Keep labels stable.
 - **Days are UTC**; times in lines are `[HH:MM]` UTC. `source-dump.js` prints a period's full content in your
   local time (`timezone` in the config), which is what the agent reads.
-- **Records are kept between runs.** Readers (`source-dump.js`, `media-list.js`) take a plugin's records from
-  `.souldox-index/records/<id>/YYYY-MM.jsonl` (`lib/record-cache.js`) rather than parsing the export again. The
-  copy is remade when the plugin's file, `scripts/lib/`, the config, `meta/aliases.json`, a file the records
-  cite, or the folders around those files change. `run-source.js` always reads the export itself.
+- **Records are kept in the store.** Readers (`source-dump.js`, `media-list.js`, `stats.js`) take a plugin's
+  records from `.souldox-index/archive.db` (`lib/store.js`, SQLite) rather than parsing the export again. A
+  plugin is read again when its file or a file it requires changes, when the config changes (masking rules and
+  other settings applied after records don't count), when a name it looked up in `meta/aliases.json` would now
+  come out differently, or when a file its records cite, or the folders around those files, change.
+  `run-source.js` always reads the export itself.
 - **Masking on write.** Every line passes through `lib/pii.js` (`maskPII`) and `redact-deadname.js`
   (`redactDeadnames`) before it's compared and written. Running `redact-pii.js` and `redact-deadname.js` over the
   whole timeline afterwards catches anything written by hand.
@@ -43,6 +45,16 @@ encoded export, which the plugin then reads.
 name the owner or the people around them goes there: the owner's display names and handles, the time zone, extra
 masking rules (known emails and handles, home streets, nearby towns), former names, device folders, and a few
 per-source maps. `templates/soul-dox.config.example.js` documents each key.
+
+## The store
+
+`.souldox-index/archive.db` holds everything that is structured, in one SQLite file (`lib/store.js`; built into
+Node, nothing to install): `records` (every plugin's records, with the conversation, author, time and text as
+columns), and an index of the day files, `cites` (each `*Source: …*` by day and source) and `lines` (each event
+line's label, time and text), brought up to date by re-reading only the day files that changed. All of it is
+derived and can be deleted; the exports and the day files remain the record. `rollup-status.js` and `upkeep.js`
+count from `cites`, `source-dump.js` reads `records` by time, and `stats.js` answers questions of amount (who
+said how much in a month's conversations, messages with one person by year) without anything being read.
 
 ## Staleness
 

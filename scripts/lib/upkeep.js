@@ -162,17 +162,8 @@ function keysOf(e) {
 }
 const pluginName = (id) => { keysOf({}); return (pluginFolders.get(id) || {}).name || id; };
 
-// Every day file read once: citation key -> the last day (not after today) with a line from it
-function throughBySource() {
-  const DAILY = path.join(DATA, 'timeline', 'daily');
-  const out = {}, now = today();
-  for (const f of fs.existsSync(DAILY) ? fs.readdirSync(DAILY) : []) {
-    const day = f.slice(0, 10);
-    if (!/^\d{4}-\d{2}-\d{2}\.md$/.test(f) || day > now) continue;
-    for (const [, tag] of fs.readFileSync(path.join(DAILY, f), 'utf8').matchAll(/\*Source: ([^*]+)\*/g)) { const k = sourceKey(tag); if (!out[k] || out[k] < day) out[k] = day; }
-  }
-  return out;
-}
+// Citation key -> the last day (not after today) with a line from it, from the store's index of the day files
+const throughBySource = () => require('./store').lastDayBySource(today());
 
 const env = (() => {
   let cache = null;
