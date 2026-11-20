@@ -15,19 +15,26 @@ const path = require('path');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 require('../scripts/lib/plugins').withPluginFlags();   // plugins that read SQLite need node's flag for it
-const { createStore, diffLines, pathToId } = require('./index');
+const { createStore, diffLines, pathToId, isData } = require('./index');
 const questions = require('../scripts/lib/questions');
 const upkeep = require('../scripts/lib/upkeep');
 const state = require('./state');
 const { createSources } = require('./sources');
 const { createMeaning } = require('./meaning');
-const { DATA } = require('../scripts/lib/paths');
+const { DATA, RAW } = require('../scripts/lib/paths');   // RAW: _raw/ (a worktree shares the main checkout's), or SOULDOX_RAW
 const config = require('../scripts/lib/config');
 
-const ROOT = path.resolve(process.env.SOULDOX_ROOT || DATA);
+// The archive served is the data repo the kit's scripts work on: the folder with soul-dox.config.js at or above
+// the current one, else SOULDOX_DATA. Days are read from the store, which belongs to that archive, so
+// SOULDOX_ROOT can no longer point the viewer at another checkout: its days would come from the wrong place.
+const ROOT = DATA;
+if (process.env.SOULDOX_ROOT && !isData(process.env.SOULDOX_ROOT)) {
+  console.error(`SOULDOX_ROOT is ${path.resolve(process.env.SOULDOX_ROOT)}, but the archive found is ${DATA}. `
+    + 'The viewer serves the archive it is started from: to view another checkout or worktree, start the server from inside that folder, '
+    + 'or from anywhere else with SOULDOX_DATA set to it, and leave SOULDOX_ROOT unset.');
+  process.exit(1);
+}
 loadDotEnv(path.join(ROOT, '.env'));
-// Raw exports live in _raw/ (gitignored, so a worktree checkout can point at the main one).
-const RAW = process.env.SOULDOX_ROOT ? path.resolve(process.env.SOULDOX_RAW || path.join(ROOT, '_raw')) : require('../scripts/lib/paths').RAW;
 const PORT = Number(process.env.SOULDOX_PORT) || 7778;
 // '::' answers on both IPv6 and IPv4 ("localhost" resolves to ::1 first in browsers and curl,
 // and a v4-only bind costs a 200 ms timeout per request). Falls back to v4 if v6 is off.
@@ -130,7 +137,7 @@ function readJson(req) {
 
 const store = createStore(ROOT, { log });
 const sources = createSources(RAW, { dataDir: path.join(__dirname, 'data'), log, aliases: () => store.state.aliases });
-const meaning = createMeaning(ROOT, { log });
+const meaning = createMeaning({ log, hasDay: (day) => store.hasDay(day) });
 
 // What links pointed to (links/, from scripts/fetch-links.js), reloaded when its files change
 const { loadStore: loadLinks, normalize: normalizeLink } = require('../scripts/lib/links');

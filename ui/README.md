@@ -8,9 +8,17 @@ No dependencies. From your data repo (the folder with `soul-dox.config.js`):
 node ../soul-dox-kit/ui/server.js
 ```
 
-or from anywhere with `SOULDOX_DATA` set to the data repo.
+or from anywhere with `SOULDOX_DATA` set to the data repo. It serves the archive it is started from: to look at a worktree of the data repo, start it from inside the worktree. Days are read from the kit's store (`scripts/lib/store.js`), which needs Node 22.13 or later.
 
-Then open <http://localhost:7778>. It indexes the markdown files at startup (a few seconds the first time) and re-indexes itself within a couple of seconds whenever a file under `timeline/`, `people/`, `memory/`, `life/` or `meta/` changes, so it stays current while ingest and rollup agents are writing.
+Then open <http://localhost:7778>. It indexes the archive at startup (a few seconds) and re-indexes itself within a couple of seconds whenever a file under `timeline/`, `people/`, `memory/`, `life/` or `meta/` changes, and within a few more when the store does, so it stays current while ingest and rollup agents are writing.
+
+## Where a day comes from
+
+A day page shows the *merged day* (`docs/architecture.md`): the day file `timeline/daily/YYYY-MM-DD.md`, which holds only what someone wrote or changed (a line given a summary, a hand-written event, notes), with every other line generated from the source plugins' records in the store. Many days have no file at all and are still days here, in every count, list and search. Summaries, dossiers and docs are read from their markdown files as before.
+
+The viewer notices changes two ways. Day files and the other markdown are watched. The store is glanced at every five seconds for a change another process made to it: `run-source.js`, the nightly `upkeep.js --run`, or any kit command run from the archive. Either way only the days that read differently are read again.
+
+The viewer never reads an export itself, since that can take minutes. If an export under `_raw/` is newer than the store (a fresh download nothing has read yet), or a masking rule or former name was added to the config, the viewer goes on showing the days as the store last had them, and catches up by itself as soon as a kit command brings the store up to date (`node scripts/run-source.js <id>`, `--all`, or a reader such as `rollup-status.js`). If the store is busy with another process's write, the viewer waits two seconds at most, shows the days as last merged, and tries again fifteen seconds later. With no store yet (a new index folder), days show only what their files hold, and the Timeline page says so.
 
 ## Upkeep and the activity log
 
@@ -30,7 +38,7 @@ each day; other readers' activity stays in the log and out of the timeline.
 | **Timeline** (`#/`) | The whole record as a year × month grid colored by how much was recorded, with a dot on months that have been rolled up. Stat tiles, "on this day", most-mentioned people, where the data comes from. |
 | **Year** (`#/y/2019`) | A day-by-day heatmap for the year (color by all events, or by one source), month chips with summary status, the yearly summary with every date and dossier name linked, notable days collected from the monthlies, people and sources for the year. |
 | **Month** (`#/m/2019-06`) | A calendar colored by events per day, ★ on the notable days named in the monthly summary, the summary itself, people and sources for the month. |
-| **Day** (`#/d/2019-06-09`) | Events grouped by source with a consistent color per source. Hide noisy sources (Gmail, Spotify…) with the chips; the choice sticks across days. **citations** shows the file each event cites and **markdown** the day file as written. Beside the events: the people named and the same date in other years; above them, the monthly summary's note for that day. `←` `→` step through the reading order. |
+| **Day** (`#/d/2019-06-09`) | Events grouped by source with a consistent color per source. Hide noisy sources (Gmail, Spotify…) with the chips; the choice sticks across days. **citations** shows the file each event cites and whether the line is in the day file or generated from the store (and by which plugin); **markdown** shows the day as it reads, with the generated lines in grey so what the day file holds stands out. Beside the events: the people named and the same date in other years; above them, the monthly summary's note for that day. `←` `→` step through the reading order. |
 | **People** (`#/people`) | Every dossier with mention counts, first and last mention, and a per-year sparkline. Mentions are counted by matching the dossier's name, unique first name, nicknames and handles from `meta/aliases.json` against the daily entries. |
 | **Person** (`#/p/jane-doe`) | The dossier, mentions per month, related dossiers, and every day that names them with a one-line preview. |
 | **Orbit** (`#/orbit`) | Who was around, week by week: the owner at the center and everyone they talked with in the chosen 4 weeks, 3 months or year placed closer the more they talked, colored by the channel they mostly used. Scrub or play through the years; below, the 40 most-talked-to people as lanes of months (click one to move the dial there). Built by `scripts/orbit.js` from the full text of texts, calls, DMs, group chats and replies (a few minutes; `--rescore` re-applies `meta/aliases.json` and `orbit.ignore` in seconds); run it again after adding a source. |
@@ -86,14 +94,14 @@ A single `SOULDOX_PASSCODE=…` also works and defines one user called `me`. Wit
 The server remembers, per user, which pages were opened and a hash of their content at the time (`ui/data/reads-<user>.json`, gitignored). A page counts as read after about three seconds on screen. Everywhere a page is listed it carries a status:
 
 - **new to you** (blue dot): never opened
-- **changed since you read it** (orange triangle): the file differs from when you last opened it, because an ingest or rollup rewrote it
+- **changed since you read it** (orange triangle): the page differs from when you last opened it, because an ingest or rollup rewrote it. For a day that is the day as it reads, generated lines included, so a re-read export that changes a day's lines marks it changed too
 - **read**: unchanged since you opened it
 
 The overview tiles count both, the life grid can be colored by either, year heatmaps have a "Reading status" option, month calendars and the people table carry dots, and **New** (`#/new`) lists every changed page plus everything not yet read, newest first. On first use click **Mark everything as read** there to set a baseline, after which only real changes and new pages are flagged.
 
 **Reading order.** prev/next on day, month and year pages follow one sequence: a month's days, then that month's summary, then the next month, with the year's summary after December. So "next" on the last recorded day of June opens the June summary, and "next" on the December summary opens the year's. The buttons say where they go. **Next unread** (or `n`) jumps to the next page in that order that is new to you or changed since you read it, wrapping around at the end.
 
-**What changed.** On a page marked changed, the chip opens a comparison with the page as you last saw it: added lines green with `+`, removed lines struck through with `−`, long unchanged stretches folded. Each read keeps a copy of the page content under `ui/data/snap/` (one file per content hash, shared by all readers); for reads older than that, the last git commit before the read time stands in.
+**What changed.** On a page marked changed, the chip opens a comparison with the page as you last saw it: added lines green with `+`, removed lines struck through with `−`, long unchanged stretches folded. Each read keeps a copy of the page content under `ui/data/snap/` (one file per content hash, shared by all readers; for a day, the merged day); for reads older than that, the last git commit before the read time stands in (for a day, its file as committed then, which held every line while parsers still wrote into the day files).
 
 ## Raw sources
 
@@ -128,7 +136,9 @@ Agents that aren't sure of something while working on the archive (a caption or 
 |---|---|---|
 | `SOULDOX_PORT` | `7778` | Port to listen on |
 | `SOULDOX_BIND` | every interface (`::`, falling back to `0.0.0.0`) | Interface to bind; `127.0.0.1` for local only |
-| `SOULDOX_ROOT` | the data repo | Archive folder to read (so the viewer can point at a different checkout or worktree); the data repo is the folder with `soul-dox.config.js` at or above the current one, else `SOULDOX_DATA` |
+| `SOULDOX_DATA` | none | The data repo, when the server isn't started from inside it. The archive served is the folder with `soul-dox.config.js` at or above the current one, else this. To view another checkout or worktree, start the server from inside it (or set this to it) |
+| `SOULDOX_ROOT` | none | No longer picks the archive: days come from the store, which belongs to the data repo above. If it is set to any other folder the server stops at startup and says so |
+| `SOULDOX_RAW` | `_raw/` in the data repo (a worktree uses the main checkout's) | The raw exports, for the raw-source drawer |
 | `SOULDOX_USERS` | none | `name:passcode,name:passcode` — require sign-in |
 | `SOULDOX_PASSCODE` | none | Single passcode for one user called `me` (ignored when `SOULDOX_USERS` is set) |
 | `SOULDOX_HOSTS` | none | Extra hostnames to answer to, comma-separated |
@@ -142,7 +152,7 @@ All of these can also go in `.env` at the data repo's root.
 ## Files
 
 - `server.js` — HTTP server, host allowlist, passcode, static files, JSON API, the Immich calls behind the photo and tag pages
-- `index.js` — reads and parses the archive, watches for changes, answers queries. Parsed days, summaries, dossiers and docs are kept by file size and modified time, and each day's name matches until the names change, so a rebuild after one file changes takes well under a second
+- `index.js` — reads and parses the archive, watches for changes, answers queries. Days come from the store, merged; a parsed day is kept until its text can have changed (its day file's size or modified time, the revision of its generated lines), summaries, dossiers and docs by file size and modified time, and each day's name matches until the names change, so a rebuild after one change takes well under a second
 - `sources.js` — the raw records behind an event: source plugins first, then the built-in readers
 - `meaning.js` — search by meaning, over the kit's search index
 - `state.js` — per-user reading state in `data/`, and comments in `meta/comments.md`; answers to questions go through `../scripts/lib/questions.js` into `meta/questions.md`

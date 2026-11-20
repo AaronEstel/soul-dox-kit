@@ -1,9 +1,7 @@
 // Survey which raw files the daily entries cite, per event family: path shapes with counts and an example.
-// Run from the repo root (or with SOULDOX_ROOT). Used while writing source adapters.
-const path = require('path');
+// Run from the archive (or with SOULDOX_DATA set to it). Used while writing source adapters.
 const { build } = require('../index');
-const { DATA } = require('../../scripts/lib/paths');
-const root = path.resolve(process.env.SOULDOX_ROOT || DATA);
+const { DATA: root } = require('../../scripts/lib/paths');
 const S = build(root);
 const shapes = new Map(); // family -> Map(shape -> {n, example})
 for (const day of S.days.values()) for (const e of day.events) {

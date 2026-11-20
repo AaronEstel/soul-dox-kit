@@ -560,6 +560,9 @@ function viewOverview() {
   const r = o.reading;
 
   setView(
+    // Most of a day's lines are generated from the store; without it only what the day files hold is here
+    o.storeEmpty ? h('div', { class: 'notable' }, h('div', null, 'The store has no generated lines yet, so days show only what their files hold. Run a kit command that reads the exports from the archive, such as ',
+      h('code', null, 'node scripts/run-source.js --all'), '; the viewer picks the lines up by itself.')) : null,
     h('div', { class: 'hero-row' },
       h('div', null, h('div', { class: 'hero' }, fmtNum(o.totals.days), h('span', { class: 'muted', style: 'font-size:22px;font-weight:500' }, ' days')),
         h('div', { class: 'ink2' }, `recorded between ${shortDate(o.first)} and ${shortDate(o.last)}`)),
@@ -581,7 +584,7 @@ function viewOverview() {
       h('div', { class: 'card' }, h('h2', null, 'Where the record comes from'),
         hbars(o.families.slice(0, 10).map((f) => ({ label: f.name, value: f.total, color: famColor(f.name) }))),
         h('p', { class: 'small', style: 'margin:8px 0 0' }, h('a', { href: '#/sources' }, 'Sources over time →')))),
-    h('p', { class: 'muted small', style: 'margin-top:16px' }, `Index built ${new Date(o.builtAt).toLocaleString()} in ${o.buildMs} ms; it refreshes itself when files change. `,
+    h('p', { class: 'muted small', style: 'margin-top:16px' }, `Index built ${new Date(o.builtAt).toLocaleString()} in ${o.buildMs} ms; it refreshes itself when files or the store's generated lines change. `,
       h('a', { href: '#', onclick: async (e) => { e.preventDefault(); const r = await post('/api/reindex'); toast(`Reindexed ${r.days} days in ${r.buildMs} ms`); await loadOverview(); router(); } }, 'Reindex now')));
 }
 function tile(label, value, sub, href) {
@@ -706,8 +709,8 @@ async function viewDay(date) {
         swatch(f), f, h('span', { class: 'n' }, groups.get(f).length))),
       state.hidden.size ? h('button', { type: 'button', class: 'chip', onclick: () => { state.hidden.clear(); store.set('hiddenFamilies', []); draw(); } }, 'show all') : null,
       h('span', { class: 'chips views' },
-      h('button', { type: 'button', class: `chip ${state.showSources ? 'on' : ''}`, 'aria-pressed': state.showSources ? 'true' : 'false', title: 'Show the file each event cites', onclick: () => { state.showSources = !state.showSources; store.set('showSources', state.showSources); draw(); } }, 'citations'),
-      h('button', { type: 'button', class: 'chip', 'aria-pressed': 'false', title: 'Show the day file as written', onclick: (e) => { const r = $('#raw'); r.hidden = !r.hidden; e.currentTarget.classList.toggle('on', !r.hidden); e.currentTarget.setAttribute('aria-pressed', String(!r.hidden)); if (!r.hidden) r.scrollIntoView({ block: 'nearest' }); } }, 'markdown')));
+      h('button', { type: 'button', class: `chip ${state.showSources ? 'on' : ''}`, 'aria-pressed': state.showSources ? 'true' : 'false', title: 'Show the file each event cites, and whether its line is in the day file or generated', onclick: () => { state.showSources = !state.showSources; store.set('showSources', state.showSources); draw(); } }, 'citations'),
+      h('button', { type: 'button', class: 'chip', 'aria-pressed': 'false', title: 'Show the day as markdown: its file with the generated lines merged in', onclick: (e) => { const r = $('#raw'); r.hidden = !r.hidden; e.currentTarget.classList.toggle('on', !r.hidden); e.currentTarget.setAttribute('aria-pressed', String(!r.hidden)); if (!r.hidden) r.scrollIntoView({ block: 'nearest' }); } }, 'markdown')));
     replace(body, fams.filter((f) => !state.hidden.has(f)).map((f) => {
       const list = h('ul', { class: 'events', style: `border-left-color:${famColor(f)}` }, groups.get(f).map((e) => renderEvent(e, date)));
       return h('details', { class: 'fam', open: true }, h('summary', null, swatch(f, true), f, h('span', { class: 'n' }, groups.get(f).length), h('span', { class: 'caret' }, '›')), list);
@@ -719,6 +722,16 @@ async function viewDay(date) {
     if (!d.events.length) body.append(h('div', { class: 'empty' }, 'No events recorded.'));
   };
   draw();
+
+  // The day as markdown. Most lines are generated from the store; the day file holds what someone wrote or gave
+  // a summary. The generated ones are set back in grey, so what's in the file stands out.
+  const gen = new Set(d.generated || []);
+  const rawView = h('div', { id: 'raw', hidden: true, style: 'margin-top:12px' },
+    h('p', { class: 'muted small', style: 'margin:0 0 6px' },
+      !d.file ? 'This day has no file of its own: every line is generated from the store.'
+        : gen.size ? ['In grey, the lines generated from the store; the rest is what ', h('span', { class: 'src' }, `timeline/daily/${date}.md`), ' holds.']
+          : ['Every line is in ', h('span', { class: 'src' }, `timeline/daily/${date}.md`), '.']),
+    h('pre', null, d.md.split('\n').map((line, i) => [gen.has(i) ? h('span', { class: 'gen' }, line) : line, '\n'])));
 
   const y = date.slice(0, 4), ym = date.slice(0, 7);
   trackRead(`d/${date}`);
@@ -733,7 +746,7 @@ async function viewDay(date) {
         filters,
         h('div', { class: 'card' }, body,
           d.notes ? h('div', { class: 'section daynotes' }, renderMd(d.notes)) : null,
-          h('pre', { id: 'raw', hidden: true, style: 'margin-top:12px' }, d.md)),
+          rawView),
         commentsSection(`d/${date}`)),
       h('div', { class: 'rail' },
         d.people.length ? h('div', { class: 'card' }, h('h3', null, 'People'), h('div', { class: 'chips' }, d.people.map((p) => h('a', { class: 'chip', href: `#/p/${p.slug}`, title: `${p.mentions} mention${p.mentions === 1 ? '' : 's'}` }, p.name, h('span', { class: 'n' }, p.mentions))))) : null,
@@ -976,9 +989,14 @@ function renderEvent(e, date) {
   const txt = h('div', { class: `txt${multi ? ' block' : ''}`, html: multi ? mdBlock(e.text) : mdInline(e.text) });
   for (const a of txt.querySelectorAll('a[href^="http"]')) { a.target = '_blank'; a.rel = 'noopener'; }
   const raw = e.source ? h('button', { type: 'button', class: 'rawbtn', title: `Show the raw records behind this event\n${e.source}`, 'aria-label': 'Raw records behind this event', onclick: () => openSource(e, date) }, 'raw') : null;
+  // With citations on: the file the event cites, and where the line itself is kept. Most lines are generated from
+  // the store (by the plugin named); the day file holds the ones someone wrote or gave a summary.
+  const kept = e.generated
+    ? h('span', { class: 'kept', title: `This line is generated from the store${e.origin ? ` (run-source.js ${e.origin})` : ''}; timeline/daily/${date}.md doesn't hold it` }, e.origin ? `generated by ${e.origin}` : 'generated')
+    : h('span', { class: 'kept', title: `This line is written in timeline/daily/${date}.md` }, 'in the day file');
   return h('li', null,
     e.sub ? h('span', { class: 'sub' }, e.sub) : null, txt, raw,
-    state.showSources && e.source ? h('span', { class: 'srcline' }, h('span', { class: 'src', title: e.source }, e.source)) : null);
+    state.showSources ? h('span', { class: 'srcline' }, e.source ? h('span', { class: 'src', title: e.source }, e.source) : null, kept) : null);
 }
 
 // ---- raw source drawer ---------------------------------------------------------------------------------------

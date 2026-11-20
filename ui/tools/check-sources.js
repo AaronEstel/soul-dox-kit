@@ -1,15 +1,14 @@
 // Exercise the raw-source adapters: for each event family, take a few cited events and look them up.
 //   node tools/check-sources.js [--family Twitter] [--date 2019-06-09] [--per 2]
-// SOULDOX_ROOT / SOULDOX_RAW pick the archive and raw folder (a worktree has no _raw of its own).
+// Run from the archive (or with SOULDOX_DATA set to it); SOULDOX_RAW picks another raw folder (a worktree uses
+// the main checkout's _raw/).
 const path = require('path');
 const { build } = require('../index');
 const { createSources } = require('../sources');
-const { DATA } = require('../../scripts/lib/paths');
+const { DATA: root, RAW: raw } = require('../../scripts/lib/paths');
 
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
-const root = path.resolve(process.env.SOULDOX_ROOT || DATA);
-const raw = path.resolve(process.env.SOULDOX_RAW || path.join(root, '_raw'));
 const S = build(root);
 const sources = createSources(raw, { dataDir: path.join(__dirname, '..', 'data'), log: (m) => console.log('  [log]', m), aliases: () => S.aliases });
 const per = Number(opt('--per', 2));
