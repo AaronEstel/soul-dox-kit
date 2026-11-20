@@ -1,9 +1,20 @@
-// The archive's structured store: one SQLite file, .souldox-index/archive.db, holding
-//   records   every source plugin's records (docs/plugins.md), for readers: source-dump.js, the media list, stats.js
-//   cites     every "*Source: …*" in the day files, by day and by source: what rollup-status.js and upkeep.js count
-//   lines     the day files' event lines (label, time, text), for questions about the timeline itself
-// Everything in it is derived: records from the exports in _raw/, cites and lines from timeline/daily/. Nothing is
-// edited here by hand and it is never committed; delete the file and the next command builds it again.
+// The archive's structured store, in .souldox-index/. Two SQLite files:
+//
+// archive.db, made from the exports in _raw/ and shared by every checkout of the data repo:
+//   records     every source plugin's records (docs/plugins.md), with their `data`: what readers print
+//               (source-dump.js, the media list, stats.js) and what day lines are made from
+//   gen         the day lines each plugin's records make (lib/days.js), masked, as lib/plugins.js render() gives
+//               them; gen_days says which days changed when, gen_plugins what each plugin's were made with
+// days-<checkout>.db, one per checkout (a worktree's day files differ from the main checkout's), attached as `d`:
+//   days        every day as it reads: the day file's text with the generated lines it doesn't already have
+//               (lib/days.js), and what that text was made from
+//   cites       every "*Source: …*" in those days, by day and by source: what rollup-status.js and upkeep.js count
+//   lines       their event lines (label, time, text, and the plugin a generated one came from)
+//   fcites      the citations in the day FILES alone, for a plugin's present() hook
+//
+// Everything in it is derived: records and gen from the exports, the rest from those and timeline/daily/. Nothing
+// is edited here by hand and it is never committed; delete the files and the next command builds them again
+// (reading every export takes minutes).
 //
 // Records are read from the export again when anything they came from has changed:
 //   - the plugin's file and the files it requires (the code that made them),
@@ -13,17 +24,20 @@
 //   - every file the records cite, the two folders above each (a new thread or a new export file changes a
 //     folder's date), and the plugin's own folder with what's directly in it.
 // A change deeper than that which no record cites isn't seen: `source-dump.js --fresh` re-reads everything.
-// A stored record has no `data` (that is for the plugin's own lines()).
+// A record's `data` is kept apart from its other fields and only parsed for making lines.
 //
 // Uses node:sqlite, which is part of Node from 22.13 on; no package to install.
 
 const fs = require('fs');
 const path = require('path');
-const { DATA, RAW, INDEX, KIT, CONFIG_FILE } = require('./paths');
-const { sourceKey } = require('./rollup-rules');
+const crypto = require('crypto');
+const { DATA, RAW, INDEX, KIT } = require('./paths');
 
-const SCHEMA = 6;
+const SCHEMA = 7;
 const FILE = path.join(INDEX, 'archive.db');
+const sha = (text) => crypto.createHash('sha1').update(text).digest('hex');
+// this checkout's own file: its day files are not another checkout's
+const DAYS_FILE = path.join(INDEX, `days-${sha(process.platform === 'win32' ? DATA.toLowerCase() : DATA).slice(0, 10)}.db`);
 const MANY = 20000;   // more cited files than this: watch their folders instead of each file
 const DAY = 864e5;
 
@@ -57,6 +71,7 @@ function open() {
   if (!now || Number(now.value) !== SCHEMA) {
     db.exec(`
       DROP TABLE IF EXISTS records; DROP TABLE IF EXISTS plugins; DROP TABLE IF EXISTS days; DROP TABLE IF EXISTS cites; DROP TABLE IF EXISTS lines;
+      DROP TABLE IF EXISTS gen; DROP TABLE IF EXISTS gen_days; DROP TABLE IF EXISTS gen_plugins;
       CREATE TABLE records (
         plugin TEXT NOT NULL, id TEXT NOT NULL, kind TEXT NOT NULL,
         ms INTEGER NOT NULL,          -- UTC milliseconds (noon of its day, for a record with only a day)
@@ -65,28 +80,84 @@ function open() {
         file TEXT, locator TEXT,      -- where it came from (ref.file, ref.locator)
         shadowed INTEGER NOT NULL DEFAULT 0, detail INTEGER NOT NULL DEFAULT 0,
         rest TEXT NOT NULL,           -- the record's other fields as JSON (attachments, links, people, …)
+        data TEXT,                    -- its \`data\` as JSON: what the plugin's lines() reads
         PRIMARY KEY (plugin, id));
       CREATE INDEX records_time ON records (plugin, ms);
+      -- one day's records in the order they were read, for making that day's lines
+      CREATE INDEX records_day ON records (plugin, day);
       -- who said how much in which conversation and when, answered from the index alone (stats.js)
       CREATE INDEX records_talk ON records (day, thread, author, plugin, kind, shadowed);
       CREATE TABLE plugins (plugin TEXT PRIMARY KEY, code TEXT NOT NULL, files TEXT NOT NULL, aliases TEXT NOT NULL, count INTEGER NOT NULL, built TEXT NOT NULL);
-      CREATE TABLE days (day TEXT PRIMARY KEY, size INTEGER NOT NULL, mtime INTEGER NOT NULL);
-      CREATE TABLE cites (day TEXT NOT NULL, source TEXT NOT NULL, cite TEXT NOT NULL);
-      CREATE INDEX cites_day ON cites (day);
-      CREATE INDEX cites_source ON cites (source, day);
-      CREATE TABLE lines (day TEXT NOT NULL, n INTEGER NOT NULL, time TEXT, label TEXT, text TEXT NOT NULL, source TEXT, PRIMARY KEY (day, n));
-      CREATE INDEX lines_label ON lines (label, day);
-      INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '${SCHEMA}');`);
+      -- a plugin's rendered lines for a day, in order: the line, the text that recognizes it in a day file (key;
+      -- whole: the key is the line itself), dedupe 'file''s citation, seenAs texts (also, JSON), and whether it
+      -- has a replaces() hook, which can't be stored (lib/days.js runs lines() again for that day)
+      CREATE TABLE gen (plugin TEXT NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL, line TEXT NOT NULL, key TEXT NOT NULL,
+        whole INTEGER NOT NULL DEFAULT 0, cites TEXT, also TEXT, hook INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (plugin, day, n));
+      CREATE INDEX gen_day ON gen (day);
+      -- rev: the store's revision when that plugin's lines for that day last changed (n: how many it has now)
+      CREATE TABLE gen_days (plugin TEXT NOT NULL, day TEXT NOT NULL, rev INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (plugin, day));
+      CREATE INDEX gen_days_rev ON gen_days (rev);
+      CREATE INDEX gen_days_day ON gen_days (day);
+      CREATE TABLE gen_plugins (plugin TEXT PRIMARY KEY, stamp TEXT NOT NULL, aliases TEXT NOT NULL, lines INTEGER NOT NULL, built TEXT NOT NULL);
+      INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', '${SCHEMA}');
+      INSERT OR REPLACE INTO meta (key, value) VALUES ('epoch', '${crypto.randomBytes(8).toString('hex')}');
+      INSERT OR REPLACE INTO meta (key, value) VALUES ('rev', '0');`);
   }
+  attachDays(db);
   // the month files the first record cache kept, before the store
   try { fs.rmSync(path.join(INDEX, 'records'), { recursive: true, force: true }); } catch { /* in use: next time */ }
   return db;
 }
+
+// This checkout's days, as schema `d` of the same connection (so one query can look at both)
+function attachDays(d) {
+  d.prepare('ATTACH DATABASE ? AS d').run(DAYS_FILE);
+  d.exec('PRAGMA d.journal_mode = WAL; PRAGMA d.synchronous = OFF; CREATE TABLE IF NOT EXISTS d.daymeta (key TEXT PRIMARY KEY, value TEXT)');
+  const v = d.prepare("SELECT value FROM d.daymeta WHERE key = 'schema'").get();
+  if (!v || Number(v.value) !== SCHEMA) {
+    d.exec(`
+      DROP TABLE IF EXISTS d.days; DROP TABLE IF EXISTS d.cites; DROP TABLE IF EXISTS d.lines; DROP TABLE IF EXISTS d.fcites;
+      -- size and mtime: the day file the text was made from (size -1: there is none). text NULL: no such day (a
+      -- day whose generated lines are all recorded elsewhere). deps: what a present() hook looked at.
+      CREATE TABLE d.days (day TEXT PRIMARY KEY, size INTEGER NOT NULL, mtime INTEGER NOT NULL, text TEXT, deps TEXT);
+      CREATE TABLE d.cites (day TEXT NOT NULL, source TEXT NOT NULL, cite TEXT NOT NULL);
+      CREATE INDEX d.cites_day ON cites (day);
+      CREATE INDEX d.cites_source ON cites (source, day);
+      -- origin: the plugin whose generated line it is; NULL for a line the day file holds
+      CREATE TABLE d.lines (day TEXT NOT NULL, n INTEGER NOT NULL, time TEXT, label TEXT, text TEXT NOT NULL, source TEXT, origin TEXT, PRIMARY KEY (day, n));
+      CREATE INDEX d.lines_label ON lines (label, day);
+      CREATE TABLE d.fcites (day TEXT NOT NULL, cite TEXT NOT NULL);
+      CREATE INDEX d.fcites_day ON fcites (day);
+      DELETE FROM d.daymeta;
+      INSERT INTO d.daymeta (key, value) VALUES ('schema', '${SCHEMA}');`);
+    d.prepare("INSERT INTO d.daymeta (key, value) VALUES ('root', ?)").run(DATA);
+    tidyCheckouts();
+  }
+}
+// The day indexes of checkouts that are gone (a worktree removed) go too. Looked at when a new one is made.
+function tidyCheckouts() {
+  let sqlite;
+  try { sqlite = require('node:sqlite'); } catch { return; }
+  for (const f of fs.readdirSync(INDEX)) {
+    if (!/^days-[0-9a-f]+\.db$/.test(f) || path.join(INDEX, f) === DAYS_FILE) continue;
+    try {
+      const other = new sqlite.DatabaseSync(path.join(INDEX, f), { readOnly: true });
+      let root;
+      try { root = (other.prepare("SELECT value FROM daymeta WHERE key = 'root'").get() || {}).value; } finally { other.close(); }
+      if (root && !fs.existsSync(root)) for (const ext of ['', '-wal', '-shm']) fs.rmSync(path.join(INDEX, f + ext), { force: true });
+    } catch { /* in use, or not one of ours: left alone */ }
+  }
+}
+
+let depth = 0;
 function transaction(fn) {
   const d = open();
+  if (depth) return fn(d);   // already inside one
   d.exec('BEGIN IMMEDIATE');
-  try { const r = fn(d); d.exec('COMMIT'); return r; } catch (e) { try { d.exec('ROLLBACK'); } catch { /* already rolled back */ } throw e; }
+  depth++;
+  try { const r = fn(d); d.exec('COMMIT'); return r; } catch (e) { try { d.exec('ROLLBACK'); } catch { /* already rolled back */ } throw e; } finally { depth--; }
 }
+const getMeta = (key) => (open().prepare('SELECT value FROM meta WHERE key = ?').get(key) || {}).value;
 
 // ---------------------------------------------------------------------------------------------- records
 const stat = (p) => { try { const s = fs.statSync(p); return `${s.isDirectory() ? 'd' : s.size}:${Math.round(s.mtimeMs)}`; } catch { return '-'; } };
@@ -117,16 +188,15 @@ function code(plugin) {
 }
 
 // The settings records can depend on: the config without the parts applied after a record is read (masking and
-// former names are applied to lines and dumps, never stored) or used only by other tools. Changing a masking rule
-// doesn't make every export be read again.
+// former names are applied to lines and dumps, never stored with a record) or used only by other tools. Changing
+// a masking rule doesn't make every export be read again; it does make the day lines again (lib/days.js).
 const AFTER_RECORDS = ['pii', 'formerNames', 'upkeep', 'rollup', 'orbit', 'captionHost', 'FILE'];
+const hashOf = (value) => sha(JSON.stringify(value, (k, v) => (v instanceof RegExp || typeof v === 'function' ? String(v) : v))).slice(0, 12);
 let settingsHash = null;
 function settings() {
   if (!settingsHash) {
     const config = require('./config');
-    const kept = Object.fromEntries(Object.entries(config).filter(([k]) => !AFTER_RECORDS.includes(k)));
-    const text = JSON.stringify(kept, (k, v) => (v instanceof RegExp || typeof v === 'function' ? String(v) : v));
-    settingsHash = require('crypto').createHash('sha1').update(text).digest('hex').slice(0, 12);
+    settingsHash = hashOf(Object.fromEntries(Object.entries(config).filter(([k]) => !AFTER_RECORDS.includes(k))));
   }
   return settingsHash;
 }
@@ -152,49 +222,58 @@ function watched(plugin, ctx, records) {
 const ALIASES = path.join(DATA, 'meta', 'aliases.json');
 const readsAliases = new Map();
 function ownAliases(plugin) {
-  if (!readsAliases.has(plugin.id)) readsAliases.set(plugin.id, loadedBy(plugin.file).some((f) => { try { return f !== __filename && !/[\\/]plugins\.js$/.test(f) && fs.readFileSync(f, 'utf8').includes('aliases.json'); } catch { return false; } }));
+  if (!readsAliases.has(plugin.id)) readsAliases.set(plugin.id, loadedBy(plugin.file).some((f) => { try { return f !== __filename && !/[\\/](plugins|days)\.js$/.test(f) && fs.readFileSync(f, 'utf8').includes('aliases.json'); } catch { return false; } }));
   return readsAliases.get(plugin.id);
 }
 const aliasState = (plugin, log) => (ownAliases(plugin) ? { file: stat(ALIASES) } : { lookups: Object.fromEntries(log || []) });
-function aliasesCurrent(plugin, ctx, saved) {
-  if (saved.file !== undefined || ownAliases(plugin)) return saved.file === stat(ALIASES);
-  for (const [key, was] of Object.entries(saved.lookups || {})) {
+// whether the names looked up then would come out the same now
+function lookupsCurrent(ctx, lookups) {
+  for (const [key, was] of Object.entries(lookups || {})) {
     const [platform, handle] = key.split('\u0001');
     const name = ctx.aliases.name(platform, handle);
     if ((name ? `${name}\u0001${ctx.aliases.slug(platform, handle)}` : '') !== was) return false;
   }
   return true;
 }
+function aliasesCurrent(plugin, ctx, saved) {
+  if (saved.file !== undefined || ownAliases(plugin)) return saved.file === stat(ALIASES);
+  return lookupsCurrent(ctx, saved.lookups);
+}
 
+// Whether the store's records for a plugin are what its export would give now. Asked once per run: the answer
+// costs a look at every file the records cite.
+const currency = new Map();
 function current(plugin, ctx) {
-  const row = open().prepare('SELECT code, files, aliases FROM plugins WHERE plugin = ?').get(plugin.id);
-  return Boolean(row) && row.code === code(plugin) && JSON.parse(row.files).every(([p, s]) => stat(path.join(RAW, p)) === s) && aliasesCurrent(plugin, ctx, JSON.parse(row.aliases));
+  if (!currency.has(plugin.id)) {
+    const row = open().prepare('SELECT code, files, aliases FROM plugins WHERE plugin = ?').get(plugin.id);
+    const why = !row ? 'never read' : row.code !== code(plugin) ? 'its code or the config changed'
+      : (JSON.parse(row.files).find(([p, s]) => stat(path.join(RAW, p)) !== s) || [null])[0] || (aliasesCurrent(plugin, ctx, JSON.parse(row.aliases)) ? null : 'a name in meta/aliases.json changed');
+    if (why && process.env.SOULDOX_DEBUG) console.error(`store (${plugin.id}): read again: ${why}`);
+    currency.set(plugin.id, !why);
+  }
+  return currency.get(plugin.id);
 }
+// a process that stays up asks again now and then
+const recheck = () => currency.clear();
 
-function save(plugin, ctx, records, aliasLog) {
-  transaction((d) => {
-    d.prepare('DELETE FROM records WHERE plugin = ?').run(plugin.id);
-    const add = d.prepare('INSERT INTO records (plugin, id, kind, ms, day, thread, author, text, file, locator, shadowed, detail, rest) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-    for (const r of records) {
-      // the columns hold these; `rest` is whatever else the record has (time or day, attachments, links, people, …)
-      // eslint-disable-next-line no-unused-vars
-      const { data, source, id, kind, thread, author, text, ref, shadowed, detail, ...rest } = r;
-      const { file, locator, ...refRest } = ref;
-      if (locator !== undefined && typeof locator !== 'string') refRest.locator = locator;
-      if (shadowed !== undefined && shadowed !== true) rest.shadowed = shadowed;
-      if (detail !== undefined && detail !== true) rest.detail = detail;
-      if (Object.keys(refRest).length) rest.ref = refRest;
-      if (text !== undefined && typeof text !== 'string') rest.text = text;
-      add.run(plugin.id, String(id), String(kind), msOf(r), dayOf(r), thread ?? null, author ?? null, typeof text === 'string' ? text : null,
-        file, typeof locator === 'string' ? locator : null, shadowed === true ? 1 : 0, detail === true ? 1 : 0, JSON.stringify(rest));
-    }
-    d.prepare('INSERT OR REPLACE INTO plugins (plugin, code, files, aliases, count, built) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(plugin.id, code(plugin), JSON.stringify(watched(plugin, ctx, records)), JSON.stringify(aliasState(plugin, aliasLog)), records.length, new Date().toISOString());
-  });
+// A record as its row, and back. `rest` is whatever the columns don't hold (time or day, attachments, links,
+// people, …); `data` is kept apart, since only lines() wants it.
+function pack(pluginId, r) {
+  // eslint-disable-next-line no-unused-vars
+  const { data, source, id, kind, thread, author, text, ref, shadowed, detail, ...rest } = r;
+  const { file, locator, ...refRest } = ref;
+  if (locator !== undefined && typeof locator !== 'string') refRest.locator = locator;
+  if (shadowed !== undefined && shadowed !== true) rest.shadowed = shadowed;
+  if (detail !== undefined && detail !== true) rest.detail = detail;
+  if (Object.keys(refRest).length) rest.ref = refRest;
+  if (text !== undefined && typeof text !== 'string') rest.text = text;
+  return {
+    plugin: pluginId, id: String(id), kind: String(kind), ms: msOf(r), day: dayOf(r), thread: thread ?? null, author: author ?? null,
+    text: typeof text === 'string' ? text : null, file, locator: typeof locator === 'string' ? locator : null,
+    shadowed: shadowed === true ? 1 : 0, detail: detail === true ? 1 : 0, rest: JSON.stringify(rest), data: data === undefined ? null : JSON.stringify(data),
+  };
 }
-
-// A stored row back as the record it was (without `data`)
-function revive(row) {
+function revive(row, withData = false) {
   const rest = JSON.parse(row.rest);
   const r = { source: row.plugin, id: row.id, kind: row.kind };
   if (row.thread != null) r.thread = row.thread;
@@ -204,80 +283,81 @@ function revive(row) {
   if (row.detail) r.detail = true;
   Object.assign(r, rest);
   r.ref = { file: row.file, ...(row.locator == null ? {} : { locator: row.locator }), ...(rest.ref || {}) };
+  if (withData && row.data != null) r.data = JSON.parse(row.data);
   return r;
+}
+// Records as the store would give them back, without storing them: what lines() will see (run-source.js --dry)
+const asStored = (pluginId, records) => records.map((r) => revive(pack(pluginId, r), true));
+
+const COLUMNS = ['plugin', 'id', 'kind', 'ms', 'day', 'thread', 'author', 'text', 'file', 'locator', 'shadowed', 'detail', 'rest', 'data'];
+function save(plugin, ctx, records, aliasLog) {
+  transaction((d) => {
+    d.prepare('DELETE FROM records WHERE plugin = ?').run(plugin.id);
+    const add = d.prepare(`INSERT INTO records (${COLUMNS.join(', ')}) VALUES (${COLUMNS.map(() => '?').join(', ')})`);
+    for (const r of records) { const row = pack(plugin.id, r); add.run(...COLUMNS.map((c) => row[c])); }
+    d.prepare('INSERT OR REPLACE INTO plugins (plugin, code, files, aliases, count, built) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(plugin.id, code(plugin), JSON.stringify(watched(plugin, ctx, records)), JSON.stringify(aliasState(plugin, aliasLog)), records.length, new Date().toISOString());
+  });
+  currency.set(plugin.id, true);
+}
+
+// Reads a plugin's export (read: () => its checked records) and keeps the records. -> the records as read.
+// The names it asks ctx.aliases for while reading are noted, to know later whether they'd still come out the same.
+function refresh(plugin, ctx, read) {
+  const aliasLog = (ctx.aliasLog = new Map());
+  let records;
+  try { records = read(); } finally { delete ctx.aliasLog; }
+  save(plugin, ctx, records, aliasLog);
+  return records;
 }
 
 // read: () => the plugin's checked records, read from its export. from/to (UTC ms) narrow what comes back (a day
 // either side: callers' ranges are in local time); fresh re-reads the export whatever the store holds.
 // A store that can't be read or written (a full disk, a lock that never clears) just means reading the export.
+// These have no `data`.
 function cachedRecords(plugin, ctx, read, { from = -Infinity, to = Infinity, fresh = false } = {}) {
   const lo = Number.isFinite(from) ? from - DAY : -8.64e15, hi = Number.isFinite(to) ? to + DAY : 8.64e15;
-  const load = () => open().prepare('SELECT * FROM records WHERE plugin = ? AND ms >= ? AND ms < ? ORDER BY rowid').all(plugin.id, lo, hi).map(revive);
+  const load = () => open().prepare('SELECT * FROM records WHERE plugin = ? AND ms >= ? AND ms < ? ORDER BY rowid').all(plugin.id, lo, hi).map((row) => revive(row));
   if (!fresh) {
     try { if (current(plugin, ctx)) return load(); } catch (e) { if (process.env.SOULDOX_DEBUG) console.error(`store (${plugin.id}): ${e.message}`); }
   }
-  // the names it asks ctx.aliases for while reading are noted, to know later whether they'd still come out the same
-  const aliasLog = (ctx.aliasLog = new Map());
-  let records;
-  try { records = read(); } finally { delete ctx.aliasLog; }
-  try { save(plugin, ctx, records, aliasLog); return load(); } catch (e) { if (process.env.SOULDOX_DEBUG) console.error(`store (${plugin.id}): ${e.message}`); }
+  let records = null;
+  try { records = refresh(plugin, ctx, () => (records = read())); return load(); } catch (e) { if (!records) throw e; if (process.env.SOULDOX_DEBUG) console.error(`store (${plugin.id}): ${e.message}`); }
   return records.filter((r) => msOf(r) >= lo && msOf(r) < hi);
 }
 
-// ---------------------------------------------------------------------------------------------- the day files
-const DAILY = path.join(DATA, 'timeline', 'daily');
-const LINE = /^- (?:\[(\d{1,2}:\d{2})\] )?(?:\*\*([^*]+)\*\*)?/;
-
-// Brings cites and lines up to date with timeline/daily/: only the day files whose size or date changed are read.
-// -> the number of day files read
-let synced = false;
-function syncDays() {
-  if (synced) return 0;
-  const d = open();
-  const known = new Map(d.prepare('SELECT day, size, mtime FROM days').all().map((r) => [r.day, r]));
-  const changed = [], seen = new Set();
-  for (const f of fs.existsSync(DAILY) ? fs.readdirSync(DAILY) : []) {
-    if (!/^\d{4}-\d{2}-\d{2}\.md$/.test(f)) continue;
-    const day = f.slice(0, 10);
-    seen.add(day);
-    let st;
-    try { st = fs.statSync(path.join(DAILY, f)); } catch { continue; }
-    const was = known.get(day);
-    if (!was || was.size !== st.size || was.mtime !== Math.round(st.mtimeMs)) changed.push({ day, size: st.size, mtime: Math.round(st.mtimeMs) });
+// One day's records of a plugin as lines() wants them (with data), in the order they were read
+function dayRecords(pluginId, day) {
+  return open().prepare('SELECT * FROM records WHERE plugin = ? AND day = ? ORDER BY rowid').all(pluginId, day).map((row) => revive(row, true));
+}
+// Every day of a plugin's records in turn: fn(day, records). One day is held at a time.
+function eachDay(pluginId, fn) {
+  let day = null, batch = [];
+  for (const row of open().prepare('SELECT * FROM records WHERE plugin = ? ORDER BY day, rowid').iterate(pluginId)) {
+    if (row.day !== day) { if (batch.length) fn(day, batch); day = row.day; batch = []; }
+    batch.push(revive(row, true));
   }
-  const gone = [...known.keys()].filter((day) => !seen.has(day));
-  if (changed.length || gone.length) {
-    transaction(() => {
-      const clear = ['days', 'cites', 'lines'].map((t) => d.prepare(`DELETE FROM ${t} WHERE day = ?`));
-      const addDay = d.prepare('INSERT INTO days (day, size, mtime) VALUES (?, ?, ?)');
-      const addCite = d.prepare('INSERT INTO cites (day, source, cite) VALUES (?, ?, ?)');
-      const addLine = d.prepare('INSERT INTO lines (day, n, time, label, text, source) VALUES (?, ?, ?, ?, ?, ?)');
-      for (const day of gone) for (const c of clear) c.run(day);
-      for (const { day, size, mtime } of changed) {
-        for (const c of clear) c.run(day);
-        let text;
-        try { text = fs.readFileSync(path.join(DAILY, `${day}.md`), 'utf8'); } catch { continue; }
-        addDay.run(day, size, mtime);
-        let n = 0;
-        for (const l of text.split(/\r?\n/)) {
-          const cites = [...l.matchAll(/\*Source: ([^*]+)\*/g)].map((m) => m[1].trim());
-          for (const c of cites) addCite.run(day, sourceKey(c), c);
-          if (!l.startsWith('- ')) continue;
-          const m = l.match(LINE);
-          addLine.run(day, n++, m[1] || null, m[2] || null, l.slice(2).replace(/\s+—\s+\*Source: [^*]*\*\s*$/, ''), cites.length ? sourceKey(cites[0]) : null);
-        }
-      }
-    });
-  }
-  synced = true;
-  return changed.length;
+  if (batch.length) fn(day, batch);
 }
 
-// month ('YYYY-MM') -> { days, sources: { key: count } }, for every month with day files
+// ---------------------------------------------------------------------------------------------- the days
+// A day as it reads is its day file plus the lines generated for it (lib/days.js, loaded when first asked: it
+// needs lib/plugins.js, which needs this file). Each of these brings the days up to date first: only the days whose
+// file, or whose generated lines, changed are made again.
+const merged = () => require('./days');
+
+// -> the number of days made again
+const syncDays = (options) => merged().sync(options);
+// every day there is, sorted: 'YYYY-MM-DD'
+const days = () => merged().days();
+// a day's markdown, or null when there is no such day
+const dayText = (day) => merged().dayText(day);
+
+// month ('YYYY-MM') -> { days, sources: { key: count } }, for every month with days
 function tallyByMonth() {
   syncDays();
   const d = open(), out = new Map();
-  for (const r of d.prepare('SELECT substr(day, 1, 7) AS m, count(*) AS n FROM days GROUP BY m').all()) out.set(r.m, { days: r.n, sources: {} });
+  for (const r of d.prepare('SELECT substr(day, 1, 7) AS m, count(*) AS n FROM days WHERE text IS NOT NULL GROUP BY m').all()) out.set(r.m, { days: r.n, sources: {} });
   for (const r of d.prepare('SELECT substr(day, 1, 7) AS m, source, count(*) AS n FROM cites GROUP BY m, source').all()) if (out.has(r.m)) out.get(r.m).sources[r.source] = r.n;
   return out;
 }
@@ -298,4 +378,7 @@ function all(sql, ...params) {
   return open().prepare(sql).all(...params);
 }
 
-module.exports = { open, cachedRecords, syncDays, tallyByMonth, citedFiles, lastDayBySource, all, FILE };
+module.exports = {
+  open, transaction, getMeta, cachedRecords, refresh, current, recheck, asStored, dayRecords, eachDay, lookupsCurrent, loadedBy, stat, hashOf, sha,
+  syncDays, days, dayText, tallyByMonth, citedFiles, lastDayBySource, all, FILE, DAYS_FILE, AFTER_RECORDS,
+};
