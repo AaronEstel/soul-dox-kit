@@ -49,6 +49,7 @@ module.exports = {
   folder: 'steam',
   detect: (ctx) => fs.existsSync(path.join(ctx.RAW, 'steam')),
   dedupe: 'line',
+  identity: 'content',                 // ids here are positions in the export: a record is the same one by its kind, time and text
 
   *read(ctx) {
     const dir = path.join(ctx.RAW, 'steam');

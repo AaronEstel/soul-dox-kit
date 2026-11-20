@@ -35,6 +35,7 @@ module.exports = {
   folder: 'evernote',
   detect: (ctx) => fs.existsSync(path.join(ctx.RAW, 'evernote')),
   dedupe: 'label',
+  identity: 'content',                 // ids here are positions in the export: a record is the same one by its kind, time and text
   dump: { note: 'posts' },
 
   *read(ctx) {

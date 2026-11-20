@@ -16,7 +16,7 @@
 //   --retry   visit again the links that were blocked or timed out more than 30 days ago
 
 const { DATA } = require('./lib/paths');
-const { findPlugins, withPluginFlags, context: pluginContext, readRecords, dayOf } = require('./lib/plugins');
+const { findPlugins, withPluginFlags, context: pluginContext, savedRecords, dayOf } = require('./lib/plugins');
 withPluginFlags();
 const { linksIn, loadStore,saveStore, readPage, GONE, GENERIC, scrub, normalize, decode } = require('./lib/links');
 const { messageChunks } = require('./lib/message-chunks');
@@ -57,7 +57,7 @@ async function collect() {
   const ctx = pluginContext();
   for (const pl of findPlugins().values()) {
     if (pl.dump === 'thread' || pl.dump === 'posts' || (pl.detect && !pl.detect(ctx))) continue;
-    for (const r of readRecords(pl, ctx)) for (const u of r.links || []) linksIn(u, dayOf(r), r.thread || pl.name || pl.id).forEach(note);
+    for (const r of savedRecords(pl, ctx)) for (const u of r.links || []) linksIn(u, dayOf(r), r.thread || pl.name || pl.id).forEach(note);
   }
   return found;
 }

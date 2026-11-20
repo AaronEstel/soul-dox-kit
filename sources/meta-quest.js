@@ -46,6 +46,7 @@ module.exports = {
   folder: 'meta/extracted',
   detect: (ctx) => fs.existsSync(dir(ctx)),
   dedupe: 'label',
+  identity: 'content',                 // ids here are positions in the export: a record is the same one by its kind, time and text
   dump: false,
 
   *read(ctx) {

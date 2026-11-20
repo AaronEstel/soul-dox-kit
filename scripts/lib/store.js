@@ -12,7 +12,8 @@
 //   lines       their event lines (label, time, text, and the plugin a generated one came from)
 //   fcites      the citations in the day FILES alone, for a plugin's present() hook
 //
-// Everything in it is derived: records and gen from the exports, the rest from those and timeline/daily/. Nothing
+// Everything in it is derived: records and gen from the exports (and the records kept from earlier exports, which
+// are files under _raw/ too: see "kept records" below), the rest from those and timeline/daily/. Nothing
 // is edited here by hand and it is never committed; delete the files and the next command builds them again
 // (reading every export takes minutes).
 //
@@ -22,7 +23,8 @@
 //     are kept with their answers, so an alias added for someone else changes nothing; a plugin whose code reads
 //     aliases.json itself is re-read whenever that file changes,
 //   - every file the records cite, the two folders above each (a new thread or a new export file changes a
-//     folder's date), and the plugin's own folder with what's directly in it.
+//     folder's date), the plugin's own folder with what's directly in it, and its file of kept records
+//     (_raw/kept/<id>.jsonl: records an export no longer has; see "kept records" below).
 // A change deeper than that which no record cites isn't seen: `source-dump.js --fresh` re-reads everything.
 // A record's `data` is kept apart from its other fields and only parsed for making lines.
 //
@@ -214,6 +216,8 @@ function watched(plugin, ctx, records) {
     paths.add(rel);
     try { const inside = fs.readdirSync(path.join(RAW, rel)); if (inside.length <= 2000) for (const n of inside) paths.add(`${rel}/${n}`); } catch { /* not there */ }
   }
+  // the records kept from earlier reads (below): a change there changes what the store should hold
+  if (plugin.keep !== false) paths.add(`kept/${plugin.id}.jsonl`);
   return [...paths].sort().map((p) => [p, stat(path.join(RAW, p))]);
 }
 
@@ -297,32 +301,181 @@ function save(plugin, ctx, records, aliasLog) {
     for (const r of records) { const row = pack(plugin.id, r); add.run(...COLUMNS.map((c) => row[c])); }
     d.prepare('INSERT OR REPLACE INTO plugins (plugin, code, files, aliases, count, built) VALUES (?, ?, ?, ?, ?, ?)')
       .run(plugin.id, code(plugin), JSON.stringify(watched(plugin, ctx, records)), JSON.stringify(aliasState(plugin, aliasLog)), records.length, new Date().toISOString());
+    d.prepare('DELETE FROM meta WHERE key = ?').run(`refused:${plugin.id}`);
   });
   currency.set(plugin.id, true);
 }
 
-// Reads a plugin's export (read: () => its checked records) and keeps the records. -> the records as read.
+// ---------------------------------------------------------------------------------------------- kept records
+// An export can come back with less than it had: a service deletes old activity, a conversation is gone from the
+// next download, a tool the plugin needs wasn't there for one run. The timeline doesn't lose history for that.
+// Records a read lacks that an earlier read had are written to _raw/kept/<plugin id>.jsonl, one JSON record per
+// line with its `data` and a `keptAt` date, and a plugin's records are what read() yields plus every kept record
+// the read doesn't have. The kept files sit with the exports, so they are backed up with them and a store built
+// from nothing has them again. It all happens here, where the store takes a fresh read, so run-source.js, a
+// reader's automatic re-read and --fresh behave alike.
+//
+// Which record is "the same one" in two reads: its id, where ids come from the export (a message's own id, a
+// file's path). A plugin whose ids are positions in the export (`${i}`) says identity: 'content': the same kind,
+// time, text and links then (and `data`, for a record with neither text nor links), counted when several are
+// alike. Those are only looked for when the export's files changed since the last read: with the same files, a
+// different result comes from the code, the config or a name in aliases.json, and simply replaces the old one.
+//
+// A read that lacks more than half of what the last one had is not taken at all (an export moved, ids changed
+// by an edit): the store stays as it was until run-source.js <id> --keep or --accept says which is meant.
+// keep: false on a plugin turns all of this off: its export mirrors something that is meant to shrink (a photo
+// library whose duplicates get merged), and what leaves it leaves the timeline.
+const keptFile = (id) => path.join(RAW, 'kept', `${id}.jsonl`);
+const keptRel = (id) => `_raw/kept/${id}.jsonl`;
+const byContent = (plugin) => plugin.identity === 'content';
+
+// a plugin's kept records, as written (each with its keptAt)
+function readKept(plugin) {
+  let text;
+  try { text = fs.readFileSync(keptFile(plugin.id), 'utf8'); } catch { return []; }
+  const out = [], seen = new Set();
+  for (const l of text.split('\n')) {
+    if (!l.trim()) continue;
+    let r;
+    try { r = JSON.parse(l); } catch { continue; }
+    if (!r || r.id == null || !r.ref || seen.has(String(r.id))) continue;
+    seen.add(String(r.id));
+    out.push(r);
+  }
+  return out;
+}
+function writeKept(plugin, records) {
+  const file = keptFile(plugin.id);
+  if (!records.length) { fs.rmSync(file, { force: true }); return; }
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, records.map((r) => `${JSON.stringify(r)}\n`).join(''));
+}
+
+// What tells a record apart, for each of a list in read order: [ident]. By content, the n-th of several alike is "key#n".
+// fields: (item) => { id, kind, ms, text, links, data (as JSON text) }
+function idents(plugin, items, fields) {
+  if (!byContent(plugin)) return items.map((x) => String(x.id));
+  const seen = new Map();
+  return items.map((x) => {
+    const f = fields(x);
+    const key = sha(JSON.stringify([f.kind, f.ms, f.text || '', f.links || '', f.text || f.links ? '' : f.data || ''])).slice(0, 20);
+    const n = seen.get(key) || 0;
+    seen.set(key, n + 1);
+    return `${key}#${n}`;
+  });
+}
+const ofRecord = (r) => ({ id: r.id, kind: String(r.kind), ms: msOf(r), text: typeof r.text === 'string' ? r.text : '', links: (r.links || []).join(' '), data: r.data === undefined ? '' : JSON.stringify(r.data) });
+const ofRow = (row) => ({ id: row.id, kind: row.kind, ms: row.ms, text: row.text || '', links: row.rest.includes('"links"') ? (JSON.parse(row.rest).links || []).join(' ') : '', data: row.data || '' });
+
+// The records to store for a fresh read: the read, plus the kept records it lacks. Records the last read had
+// and this one lacks are kept first (written to the kept file unless write is false, for a dry run).
+// mode: 'keep' (keep whatever is missing, however much) | 'accept' (keep nothing new) | null (refuse a read that
+// lacks more than half); forget: a Set of kept ids to drop, or true for all of them.
+// -> { records, kept: how many were newly kept, inUse: kept records the read lacks, refused: null | { missing, had, read } }
+function settle(plugin, fresh, { mode = null, forget = null, write = true } = {}) {
+  if (plugin.keep === false) return { records: fresh, kept: 0, inUse: 0, refused: null };
+  let kept = readKept(plugin);
+  if (forget) {
+    const left = kept.filter((r) => forget !== true && !forget.has(String(r.id)));
+    if (write && left.length !== kept.length) writeKept(plugin, left);
+    kept = left;
+  }
+  const keptIdent = (r) => (byContent(plugin) ? String(r.id).replace(/^kept:/, '') : String(r.id));
+  const have = new Set(idents(plugin, fresh, ofRecord));
+  const inFile = new Set(kept.map(keptIdent));
+  // what the store took from its last read (its own kept rows aside) and this read lacks
+  const d = open();
+  const was = d.prepare('SELECT files FROM plugins WHERE plugin = ?').get(plugin.id);
+  const sameExport = was && JSON.parse(was.files).every(([p, s]) => p.startsWith('kept/') || stat(path.join(RAW, p)) === s);
+  let lost = [], had = 0;
+  if (was && !(byContent(plugin) && sameExport)) {
+    const rows = d.prepare(`SELECT ${byContent(plugin) ? 'id, kind, ms, text, rest, data' : 'id'} FROM records WHERE plugin = ? AND json_extract(rest, '$.keptAt') IS NULL ORDER BY rowid`).all(plugin.id);
+    const ids = idents(plugin, rows, ofRow);
+    had = rows.length;
+    lost = rows.map((row, i) => ({ id: row.id, ident: ids[i] })).filter((x) => !have.has(x.ident) && !inFile.has(x.ident) && !(forget && (forget === true || forget.has(String(x.id)))));
+  }
+  let newly = 0;
+  if (lost.length && mode !== 'accept') {
+    if (mode !== 'keep' && lost.length > had / 2) return { records: fresh, kept: 0, inUse: 0, refused: { missing: lost.length, had, read: fresh.length } };
+    const get = d.prepare('SELECT * FROM records WHERE plugin = ? AND id = ?');
+    const today = new Date().toISOString().slice(0, 10);
+    const more = lost.map(({ id, ident }) => {
+      // eslint-disable-next-line no-unused-vars
+      const { source, ...r } = revive(get.get(plugin.id, id), true);
+      return { ...r, ...(byContent(plugin) ? { id: `kept:${ident}` } : {}), keptAt: today };
+    });
+    if (write) { fs.mkdirSync(path.dirname(keptFile(plugin.id)), { recursive: true }); fs.appendFileSync(keptFile(plugin.id), more.map((r) => `${JSON.stringify(r)}\n`).join('')); }
+    kept = kept.concat(more);
+    newly = more.length;
+  }
+  const extra = kept.filter((r) => !have.has(keptIdent(r))).map((r) => ({ source: plugin.id, ...r }));
+  return { records: extra.length ? fresh.concat(extra) : fresh, kept: newly, inUse: extra.length, refused: null };
+}
+
+const named = (plugin) => plugin.name || plugin.id;
+const keptNote = (plugin, n) => `${named(plugin)}: ${n} record${n === 1 ? '' : 's'} an earlier read had ${n === 1 ? 'is' : 'are'} missing from this one; kept (${keptRel(plugin.id)})`;
+const refusedNote = (plugin, r) => `${named(plugin)}: this read has ${r.read} record${r.read === 1 ? '' : 's'} and lacks ${r.missing} of the ${r.had} the last one had (more than half), so it was not taken: `
+  + `the store and the day lines stay as they were. If the export is where it should be and the read is right, run-source.js ${plugin.id} --keep takes it and keeps the missing records; `
+  + `run-source.js ${plugin.id} --accept takes it as it is (the missing records and their lines go).`;
+
+// A refused read leaves the records alone but notes the export as it now is, so it isn't read again by every
+// command until something changes; each run is reminded instead.
+function hold(plugin, ctx, records, aliasLog, note) {
+  transaction((d) => {
+    d.prepare('UPDATE plugins SET code = ?, files = ?, aliases = ? WHERE plugin = ?').run(code(plugin), JSON.stringify(watched(plugin, ctx, records)), JSON.stringify(aliasState(plugin, aliasLog)), plugin.id);
+    d.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(`refused:${plugin.id}`, note);
+  });
+  currency.set(plugin.id, true);
+}
+const reminded = new Set();
+function remind(plugin) {
+  if (reminded.has(plugin.id)) return;
+  reminded.add(plugin.id);
+  const note = getMeta(`refused:${plugin.id}`);
+  if (note) console.error(note);
+}
+
+// Reads a plugin's export (read: () => its checked records) and stores the records, with the kept ones it lacks.
+// -> { records: as read, kept: how many were newly kept, inUse: kept records the read lacks (those among them),
+//      note: what to say about the newly kept, or null }
+// A read that lacks more than half of the last one throws an error with `refused` set, and stores nothing.
 // The names it asks ctx.aliases for while reading are noted, to know later whether they'd still come out the same.
-function refresh(plugin, ctx, read) {
+function refresh(plugin, ctx, read, { mode = null, forget = null } = {}) {
   const aliasLog = (ctx.aliasLog = new Map());
   let records;
   try { records = read(); } finally { delete ctx.aliasLog; }
-  save(plugin, ctx, records, aliasLog);
-  return records;
+  const s = settle(plugin, records, { mode, forget });
+  if (s.refused) {
+    const note = refusedNote(plugin, s.refused);
+    hold(plugin, ctx, records, aliasLog, note);
+    reminded.add(plugin.id);
+    throw Object.assign(new Error(note), { refused: s.refused });
+  }
+  save(plugin, ctx, s.records, aliasLog);
+  return { records, kept: s.kept, inUse: s.inUse, note: s.kept ? keptNote(plugin, s.kept) : null };
 }
 
 // read: () => the plugin's checked records, read from its export. from/to (UTC ms) narrow what comes back (a day
 // either side: callers' ranges are in local time); fresh re-reads the export whatever the store holds.
 // A store that can't be read or written (a full disk, a lock that never clears) just means reading the export.
-// These have no `data`.
+// A re-read that had to keep records says so on stderr; one that was refused says so and the stored records are
+// served. These have no `data`.
 function cachedRecords(plugin, ctx, read, { from = -Infinity, to = Infinity, fresh = false } = {}) {
   const lo = Number.isFinite(from) ? from - DAY : -8.64e15, hi = Number.isFinite(to) ? to + DAY : 8.64e15;
   const load = () => open().prepare('SELECT * FROM records WHERE plugin = ? AND ms >= ? AND ms < ? ORDER BY rowid').all(plugin.id, lo, hi).map((row) => revive(row));
   if (!fresh) {
-    try { if (current(plugin, ctx)) return load(); } catch (e) { if (process.env.SOULDOX_DEBUG) console.error(`store (${plugin.id}): ${e.message}`); }
+    try { if (current(plugin, ctx)) { remind(plugin); return load(); } } catch (e) { if (process.env.SOULDOX_DEBUG) console.error(`store (${plugin.id}): ${e.message}`); }
   }
   let records = null;
-  try { records = refresh(plugin, ctx, () => (records = read())); return load(); } catch (e) { if (!records) throw e; if (process.env.SOULDOX_DEBUG) console.error(`store (${plugin.id}): ${e.message}`); }
+  try {
+    const r = refresh(plugin, ctx, () => (records = read()));
+    if (r.note) console.error(r.note);
+    return load();
+  } catch (e) {
+    if (e.refused) { console.error(e.message); return load(); }
+    if (!records) throw e;
+    if (process.env.SOULDOX_DEBUG) console.error(`store (${plugin.id}): ${e.message}`);
+  }
   return records.filter((r) => msOf(r) >= lo && msOf(r) < hi);
 }
 
@@ -379,6 +532,6 @@ function all(sql, ...params) {
 }
 
 module.exports = {
-  open, transaction, getMeta, cachedRecords, refresh, current, recheck, asStored, dayRecords, eachDay, lookupsCurrent, loadedBy, stat, hashOf, sha,
+  open, transaction, getMeta, cachedRecords, refresh, settle, readKept, keptNote, refusedNote, current, recheck, asStored, dayRecords, eachDay, lookupsCurrent, loadedBy, stat, hashOf, sha,
   syncDays, days, dayText, tallyByMonth, citedFiles, lastDayBySource, all, FILE, DAYS_FILE, AFTER_RECORDS,
 };

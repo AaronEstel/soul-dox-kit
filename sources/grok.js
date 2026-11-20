@@ -15,6 +15,7 @@ module.exports = {
   folder: 'twitter',
   detect: (ctx) => fs.existsSync(path.join(ctx.RAW, 'twitter')),
   dedupe: 'line',
+  identity: 'content',                 // ids here are positions in the export: a record is the same one by its kind, time and text
   dump: 'thread',
 
   *read(ctx) {

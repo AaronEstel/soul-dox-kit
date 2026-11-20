@@ -22,6 +22,7 @@ module.exports = {
   folder: 'facebook/extracted/your_facebook_activity/messages',
   detect: (ctx) => fs.existsSync(msgDir(ctx)),
   dedupe: 'label',
+  identity: 'content',                 // ids here are positions in the export: a record is the same one by its kind, time and text
   dump: 'thread',
 
   *read(ctx) {

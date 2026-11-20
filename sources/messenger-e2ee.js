@@ -19,6 +19,7 @@ module.exports = {
   folder: 'facebook-e2ee/extracted',
   detect: (ctx) => fs.existsSync(dir(ctx)),
   dedupe: 'label',
+  identity: 'content',                 // ids here are positions in the export: a record is the same one by its kind, time and text
   dump: 'thread',
   family: 'messenger',   // source-dump.js --only=messenger includes it
 

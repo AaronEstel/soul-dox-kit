@@ -10,23 +10,34 @@
 //        node scripts/run-source.js --all [--dry|--check]   every plugin whose export is there, one after another
 //        node scripts/run-source.js --new <id>        start a plugin of your own: sources/<id>.js in the data repo
 //        node scripts/run-source.js <id> --records    print its records as JSON lines
+//        node scripts/run-source.js <id> --keep | --accept       after a read was refused (below)
+//        node scripts/run-source.js <id> --forget <record id>… | --forget-all   drop kept records
 //
 // A line is new when no day read with it before: not generated from the last read of the export, and not standing
 // in a day file under its label. A line someone gave a summary in the day file is neither new nor changed.
+//
+// An export that comes back with less than it had loses nothing: the records the last read had and this one lacks
+// are kept in _raw/kept/<id>.jsonl and go on making their lines (lib/store.js). The run says how many. A read that
+// lacks more than half of the last one is refused instead and changes nothing (the export was probably moved, or
+// an edit changed the ids): --keep takes it and keeps everything missing, --accept takes it as it is and lets the
+// missing records and their lines go. --forget removes kept records that shouldn't stay, by the ids they have in
+// the kept file. A plugin with keep: false (a photo library, a calendar) keeps nothing: what leaves it is gone.
 
 const fs = require('fs');
 const path = require('path');
 const { findPlugins, missingFlags, context, readRecords } = require('./lib/plugins');
 const { DATA, KIT } = require('./lib/paths');
 
-function run(id, { dry = false, check = false, records = false } = {}) {
+// mode: 'keep' | 'accept' | null; forget: a Set of kept record ids, or true for all
+function run(id, { dry = false, check = false, records = false, mode = null, forget = null } = {}) {
   const plugins = findPlugins();
   const p = plugins.get(id);
   if (!p) throw new Error(`no plugin "${id}" (have: ${[...plugins.keys()].join(', ')})`);
   // a plugin that needs Node flags (node:sqlite wants --experimental-sqlite before Node 22.13) runs in a process that has them
   const flags = missingFlags([p]);
   if (flags.length) {
-    const r = require('child_process').spawnSync(process.execPath, [...process.execArgv, ...flags, __filename, id, ...(dry ? ['--dry'] : []), ...(check ? ['--check'] : []), ...(records ? ['--records'] : [])], { stdio: 'inherit' });
+    const more = [...(dry ? ['--dry'] : []), ...(check ? ['--check'] : []), ...(records ? ['--records'] : []), ...(mode ? [`--${mode}`] : []), ...(forget === true ? ['--forget-all'] : forget ? ['--forget', ...forget] : [])];
+    const r = require('child_process').spawnSync(process.execPath, [...process.execArgv, ...flags, __filename, id, ...more], { stdio: 'inherit' });
     if (r.status) process.exitCode = r.status;
     return null;
   }
@@ -36,25 +47,42 @@ function run(id, { dry = false, check = false, records = false } = {}) {
   if (records) { for (const r of readRecords(p, ctx)) console.log(JSON.stringify(r)); return null; }
   const store = require('./lib/store');
   const days = require('./lib/days');
-  const keep = !dry && !check;
+  const real = !dry && !check;
   store.syncDays({ records: false });   // the days as they read before this run, whatever the exports hold now
-  // The export is read here every time. A real run keeps the records and makes the lines from the kept ones;
-  // --dry and --check make them from the records as they would be kept, and keep nothing.
-  let rs, changes, made;
-  if (keep) {
-    rs = store.refresh(p, ctx, () => readRecords(p, ctx));
+  // The export is read here every time. A real run stores the records (with the kept ones the read lacks) and
+  // makes the lines from the stored ones; --dry and --check make them from the records as they would be stored,
+  // and store nothing.
+  let rs, changes, made, kept = 0, inUse = 0;
+  if (real) {
+    let r;
+    try { r = store.refresh(p, ctx, () => readRecords(p, ctx), { mode, forget }); } catch (e) {
+      if (!e.refused) throw e;
+      console.log(e.message);
+      process.exitCode = 1;
+      return { refused: true, added: [], changed: [], gone: [], kept: 0 };
+    }
+    rs = r.records; kept = r.kept; inUse = r.inUse;
+    if (r.note) console.log(r.note);
     days.generate(p, ctx, { force: true });
     changes = [];
     store.syncDays({ again: true, records: false, report: (c) => changes.push(c) });
     made = store.all('SELECT coalesce(sum(n), 0) AS lines, count(*) AS days FROM gen_days WHERE plugin = ? AND n > 0', p.id)[0];
   } else {
     rs = readRecords(p, ctx);
-    const fresh = days.renderDays(p, ctx, store.asStored(p.id, rs));
+    const s = store.settle(p, rs, { mode, forget, write: false });
+    if (s.refused) {
+      console.log(`(would be refused) ${store.refusedNote(p, s.refused)}`);
+      process.exitCode = 1;
+      return { refused: true, added: [], changed: [], gone: [], kept: 0 };
+    }
+    kept = s.kept; inUse = s.inUse;
+    if (kept) console.log(`(would be kept) ${store.keptNote(p, kept)}`);
+    const fresh = days.renderDays(p, ctx, store.asStored(p.id, s.records));
     changes = days.preview(p, fresh);
     made = { lines: [...fresh.values()].reduce((n, xs) => n + xs.length, 0), days: fresh.size };
   }
   // a line that went and one that came under the same label on the same day: the line changed (a count went up)
-  const res = { added: [], changed: [], gone: [] };
+  const res = { added: [], changed: [], gone: [], kept };
   const label = (l) => (l.match(/\*\*[^*]+\*\*/) || [l])[0];
   for (const c of changes) {
     const d = days.lineDiff(c.before, c.after);
@@ -65,15 +93,15 @@ function run(id, { dry = false, check = false, records = false } = {}) {
     for (const l of d.gone) res.gone.push(`${c.day} ${l}`);
   }
   // anything else the plugin keeps besides day lines (Keep's long notes as memory documents)
-  const extra = p.finish && keep ? p.finish(rs, ctx) : null;
+  const extra = p.finish && real ? p.finish(rs, ctx) : null;
   if (extra) console.log(`${p.name || id}: ${extra}`);
   if (dry) for (const l of [...res.added, ...res.changed.map((x) => `${x} (changed)`)]) console.log(l.slice(0, 240));
   if (check && res.added.length) { console.log('not yet in the timeline:'); for (const l of res.added.slice(0, 20)) console.log(`  ${l.slice(0, 200)}`); }
-  // Lines the days had that the export no longer gives: worth a look, since a day file no longer keeps a copy.
-  // (An export that only covers recent months must be kept beside the older ones in _raw/, not in their place.)
-  if (res.gone.length) { console.log(`${keep ? 'no longer' : 'would no longer be'} in the timeline:`); for (const l of res.gone.slice(0, 20)) console.log(`  ${l.slice(0, 200)}`); if (res.gone.length > 20) console.log(`  … and ${res.gone.length - 20} more`); }
-  const will = keep ? '' : 'would be ';
-  console.log(`${p.name || id}: ${rs.length} records → ${made.lines} lines over ${made.days} days; ${res.added.length} ${will}new${res.changed.length ? `, ${res.changed.length} ${will}changed` : ''}${res.gone.length ? `, ${res.gone.length} ${will}gone` : ''} in ${Date.now() - t0} ms`);
+  // Lines the days had that are no longer made: records taken as they are (--accept, --forget, a plugin with
+  // keep: false), or lines that changed with the code or the settings.
+  if (res.gone.length) { console.log(`${real ? 'no longer' : 'would no longer be'} in the timeline:`); for (const l of res.gone.slice(0, 20)) console.log(`  ${l.slice(0, 200)}`); if (res.gone.length > 20) console.log(`  … and ${res.gone.length - 20} more`); }
+  const will = real ? '' : 'would be ';
+  console.log(`${p.name || id}: ${rs.length} records${inUse ? ` and ${inUse} kept from earlier reads` : ''} → ${made.lines} lines over ${made.days} days; ${res.added.length} ${will}new${res.changed.length ? `, ${res.changed.length} ${will}changed` : ''}${res.gone.length ? `, ${res.gone.length} ${will}gone` : ''} in ${Date.now() - t0} ms`);
   return res;
 }
 
@@ -96,30 +124,38 @@ See ${path.join(KIT, 'docs', 'plugins.md')}.`);
 if (require.main === module) {
   const args = process.argv.slice(2);
   const id = args.find((a) => !a.startsWith('--'));
+  const mode = args.includes('--keep') ? 'keep' : args.includes('--accept') ? 'accept' : null;
+  // --forget takes the kept records' ids that follow it (the plugin's id comes first, before the flag)
+  const after = args.indexOf('--forget');
+  const forget = args.includes('--forget-all') ? true : after >= 0 ? new Set(args.slice(after + 1).filter((a) => !a.startsWith('--'))) : null;
   if (args.includes('--new')) {
     try { scaffold(id); } catch (e) { console.error(e.message); process.exitCode = 1; }
   } else if (args.includes('--all')) {
     // each in turn; one that fails is reported and the rest still run
     const ctx = context();
-    const failed = [];
-    const sum = { sources: 0, added: 0, changed: 0, gone: 0 };
+    const failed = [], refused = [];
+    const sum = { sources: 0, added: 0, changed: 0, gone: 0, kept: 0 };
     for (const p of findPlugins().values()) {
       if (p.detect && !p.detect(ctx)) continue;
       try {
         const res = run(p.id, { dry: args.includes('--dry'), check: args.includes('--check') });
         if (process.exitCode) { failed.push(p.id); process.exitCode = 0; }
-        if (res) { sum.sources++; sum.added += res.added.length; sum.changed += res.changed.length; sum.gone += res.gone.length; }
+        if (res && res.refused) refused.push(p.id);
+        else if (res) { sum.sources++; sum.added += res.added.length; sum.changed += res.changed.length; sum.gone += res.gone.length; sum.kept += res.kept; }
       } catch (e) { failed.push(p.id); console.error(`${p.name || p.id}: ${e.message}`); }
     }
-    // the last line is what a scheduled run reports (upkeep.js): lines that went away are worth seeing there
+    // the last line is what a scheduled run reports (upkeep.js)
     const will = args.includes('--dry') || args.includes('--check') ? 'would be ' : '';
-    console.log(`All ${sum.sources} sources: ${sum.added} day lines ${will}new, ${sum.changed} ${will}changed, ${sum.gone} ${will}gone${sum.gone ? ' (listed above: nothing else keeps a copy of a generated line)' : ''}`);
-    if (failed.length) { console.error(`failed: ${failed.join(', ')}`); process.exitCode = 1; }
+    console.log(`All ${sum.sources} sources: ${sum.added} day lines ${will}new, ${sum.changed} ${will}changed, ${sum.gone} ${will}gone${sum.kept ? `; ${sum.kept} records missing from an export ${will}kept (_raw/kept/)` : ''}`);
+    if (failed.length) {
+      console.error(`failed: ${failed.join(', ')}${refused.length ? ` (${refused.join(', ')}: the read lacked more than half of the last one and was not taken; run-source.js <id> --keep or --accept)` : ''}`);
+      process.exitCode = 1;
+    }
   } else if (!id) {
     const ctx = context();
     for (const p of findPlugins().values()) console.log(`${p.id.padEnd(18)} ${p.detect && !p.detect(ctx) ? 'no export   ' : 'export found'}  ${p.describe || ''}`);
   } else {
-    run(id, { dry: args.includes('--dry'), check: args.includes('--check'), records: args.includes('--records') });
+    run(id, { dry: args.includes('--dry'), check: args.includes('--check'), records: args.includes('--records'), mode, forget });
   }
 }
 
