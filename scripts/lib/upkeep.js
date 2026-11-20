@@ -40,7 +40,7 @@ const EXPORTS = [
     how: 'Copies each browser\'s history database before its ~90 days run out. Close the browsers first for a clean copy.' },
   { id: 'bluesky', name: 'Bluesky', by: 'script', every: 30, plugins: ['bluesky'], watch: ['bluesky/repo.car'], run: [node('fetch-bluesky.js'), node('parse-bluesky.js')], needsConfig: 'owner.handles.bluesky',
     how: 'Downloads the account\'s public repository. Needs your handle in soul-dox.config.js (owner.handles.bluesky).' },
-  { id: 'deviantart', name: 'DeviantArt', by: 'script', every: 7, plugins: ['deviantart'], watch: ['deviantart/api'], run: [['powershell', 'scripts/sync-deviantart.ps1']], needs: ['DA_CLIENT_ID', 'DA_CLIENT_SECRET'], windows: true,
+  { id: 'deviantart', name: 'DeviantArt', by: 'script', every: 7, plugins: ['deviantart'], watch: ['deviantart/api'], log: 'deviantart/sync.log', run: [['powershell', 'scripts/sync-deviantart.ps1']], needs: ['DA_CLIENT_ID', 'DA_CLIENT_SECRET'], windows: true,
     how: 'New deviations and favorites through the API. When its login needs renewing: node scripts/deviantart-auth.js' },
   { id: 'steam-api', name: 'Steam friends (Web API)', by: 'script', every: 90, plugins: ['steam'], watch: ['steam/steam-api.json'], run: [node('fetch-steam-api.js'), node('run-source.js', 'steam')], needs: ['STEAM_API_KEY'],
     how: 'Friends and friends-since dates. Play history and achievements come from the browser (see Steam).' },

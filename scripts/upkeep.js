@@ -102,6 +102,11 @@ function run() {
       res = { ok: r.ok, summary: r.summary, ms: res.ms + r.ms };
       if (!r.ok) break;
     }
+    // a job that keeps its own log and failed without a word: what the log ends with says why
+    if (!res.ok && !res.summary && defs.get(x.id).log) {
+      try { res.summary = fs.readFileSync(path.join(RAW, defs.get(x.id).log), 'utf8').trim().split(/[\r\n]+/).slice(-2).map((l) => l.trim()).join(' ').slice(0, 300); } catch { /* no log */ }
+    }
+    if (!res.ok && !res.summary) res.summary = 'failed without saying why';
     runs.jobs[x.id] = { at: new Date().toISOString(), ok: res.ok, summary: res.summary };
     record(x.id, x.name, res);
   }
