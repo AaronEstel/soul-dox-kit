@@ -39,6 +39,9 @@ module.exports = {
   dump: 'thread',                      // source-dump.js: 'thread' prints records as conversations, 'posts' as
                                        // entries that stand alone (posts, notes, reviews); false prints nothing;
                                        // or by kind: { message: 'thread', post: 'posts' }
+  identity: 'id',                      // how a record is known again in a later read: 'id' (the default), or
+                                       // 'content' when ids are positions in the export (see "Kept records")
+  keep: true,                          // false: records a later read lacks are let go, not kept (a photo library)
   family: 'example',                   // optional: another --only name that includes it (messenger-e2ee: 'messenger')
   maskDump: false,                     // true: mask identifiers in what source-dump.js prints too (phone texts)
 
@@ -86,6 +89,27 @@ Records are kept in the store, and `lines()` runs on the kept copy, often one da
 process than `read()`. So everything `lines()` needs must be in the record, and `data` must come back from JSON
 as it went in: plain objects, arrays, strings, numbers and booleans (no Date, Map or function, and don't tell
 `undefined` from a missing key). Don't lean on something `read()` left in a variable.
+
+## Kept records
+
+An export can come back with less than it had: the service deleted old activity, a conversation was removed, a
+tool your plugin calls wasn't installed for one run. The records the last read had and this one lacks are then
+kept, in `_raw/kept/<id>.jsonl`, and go on being part of the plugin's records (and making their lines) until a
+read has them again. You don't write anything for this, but two fields decide how it works for your source:
+
+- **`identity`**: how a record is recognized as the same one in two reads. The default is its `id`, which is
+  right when ids come from the export itself (a message's own id, a file's path, a date and a name): give records
+  such ids when the export has them. When the best id you can give is a position (`${file}:${i}`), a newer export
+  shifts every position, so say `identity: 'content'`: records are then matched by kind, time, text and links
+  (and `data`, for a record with neither text nor links). Keep names you resolve through `ctx.aliases` out of
+  `text` for such a plugin where you can (put them in `thread`, `author` or `data`), since a record whose text
+  changes looks like a new one.
+- **`keep: false`**: for an export that mirrors something meant to shrink, where a record that leaves should
+  leave the timeline (the photo library, whose duplicates get merged; the calendar, whose events move).
+
+A read that lacks more than half of what the last one had is not taken at all, and `run-source.js <id> --keep` or
+`--accept` settles it; you'll meet this when you change how your plugin makes ids (`--accept`, to re-read the
+same things under the new ids). `--forget` drops kept records. [architecture.md](architecture.md) has the whole of it.
 
 ## Lines
 
@@ -169,7 +193,7 @@ it reads the records' `links` directly.
 ## Checking a plugin
 
 `node <kit>/scripts/run-source.js <id> --check` reads the export, renders every line and reports how many would
-be new to the timeline, changed or gone, keeping nothing; `--dry` prints them; `--records` prints the records as
+be new to the timeline, changed or gone (and how many records would be kept from the last read), storing nothing; `--dry` prints them; `--records` prints the records as
 JSON lines. `source-dump.js YYYY-MM-DD --days-only` shows a day as it reads. A record
 with no id, kind, time or `ref.file`, or an id used twice, stops the run with the record named; a time that
 lands in the early 1970s gets a warning, since that's usually seconds given as milliseconds.

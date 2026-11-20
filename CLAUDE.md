@@ -34,5 +34,10 @@ data. The archive itself lives in a separate data repo (see README.md and docs/a
   included, or `lib/plugins.js` and what it loads changed: touching those files re-renders every line (a minute or
   two on a large archive). The store is derived: never write anything there that can't be rebuilt from `_raw/`
   and the day files.
+- **The store doesn't forget records.** A read that lacks records the last one had keeps them in
+  `_raw/kept/<id>.jsonl` (docs/architecture.md, "Kept records"), and one that lacks more than half is refused. So
+  give records the export's own ids where it has them, say `identity: 'content'` where ids are positions, and
+  after changing how a plugin makes ids expect the refusal: `run-source.js <id> --accept`. Test with `SOULDOX_RAW`
+  set to a throwaway copy of an export, so nothing is written under the archive's own `_raw/kept/`.
 - Agent instructions for archives live in `templates/data-repo/` (copied by `scripts/init-data-repo.js`); keep
   `{{OWNER}}` and `{{KIT}}` placeholders in them.

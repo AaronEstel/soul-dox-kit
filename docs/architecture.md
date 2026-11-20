@@ -2,7 +2,8 @@
 
 ## Layers
 
-1. **`_raw/`**: the exports exactly as downloaded and unzipped. Never edited, never committed.
+1. **`_raw/`**: the exports exactly as downloaded and unzipped. Never edited, never committed. (`_raw/kept/` is
+   the kit's own: records a newer export no longer has; see "Kept records".)
 2. **The days.** A day is read from two places. Each source's records make *generated lines*, one per source
    item: a post's text, a day's listening, or a *stub* for a conversation:
    `- [14:02] **Messenger: Jane Doe** (12 messages) — *Source: _raw/facebook/...*`.
@@ -69,10 +70,32 @@ again (reading every export takes minutes). `rollup-status.js` and `upkeep.js` c
 `source-dump.js` reads `records` by time and days from `days`, and `stats.js` answers questions of amount (who
 said how much in a month's conversations, messages with one person by year) without anything being read.
 
-Because the generated lines live only here, the exports they come from have to stay in `_raw/`: a line whose
-export is taken away is no longer generated (a plugin whose export is missing altogether keeps the lines the store
-has). An export that covers only recent months goes beside the older ones, not in their place. `run-source.js`
-lists any line that stopped being generated.
+### Kept records
+
+The generated lines live only in the store, so the store must not forget a record because an export came back
+with less: a service deletes old activity, a conversation is gone from the next download, a tool a plugin needs
+(poppler's `pdftotext`, for PDFs) wasn't on the PATH for one run. Where the store takes a fresh read
+(`settle()` in `lib/store.js`; the same for `run-source.js`, a reader's automatic re-read and `--fresh`), the
+records the last read had and this one lacks are written to `_raw/kept/<plugin id>.jsonl`: one JSON record per
+line, whole, with a `keptAt` date. A plugin's records are what `read()` yields plus every kept record the read
+doesn't have, and that is what the store holds, what lines are made from and what dumps print. The kept files sit
+with the exports, so they are backed up with them, and a store deleted and built again has the same days. A
+record that comes back in a later read takes its kept copy's place.
+
+- **Which record is the same one.** By its id, where ids are the export's own (a message id, a file's path). A
+  plugin whose ids are positions in the export says `identity: 'content'`: records are then told apart by kind,
+  time, text and links (`data` too, for one with neither text nor links), counted when several are alike, and
+  missing ones are only looked for when the export's files changed since the last read (with the same files, a
+  different result comes from the code, the config or a name in `aliases.json`, and just replaces the old one).
+- **A read that lacks more than half** of what the last one had is not taken: the export was probably moved, or
+  an edit changed the ids. The store and the lines stay as they were, the command fails and says so (a reader
+  goes on with the stored records and repeats the note on stderr), and `run-source.js <id> --keep` (take it, keep
+  everything missing) or `--accept` (take it as it is: the missing records and their lines go) settles it.
+- **`keep: false`** on a plugin: its export mirrors something that is meant to shrink (the photo library, where
+  duplicates get merged; the calendar, where events move), and what leaves it leaves the timeline.
+- `run-source.js <id> --forget <record id>…` or `--forget-all` drops kept records that shouldn't stay.
+
+A plugin whose export is missing from `_raw/` altogether is not read, and keeps what the store has.
 
 ## The merged day
 

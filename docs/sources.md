@@ -3,8 +3,9 @@
 Every export the kit can read: how to get it, where to unpack it under your data repo's `_raw/`, and which script
 reads it. Run the scripts from your data repo (`node <kit>/scripts/<script>.js`). A script reads the export into
 the archive's store, and the source's timeline lines are generated from there when a day is read
-([architecture.md](architecture.md)); running one again after a fresh export says what's new. Keep every export
-in `_raw/`, a newer one beside the older ones: a line whose export is gone is no longer generated. Exports take
+([architecture.md](architecture.md)); running one again after a fresh export says what's new. A newer export
+can go in the older one's place: what it no longer has is kept (`_raw/kept/`; architecture.md, "Kept records").
+Exports take
 anywhere from minutes to a few weeks to arrive, so request everything early, and keep a row per source in
 `meta/sources.md`.
 

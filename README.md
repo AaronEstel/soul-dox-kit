@@ -30,7 +30,8 @@ my-archive/              ← your data repo (private)
    its export is there; `run-source.js --all` reads all that are (or `run-source.js <id>` one) into the
    archive's store, and says which day lines are new. The lines are generated from there whenever a day is read;
    the day files in `timeline/daily/` hold only what you or an agent write. Re-run it whenever another export
-   arrives, and keep the exports in `_raw/`: the lines come from them.
+   arrives. Nothing is lost when an export comes back with less than it had (a service deleted old activity, a
+   chat is gone): the records it no longer has are kept in `_raw/kept/` and go on making their lines.
 5. **Roll up.** Open Claude Code (or another agent) in your data repo. Its `CLAUDE.md` and the `/rollup` and
    `/ingest` commands tell it how to read each month's full sources (`source-dump.js YYYY-MM --days` prints a
    month's days and every conversation and post in it), update the dossiers and memory files, and write
