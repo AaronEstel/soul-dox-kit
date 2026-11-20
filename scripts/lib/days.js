@@ -352,17 +352,15 @@ function dayText(day) {
   sync();
   const db = store.open();
   textOf ||= db.prepare('SELECT size, mtime, text FROM d.days WHERE day = ?');
-  const row = textOf.get(day), st = statDay(day);
-  if (row ? (st ? row.size === st.size && row.mtime === st.mtime : row.size < 0) : !st) return row ? row.text : null;
-  const view = fileView();
-  const m = mergeDay(day, view);
-  store.transaction(() => {
-    const w = writersOf(db);
-    w.noFcites.run(day);
-    for (const c of m.file ? P.citedIn(m.file) : []) w.fcite.run(day, c);
-    keep(db, day, st, m, view);
-  });
-  return m.text;
+  const fresh = (row, st) => (row ? (st ? row.size === st.size && row.mtime === st.mtime : row.size < 0) : !st);
+  let row = textOf.get(day);
+  if (!fresh(row, statDay(day))) {
+    // the file changed under this process: the days are looked over again, since a day whose present() hook
+    // read this file may read differently too
+    sync({ again: true, records: false });
+    row = textOf.get(day);
+  }
+  return row ? row.text : null;
 }
 
 // Every line the plugins make for a day, shown or not, in the order they are merged: [{ plugin, line, key, cites, also }]
