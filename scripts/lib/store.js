@@ -22,7 +22,7 @@ const path = require('path');
 const { DATA, RAW, INDEX, KIT, CONFIG_FILE } = require('./paths');
 const { sourceKey } = require('./rollup-rules');
 
-const SCHEMA = 5;
+const SCHEMA = 6;
 const FILE = path.join(INDEX, 'archive.db');
 const MANY = 20000;   // more cited files than this: watch their folders instead of each file
 const DAY = 864e5;
@@ -60,7 +60,7 @@ function open() {
       CREATE TABLE records (
         plugin TEXT NOT NULL, id TEXT NOT NULL, kind TEXT NOT NULL,
         ms INTEGER NOT NULL,          -- UTC milliseconds (noon of its day, for a record with only a day)
-        day TEXT NOT NULL,            -- the UTC day it is filed under
+        day TEXT NOT NULL,            -- the day it is filed under: the owner's local day at the time
         thread TEXT, author TEXT, text TEXT,
         file TEXT, locator TEXT,      -- where it came from (ref.file, ref.locator)
         shadowed INTEGER NOT NULL DEFAULT 0, detail INTEGER NOT NULL DEFAULT 0,
@@ -90,7 +90,9 @@ function transaction(fn) {
 
 // ---------------------------------------------------------------------------------------------- records
 const stat = (p) => { try { const s = fs.statSync(p); return `${s.isDirectory() ? 'd' : s.size}:${Math.round(s.mtimeMs)}`; } catch { return '-'; } };
-const dayOf = (r) => r.day || new Date(r.time).toISOString().slice(0, 10);
+// the day a record is filed under: the owner's local day then (lib/local-time.js), as the day files are
+const { localStamp } = require('./local-time');
+const dayOf = (r) => r.day || localStamp(r.time).day;
 const msOf = (r) => (Number.isFinite(r.time) ? r.time : Date.parse(`${r.day}T12:00:00Z`));
 
 // The code and settings records are made with: the plugin's file and every file of the kit (or the data repo's

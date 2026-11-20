@@ -13,7 +13,7 @@
 //   node scripts/stats.js labels 2019-06           the period's day lines by label
 //   node scripts/stats.js sql "SELECT …"           one SELECT of your own (tables: records, lines, cites, days)
 //
-// A period is YYYY, YYYY-MM or YYYY-MM-DD, by UTC day as the day files are. The first run reads every export into
+// A period is YYYY, YYYY-MM or YYYY-MM-DD, by the owner's local day as the day files are. The first run reads every export into
 // the store (a few minutes); after that only what changed.
 
 const store = require('./lib/store');
