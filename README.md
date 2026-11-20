@@ -81,6 +81,10 @@ unzipped is picked up), masks identifiers, saves new links and refreshes the sea
 `scripts/install-upkeep.ps1 -Data <archive>` runs it daily as a Windows scheduled task; on other systems, call
 `node scripts/upkeep.js --run` from cron in your data repo.
 
+`_raw/` is in no repository, so it needs a copy of its own: with `backup.remote` set in the config to an
+[rclone](https://rclone.org) remote, `scripts/backup-raw.js` mirrors it there on every upkeep run, keeping what
+later runs change or delete under `_versions/`.
+
 Reading, searching, commenting and answering questions in the viewer is itself recorded
 (`_raw/viewer/activity.jsonl`) and becomes an **Archive viewer** line on each day you used it.
 

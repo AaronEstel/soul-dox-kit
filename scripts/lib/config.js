@@ -62,6 +62,9 @@ const DEFAULTS = {
   // upkeep.exports changes the kit's list of exports to keep current (scripts/lib/upkeep.js), by id:
   // { spotify: { every: 365 }, tiktok: { off: true }, bank: { name: 'Bank statements', every: 30, how: '…' } }
   upkeep: { exports: {} },
+  // backup: where scripts/backup-raw.js mirrors _raw/ with rclone: remote ('gdrive:archive-backup'), exclude (rclone
+  // filter patterns relative to _raw/), also ([{ from, to }] other folders to mirror), rclone (its path, if not on PATH)
+  backup: { remote: null, exclude: [], also: [], rclone: 'rclone' },
   // photos: savedAlbums are Immich albums of saved pictures (art, memes), not camera photos (names or regexes);
   // albumSpans gives a device album's real dates where its name's years are rough: { name: ['YYYY-MM-DD', 'YYYY-MM-DD'] }
   // aiPaths and libraryPaths: where Immich external libraries of generated pictures and of other collections are

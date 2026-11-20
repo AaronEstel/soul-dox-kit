@@ -120,6 +120,11 @@ module.exports = {
     notNames: ['Eve', 'Grace'],                  // first names that are also words or public figures' names
     user: 'jane',                                // your login in the viewer: your reading and comments there become day lines
   },
+  backup: {                                      // scripts/backup-raw.js: a copy of _raw/ somewhere else, through rclone
+    remote: 'gdrive:archive-backup',             // an rclone remote and folder (rclone config sets the remote up)
+    exclude: ['/google/extracted/**'],           // not copied (a Takeout holds your Drive: don't copy it back into Drive)
+    also: [{ from: 'E:/more-exports', to: 'more' }],   // other folders to mirror beside it
+  },
   upkeep: {                                      // the exports to keep current (scripts/upkeep.js, the viewer's Upkeep page)
     exports: {
       spotify: { every: 365 },                   // change how often one is due (days)
