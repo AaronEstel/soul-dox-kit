@@ -2,14 +2,15 @@
 // Track which monthly/yearly summaries exist and which are stale.
 //
 // Each summary ends with a stamp recording what it was built from; a summary is stale when its period's
-// daily files now cite a source the stamp doesn't list, or a listed source has grown by 25%+ (and 5+).
+// days (their files and the lines generated for them: lib/days.js) now cite a source the stamp doesn't list, or a
+// listed source has grown by 25%+ (and 5+).
 // The rules are in lib/rollup-rules.js, which the viewer uses too.
 // A stale month's line ends with the command that prints just what's new, so a
 // summary can be revised from that rather than rewritten from everything.
 //
 // Months with fewer than SPARSE_DAYS days of data get no monthly file, and years
 // with fewer than YEARLY_ONLY_DAYS get no monthly files at all; both are covered
-// directly by the yearly summary, written from the daily files.
+// directly by the yearly summary, written from the days.
 //
 // Usage:
 //   node scripts/rollup-status.js                    # per-year overview
@@ -21,12 +22,12 @@ const path = require('path');
 const { DATA } = require('./lib/paths');
 
 const ROOT        = DATA;
-const DAILY_DIR   = path.join(ROOT, 'timeline/daily');
 const MONTHLY_DIR = path.join(ROOT, 'timeline/monthly');
 const YEARLY_DIR  = path.join(ROOT, 'timeline/yearly');
 const { SPARSE_DAYS, YEARLY_ONLY_DAYS, FIRST_YEAR, staleReasons } = require('./lib/rollup-rules');
 
-// month → { days, sources: {key: count} }, from the store's index of the day files (only changed ones are re-read)
+// month → { days, sources: {key: count} }, from the store's index of the days as they read (only the days that
+// changed are made again)
 const store = require('./lib/store');
 const MONTHS = store.tallyByMonth();
 
@@ -55,7 +56,7 @@ function readStamp(file) {
 }
 
 // The source-dump.js command that prints what a stale month's summary hasn't seen: the plugins whose folders
-// hold the files its new or grown sources cite. Sources with no dump are read from the day files.
+// hold the files its new or grown sources cite. Sources with no dump are read from the day lines.
 let pluginFolders = null;
 function whatToRead(month, reasons) {
   if (reasons.some((r) => !r.key)) return `source-dump.js ${month} --days`;

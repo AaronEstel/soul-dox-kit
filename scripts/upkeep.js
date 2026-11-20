@@ -4,8 +4,8 @@
 //
 // Usage: node scripts/upkeep.js                        what's due, waiting, failed and coming up
 //        node scripts/upkeep.js --all                  every export, the ones never collected too
-//        node scripts/upkeep.js --run [--dry]          fetch what the kit can (jobs that are due), add the day lines
-//                                                      for anything new in _raw/, mask, and refresh the search index
+//        node scripts/upkeep.js --run [--dry]          fetch what the kit can (jobs that are due), read the records
+//                                                      of anything new in _raw/, mask, and refresh the search index
 //        node scripts/upkeep.js --run --only=photos,viewer   just these jobs, due or not (no day lines for the rest)
 //        node scripts/upkeep.js --run --full           mask and re-index even when the run added nothing
 //        node scripts/upkeep.js --requested <id>       you've asked the service for this export
@@ -18,7 +18,8 @@
 //
 // --run is made for a scheduled task (scripts/install-upkeep.ps1 sets one up on Windows). It writes what each job
 // did to .souldox-index/upkeep-runs.json, which the viewer's Upkeep page shows, and a log to _raw/upkeep/upkeep.log.
-// It never commits: the new day lines wait in the working tree for you or an agent to look over.
+// It never commits. Day lines are generated from the records, so a run writes no day file (the masking scripts
+// still go over what the files hold).
 
 const fs = require('fs');
 const path = require('path');
@@ -70,13 +71,9 @@ function runCommand(cmd, minutes = 30) {
   return { ok: r.status === 0, summary: timedOut ? `stopped after ${minutes} minutes` : (lines.pop() || (r.error ? r.error.message : '')).slice(0, 300), ms: Date.now() - t0 };
 }
 
-// The day files' count and total size: whether a run changed the timeline at all
-function timelineStamp() {
-  const dir = path.join(DATA, 'timeline', 'daily');
-  let n = 0, bytes = 0;
-  try { for (const f of fs.readdirSync(dir)) { n++; bytes += fs.statSync(path.join(dir, f)).size; } } catch { /* no timeline yet */ }
-  return `${n}:${bytes}`;
-}
+// Whether a run changed the timeline at all: the revision of the lines generated from the exports, and the day
+// files' count and total size
+const timelineStamp = () => require('./lib/days').timelineStamp();
 
 function run() {
   const dry = has('--dry');
@@ -112,7 +109,7 @@ function run() {
   // Whatever else is new in _raw/ (an export that arrived and was unzipped), then masking and the search index
   if (!only) {
     const steps = [
-      ['day lines', 'Day lines for everything in _raw/', ['node', 'scripts/run-source.js', '--all'], 60],
+      ['day lines', 'Records and day lines for everything in _raw/', ['node', 'scripts/run-source.js', '--all'], 60],
       ['former names', 'Former names', ['node', 'scripts/redact-deadname.js'], 20],
       ['identifiers', 'Identifiers masked', ['node', 'scripts/redact-pii.js'], 20],
       ['links', 'Links saved', ['node', 'scripts/fetch-links.js'], 30],   // resumable: a long first pass carries on next time

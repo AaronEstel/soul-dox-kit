@@ -162,7 +162,7 @@ function keysOf(e) {
 }
 const pluginName = (id) => { keysOf({}); return (pluginFolders.get(id) || {}).name || id; };
 
-// Citation key -> the last day (not after today) with a line from it, from the store's index of the day files
+// Citation key -> the last day (not after today) with a line from it, from the store's index of the days
 const throughBySource = () => require('./store').lastDayBySource(today());
 
 const env = (() => {

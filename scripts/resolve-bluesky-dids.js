@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Resolve Bluesky DIDs to handles and rewrite timeline entries.
+// Resolve Bluesky DIDs to handles, for the follow lines of the timeline.
 // Caches results to _raw/bluesky/did-cache.json so it's safe to re-run.
 
 const fs = require('fs');
@@ -41,12 +41,11 @@ const cache = fs.existsSync(CACHE_FILE)
 
 // Collect all unique DIDs from timeline
 const DID_RE = /DID: (did:[^\)]+)\)/g;
-const files = fs.readdirSync(TIMELINE_DIR);
+// (from the days as they read: a follow line is generated from the export unless a day file holds it)
+const store = require('./lib/store');
+const files = fs.existsSync(TIMELINE_DIR) ? fs.readdirSync(TIMELINE_DIR) : [];
 const didSet = new Set();
-for (const f of files) {
-  const content = fs.readFileSync(path.join(TIMELINE_DIR, f), 'utf8');
-  for (const m of content.matchAll(DID_RE)) didSet.add(m[1]);
-}
+for (const day of store.days()) for (const m of store.dayText(day).matchAll(DID_RE)) didSet.add(m[1]);
 
 async function main() {
   const toResolve = [...didSet].filter(d => !(d in cache));
@@ -73,7 +72,8 @@ async function main() {
   fs.writeFileSync(CACHE_FILE, JSON.stringify(cache, null, 2));
   console.log(`Cache saved (${Object.keys(cache).length} entries)`);
 
-  // Rewrite timeline files
+  // The generated follow lines take the handles from the cache the next time a day is read (sources/bluesky.js).
+  // Follow lines that stand in a day file are rewritten here.
   let filesUpdated = 0;
   for (const f of files) {
     const filePath = path.join(TIMELINE_DIR, f);
@@ -91,7 +91,7 @@ async function main() {
       filesUpdated++;
     }
   }
-  console.log(`Timeline files updated: ${filesUpdated}`);
+  console.log(`Day files updated: ${filesUpdated}`);
 }
 
 main().catch(console.error);

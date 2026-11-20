@@ -113,7 +113,10 @@ function archiveChunks(DATA) {
     walk(full, dir);
     return res.sort();
   };
-  for (const rel of listMd('timeline/daily')) add(rel, dayChunks(rel, read(rel)));
+  // the days as they read (lib/days.js): a day file alone lacks the lines generated for it. Line numbers are
+  // the merged day's, which is what read_archive returns for a day.
+  const store = require('./store');
+  for (const day of store.days()) { const rel = `timeline/daily/${day}.md`; add(rel, dayChunks(rel, store.dayText(day))); }
   for (const rel of listMd('timeline/monthly')) {
     const ym = path.basename(rel, '.md');
     const [y, m] = ym.split('-').map(Number);

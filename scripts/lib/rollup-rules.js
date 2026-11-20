@@ -2,14 +2,14 @@
 //
 // Each summary ends with a stamp recording what it was built from:
 //   <!-- rollup: {"date":"2026-10-12","days":16,"sources":{"facebook":21,"amazon":5}} -->
-// A summary is stale when its period's daily files now cite a source the stamp doesn't list, or a listed
+// A summary is stale when its period's days now cite a source the stamp doesn't list, or a listed
 // source's entry count has grown by 25%+ (and 5+).
 
 const config = require('./config');
 
 // Months with fewer days of data than this get no monthly file; the yearly summary covers them
 const SPARSE_DAYS = 5;
-// Years with fewer days than this get a yearly summary only, written straight from the daily files
+// Years with fewer days than this get a yearly summary only, written straight from the days
 const YEARLY_ONLY_DAYS = 60;
 // Earlier day files are taken for one-offs or misdated (config.rollup.firstYear); 1970 is always a file with no date
 const FIRST_YEAR = (config.rollup || {}).firstYear || 1971;
@@ -27,7 +27,7 @@ function sourceKey(tag) {
 }
 
 // Why a summary is stale (empty = current): [{ key, text }], key null when it has no stamp to compare.
-// stamp: the summary's parsed stamp; now: { sources: { key: count } } from the period's daily files today.
+// stamp: the summary's parsed stamp; now: { sources: { key: count } } from the period's days today.
 function staleReasons(stamp, now) {
   if (!stamp || !stamp.date) return [{ key: null, text: 'no stamp (written before tracking)' }];
   const reasons = [];

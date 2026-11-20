@@ -6,7 +6,8 @@
 // Tools:
 //   search_archive  hybrid meaning + keyword search over the timeline, summaries, dossiers and memory docs
 //                   (and messages, when the index was built with --messages)
-//   read_archive    read a file of the archive (timeline/, people/, memory/, life/) by path and line range
+//   read_archive    read a file of the archive (timeline/, people/, memory/, life/) by path and line range; a day
+//                   (timeline/daily/YYYY-MM-DD.md) comes as it reads, with its generated lines
 //
 // Register it (data repo's .mcp.json; SOULDOX_DATA is only used when the client starts it outside the data repo):
 //   { "mcpServers": { "soul-dox": { "command": "node", "args": ["<kit>/scripts/mcp-archive.js"],
@@ -28,7 +29,7 @@ const KINDS = ['day', 'activity', 'month', 'year', 'person', 'memory', 'life', '
 const META = path.join(INDEX, 'meta.json');
 const hasMessages = (() => { try { return JSON.parse(fs.readFileSync(META, 'utf8')).messages; } catch { return false; } })();
 
-let ix = null, ixStamp = null;
+let ix = null, ixStamp = null, daysChecked = 0;
 function index() {
   const stamp = fs.existsSync(META) ? fs.statSync(META).mtimeMs : null;
   if (!ix || stamp !== ixStamp) { ix = openIndex(); ixStamp = stamp; }   // reopen after a rebuild
@@ -81,8 +82,17 @@ async function callTool(name, a) {
     const full = path.resolve(DATA, rel);
     const inside = READABLE.some(d => full.startsWith(path.join(DATA, d) + path.sep));
     if (!inside || !full.endsWith('.md')) throw new Error(`can only read .md files under ${READABLE.join('/, ')}/`);
-    if (!fs.existsSync(full)) throw new Error(`no such file: ${rel}`);
-    const all = fs.readFileSync(full, 'utf8').split('\n');
+    // a day is read as it reads (lib/days.js): its file with the lines generated for it, which the file alone
+    // doesn't hold. The server stays up for hours, so the days are looked over again now and then.
+    const day = (rel.match(/^timeline\/daily\/(\d{4}-\d{2}-\d{2})\.md$/) || [])[1];
+    let text = null;
+    if (day) {
+      const store = require('./lib/store');
+      if (Date.now() - daysChecked > 120e3) { store.syncDays({ again: daysChecked > 0 }); daysChecked = Date.now(); }
+      text = store.dayText(day);
+    } else if (fs.existsSync(full)) text = fs.readFileSync(full, 'utf8');
+    if (text == null) throw new Error(`no such file: ${rel}`);
+    const all = text.split('\n');
     const start = Math.max(1, +a.offset || 1), count = Math.min(+a.lines || 400, 2000);
     const slice = all.slice(start - 1, start - 1 + count).map((l, i) => `${String(start + i).padStart(5)}\t${l}`).join('\n');
     const more = start - 1 + count < all.length ? `\n(${all.length - (start - 1 + count)} more lines; continue with offset ${start + count})` : '';

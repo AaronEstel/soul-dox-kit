@@ -15,8 +15,6 @@
 //   --limit   visit at most N links this run
 //   --retry   visit again the links that were blocked or timed out more than 30 days ago
 
-const fs = require('fs');
-const path = require('path');
 const { DATA } = require('./lib/paths');
 const { findPlugins, withPluginFlags, context: pluginContext, readRecords, dayOf } = require('./lib/plugins');
 withPluginFlags();
@@ -40,12 +38,13 @@ async function collect() {
     if (e.from.size < 6) e.from.add(label);
     found.set(url, e);
   };
-  const DAILY = path.join(DATA, 'timeline', 'daily');
-  for (const f of fs.readdirSync(DAILY).filter((f) => /^\d{4}-\d{2}-\d{2}\.md$/.test(f))) {
-    for (const line of fs.readFileSync(path.join(DAILY, f), 'utf8').split('\n')) {
+  // the days as they read: each day file with its generated lines (lib/days.js)
+  const store = require('./lib/store');
+  for (const day of store.days()) {
+    for (const line of store.dayText(day).split('\n')) {
       if (!line.startsWith('- ')) continue;
       const label = ((line.match(/\*\*([^*]+)\*\*/) || [])[1] || 'day entry').replace(/\s*\(\d+\)$/, '');
-      linksIn(line.replace(/\s+—\s+\*Source:.*$/, ''), f.slice(0, 10), label).forEach(note);
+      linksIn(line.replace(/\s+—\s+\*Source:.*$/, ''), day, label).forEach(note);
     }
   }
   const passages = await messageChunks(DATA, (n, of) => process.stdout.write(`\rreading messages and posts: ${n}/${of} years`));
