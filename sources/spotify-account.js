@@ -16,6 +16,7 @@ module.exports = {
   folder: 'Spotify/extracted_2',
   detect: (ctx) => fs.existsSync(dir(ctx)),
   dedupe: 'line',
+  identity: 'content',                 // ids here are positions in the export: a record is the same one by its kind, time and text
   dump: false,
 
   *read(ctx) {
@@ -66,7 +67,7 @@ Snapshot from Spotify's 2025 year-end data export.
 ${fan ? `- **Top artist superfan rank**: ${fan} fan of top artist` : ''}
 ## Notes
 - Top artists/tracks/genres are stored by Spotify URI in the raw export and cannot be resolved without the Spotify API.
-- Actual top artists by listening time are visible in the full streaming history (sources/spotify.js output in timeline/daily/).
+- Actual top artists by listening time are visible in the full streaming history (the Spotify lines of the daily timeline, from sources/spotify.js).
 - Source: \`_raw/Spotify/extracted_2/Spotify Account Data/Wrapped2025.json\`
 `);
     return 'wrote memory/spotify-wrapped-2025.md';

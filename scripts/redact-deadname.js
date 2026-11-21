@@ -1,6 +1,8 @@
 #!/usr/bin/env node
-// Replace former names (deadnames) with current names in timeline daily files. Parsers copy raw text
-// (Facebook statuses, email senders, calendar titles), so re-run this after any parse. Idempotent.
+// Replace former names (deadnames) with current names in what the day files hold. Sources copy raw text
+// (Facebook statuses, email senders, calendar titles): the lines generated from them are redacted as they are
+// made (redactDeadnames below, through lib/plugins.js), and this goes over the lines written or changed by hand,
+// so run it after writing into day files. Idempotent.
 // This is for deadnames, not ordinary name changes such as a married surname.
 //
 // The names themselves live only in the data repo, in soul-dox.config.js under formerNames:

@@ -17,6 +17,7 @@ module.exports = {
   folder: 'tiktok/extracted',
   detect: (ctx) => fs.existsSync(file(ctx)),
   dedupe: 'file',   // the first parse wrote labelled lines, later runs plain ones: a day citing the export has its TikTok lines
+  identity: 'content',                 // ids here are positions in the export: a record is the same one by its kind, time and text
   dump: { message: 'thread', comment: 'posts' },
 
   *read(ctx) {

@@ -1,5 +1,7 @@
 // Masks personal identifiers (emails, street and phone numbers, order numbers, one-time codes, etc.)
-// across the archive's markdown. Run after any parse, alongside redact-deadname.js.
+// across the archive's markdown: summaries, dossiers, and what the day files hold. Lines generated from the
+// sources are masked as they are made (lib/plugins.js) and never pass through here. Run it after writing by hand,
+// alongside redact-deadname.js.
 // Usage: node scripts/redact-pii.js [--dry]
 const fs = require('fs');
 const path = require('path');

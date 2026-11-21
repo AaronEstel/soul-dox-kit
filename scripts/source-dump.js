@@ -5,8 +5,9 @@
 // Usage:
 //   node scripts/source-dump.js 2009-07            # one month
 //   node scripts/source-dump.js 2008               # whole year
-//   node scripts/source-dump.js 2009-07 --days     # the month's day files first (citations left off), then the sources
+//   node scripts/source-dump.js 2009-07 --days     # the month's days first (citations left off), then the sources
 //   node scripts/source-dump.js 2009-07 --days-only
+//   node scripts/source-dump.js 2009-07-14 --days-only   # one day as it reads
 //   node scripts/source-dump.js 2009-07 --days-only --cites=netflix,google/Fit   # only the day lines those sources wrote
 //   node scripts/source-dump.js 2009-07 --only=messenger,twitter
 //   node scripts/source-dump.js 2024 --all          # also the records too many to read (most Twitter likes)
@@ -24,15 +25,18 @@
 // with "^" for the sender when it's the same as the line above. --flat prints "YYYY-MM-DD HH:MM Sender: text" on
 // every line instead, which is what the search index and orbit.js parse.
 //
+// --days prints each day as it reads: the day file's lines (what someone wrote or changed) together with the
+// lines generated from the sources, which stand in no file (lib/days.js). It is the way to read a day; the files
+// in timeline/daily/ alone are not.
+//
 // Records are read from the archive's store (lib/store.js; a few seconds instead of a minute), which is made
 // again whenever an export, the config or the kit's code changes.
 
-const fs = require('fs');
-const path = require('path');
 const { dumpRecords, withPluginFlags } = require('./lib/plugins');
-withPluginFlags((p) => p.dump);   // only the plugins it prints
+// only the plugins it prints; the days are made from every plugin's lines
+withPluginFlags((p) => p.dump || process.argv.includes('--days') || process.argv.includes('--days-only'));
 const { loadStore: loadLinks, annotate } = require('./lib/links');
-const { DATA, DAILY } = require('./lib/paths');
+const { DATA } = require('./lib/paths');
 const { localStamp, localMidnight } = require('./lib/local-time');
 
 const args = process.argv.slice(2);
@@ -72,12 +76,13 @@ const CITES = citesArg ? new Set(citesArg.slice(8).split(',')) : null;
 if (has('--days') || has('--days-only')) {
   const { sourceKey } = require('./lib/rollup-rules');
   const cited = l => [...l.matchAll(/\*Source: ([^*]+)\*/g)].some(m => CITES.has(sourceKey(m[1])));
-  const files = fs.existsSync(DAILY) ? fs.readdirSync(DAILY).filter(f => f.startsWith(period) && /^\d{4}-\d{2}-\d{2}\.md$/.test(f)).sort() : [];
-  print(`# Day files: ${files.length} in timeline/daily/ for ${period} (filed by UTC day; "— *Source: …*" left off each line${CITES ? `; only lines from ${[...CITES].join(', ')}` : ''})`);
-  for (const f of files) {
-    const day = f.slice(0, 10);
+  // each day as it reads: its day file together with the lines generated from the sources (lib/days.js)
+  const store = require('./lib/store');
+  const days = store.days().filter(d => d.startsWith(period));
+  print(`# Days: ${days.length} for ${period} (each day's file with its generated lines; "— *Source: …*" left off each line${CITES ? `; only lines from ${[...CITES].join(', ')}` : ''})`);
+  for (const day of days) {
     const lines = [];
-    for (const l of fs.readFileSync(path.join(DAILY, f), 'utf8').split(/\r?\n/)) {
+    for (const l of store.dayText(day).split(/\r?\n/)) {
       if (!l.trim() || /^# \d{4}-\d{2}-\d{2}\s*$/.test(l) || /^## Events\s*$/.test(l)) continue;
       if (CITES && !cited(l)) continue;
       lines.push(/^## /.test(l) ? `${l.slice(3).trim()}:` : l.replace(/\s+—\s+\*Source: [^*]*\*\s*$/, ''));

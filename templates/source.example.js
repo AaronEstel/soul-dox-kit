@@ -1,6 +1,7 @@
 // {{NAME}}: a source plugin (the kit's docs/plugins.md). read() turns the export into records, one per thing
 // that happened; everything after that (masking identifiers, day lines, source-dump.js, search, the viewer) is
-// shared. Try it with:  run-source.js {{ID}} --records   then  --dry   then no flag to write the day lines.
+// shared. Try it with:  run-source.js {{ID}} --records   then  --dry   then no flag to keep the records (the day
+// lines are generated from them).
 
 const fs = require('fs');
 const path = require('path');

@@ -1,8 +1,8 @@
 // Smoke test for reading-order navigation, next-unread and diffs against a running server.
 //   SOULDOX_URL=http://127.0.0.1:7779 node tools/check-nav.js reader passcode
+// Run it from the archive the server serves (it edits one day file there for a moment and puts it back).
 const fs = require('fs');
 const path = require('path');
-const { execFileSync } = require('child_process');
 const { DATA } = require('../../scripts/lib/paths');
 const B = (process.env.SOULDOX_URL || 'http://127.0.0.1:7779').replace(/\/$/, '');
 const [user = 'reader', pass = 'passcode'] = process.argv.slice(2);
@@ -30,17 +30,23 @@ const show = (label, v) => console.log(label.padEnd(34), typeof v === 'string' ?
   show('next unread from 2019-06-08', (await call('/api/next-unread?from=d/2019-06-08')).next);
   const dy = await call('/api/diff?id=y/2019');
   show('diff y/2019 (git fallback)', { available: dy.available, via: dy.via, same: dy.same, added: dy.added, removed: dy.removed, reason: dy.reason });
-  // Snapshot path: read a day, change the file, reindex, diff, restore.
+  // Snapshot path: read a day, add a line to its day file (made, if the day has none: its lines are then all
+  // generated), reindex, diff, and put the file back as it was.
   const file = path.join(root, 'timeline', 'daily', '2019-06-10.md');
+  const before = fs.existsSync(file) ? fs.readFileSync(file) : null;
+  const line = '- **Twitter @example**: diff test line — *Source: test*\n';
   await call('/api/read', { id: 'd/2019-06-10' });
   const snaps = fs.readdirSync(path.join(__dirname, '..', 'data', 'snap'));
   show('snapshots after one read', snaps.length);
-  fs.appendFileSync(file, '\n- **Twitter @example**: diff test line — *Source: test*\n');
-  await call('/api/reindex', {});
-  const d1 = await call('/api/diff?id=d/2019-06-10');
-  show('diff after edit', { via: d1.via, same: d1.same, added: d1.added, removed: d1.removed, last: d1.hunks.filter((h) => h.t !== ' ').map((h) => h.t + h.s.slice(0, 50)) });
-  show('day status after edit', (await call('/api/day/2019-06-10')).read);
-  execFileSync('git', ['checkout', '--', 'timeline/daily/2019-06-10.md'], { cwd: root });
+  try {
+    fs.writeFileSync(file, before === null ? `# 2019-06-10\n\n## Events\n${line}` : Buffer.concat([before, Buffer.from(`\n${line}`)]));
+    await call('/api/reindex', {});
+    const d1 = await call('/api/diff?id=d/2019-06-10');
+    show('diff after edit', { via: d1.via, same: d1.same, added: d1.added, removed: d1.removed, last: d1.hunks.filter((h) => h.t !== ' ').map((h) => h.t + h.s.slice(0, 50)) });
+    show('day status after edit', (await call('/api/day/2019-06-10')).read);
+  } finally {
+    if (before === null) fs.rmSync(file, { force: true }); else fs.writeFileSync(file, before);
+  }
   await call('/api/reindex', {});
   show('day status after restore', (await call('/api/day/2019-06-10')).read);
 })().catch((e) => { console.error(e); process.exit(1); });

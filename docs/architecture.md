@@ -2,13 +2,20 @@
 
 ## Layers
 
-1. **`_raw/`**: the exports exactly as downloaded and unzipped. Never edited, never committed.
-2. **`timeline/daily/YYYY-MM-DD.md`**: one file per day (UTC), with an `## Events` list. Parsers add one line per
-   source item: a post's text, a day's listening, or a *stub* for a conversation:
+1. **`_raw/`**: the exports exactly as downloaded and unzipped. Never edited, never committed. (`_raw/kept/` is
+   the kit's own: records a newer export no longer has; see "Kept records".)
+2. **The days.** A day is read from two places. Each source's records make *generated lines*, one per source
+   item: a post's text, a day's listening, or a *stub* for a conversation:
    `- [14:02] **Messenger: Jane Doe** (12 messages) — *Source: _raw/facebook/...*`.
+   They are kept in the store, not in a file. `timeline/daily/YYYY-MM-DD.md` holds only what someone wrote or
+   changed: a line given a summary, a hand-written event, and everything outside `## Events` (notes). A day *as it
+   reads* is its file with the generated lines it doesn't already have (see "The merged day"). Every reader takes
+   days that way: `source-dump.js YYYY-MM --days` for a month, `source-dump.js YYYY-MM-DD --days-only` for a day,
+   `store.days()` and `store.dayText(day)` in code. A day file read by itself is not the day.
 3. **Summaries**: the agent reads a month's full sources and writes `timeline/monthly/YYYY-MM.md`, then
-   `timeline/yearly/YYYY.md`. Along the way it adds a one-line summary after each stub's bold label, updates
-   `people/` dossiers and `memory/` documents, and records new aliases.
+   `timeline/yearly/YYYY.md`. Along the way it gives stubs a one-line summary (`annotate.js`, which puts the line
+   into the day file with the summary after its bold label), updates `people/` dossiers and `memory/` documents,
+   and records new aliases.
 4. **Viewer** (`ui/`): a small server that renders all of it, cites back into `_raw/` for any line, and takes
    reader comments into `meta/comments.md`.
 
@@ -23,19 +30,23 @@ encoded export, which the plugin then reads.
 - **Run from the data repo.** `scripts/lib/paths.js` finds it (the nearest folder with `soul-dox.config.js` at or
   above the current one, else `SOULDOX_DATA`), and `_raw/` and the search index (also from a worktree, whose
   `_raw/` and `.souldox-index/` live in the main checkout).
-- **Idempotent.** A parser re-run on the same export adds nothing. Most dedupe on the line's bold label (and
-  time), so a summary added after the label later doesn't cause a duplicate. Keep labels stable.
-- **Days are UTC**; times in lines are `[HH:MM]` UTC. `source-dump.js` prints a period's full content in your
-  local time (`timezone` in the config), which is what the agent reads.
+- **Parsers write no day file.** `run-source.js <id>` reads the export and keeps its records in the store; the
+  lines come from there whenever a day is read. It reports which lines are new, changed or gone since the last
+  read. A line someone gave a summary stays as it is in the day file and stands for the generated one: most are
+  recognized by their bold label (and time), so keep labels stable.
+- **Days are the owner's local days** and times in lines are `[HH:MM]` on their clock (`timezone`, `timezones`
+  and `trips` in the config; `lib/local-time.js`). `source-dump.js` prints a period's full content the same way.
 - **Records are kept in the store.** Readers (`source-dump.js`, `media-list.js`, `stats.js`) take a plugin's
   records from `.souldox-index/archive.db` (`lib/store.js`, SQLite) rather than parsing the export again. A
   plugin is read again when its file or a file it requires changes, when the config changes (masking rules and
   other settings applied after records don't count), when a name it looked up in `meta/aliases.json` would now
   come out differently, or when a file its records cite, or the folders around those files, change.
   `run-source.js` always reads the export itself.
-- **Masking on write.** Every line passes through `lib/pii.js` (`maskPII`) and `redact-deadname.js`
-  (`redactDeadnames`) before it's compared and written. Running `redact-pii.js` and `redact-deadname.js` over the
-  whole timeline afterwards catches anything written by hand.
+- **Masking when rendered.** Every generated line passes through `lib/pii.js` (`maskPII`) and
+  `redact-deadname.js` (`redactDeadnames`) when it is made from its record, so a new masking rule or former name
+  reaches every generated line the next time days are read (the lines are made again from the stored records; no
+  export is read). `redact-pii.js` and `redact-deadname.js` go over the day files, which hold what was written by
+  hand: run them after writing summaries or notes.
 - **Names, not handles.** Platform handles resolve to people through `meta/aliases.json`; phone contacts can
   resolve by first name only when the alias's platform starts with "Phone contacts".
 
@@ -48,18 +59,77 @@ per-source maps. `templates/soul-dox.config.example.js` documents each key.
 
 ## The store
 
-`.souldox-index/archive.db` holds everything that is structured, in one SQLite file (`lib/store.js`; built into
-Node, nothing to install): `records` (every plugin's records, with the conversation, author, time and text as
-columns), and an index of the day files, `cites` (each `*Source: …*` by day and source) and `lines` (each event
-line's label, time and text), brought up to date by re-reading only the day files that changed. All of it is
-derived and can be deleted; the exports and the day files remain the record. `rollup-status.js` and `upkeep.js`
-count from `cites`, `source-dump.js` reads `records` by time, and `stats.js` answers questions of amount (who
+`.souldox-index/` holds everything that is structured, in SQLite (`lib/store.js`; built into Node, nothing to
+install). `archive.db` is made from the exports and shared by every checkout of the data repo: `records` (every
+plugin's records, with the conversation, author, time and text as columns, and their `data` for making lines) and
+`gen` (each plugin's rendered day lines). `days-<checkout>.db` belongs to one checkout, since a worktree's day
+files differ from the main checkout's: `days` (each day's merged text), `cites` (each `*Source: …*` by day and
+source) and `lines` (each event line's label, time and text, and the plugin a generated one came from). All of it
+is derived and can be deleted; the exports and the day files remain the record, and the next command builds it
+again (reading every export takes minutes). `rollup-status.js` and `upkeep.js` count from `cites`,
+`source-dump.js` reads `records` by time and days from `days`, and `stats.js` answers questions of amount (who
 said how much in a month's conversations, messages with one person by year) without anything being read.
+
+### Kept records
+
+The generated lines live only in the store, so the store must not forget a record because an export came back
+with less: a service deletes old activity, a conversation is gone from the next download, a tool a plugin needs
+(poppler's `pdftotext`, for PDFs) wasn't on the PATH for one run. Where the store takes a fresh read
+(`settle()` in `lib/store.js`; the same for `run-source.js`, a reader's automatic re-read and `--fresh`), the
+records the last read had and this one lacks are written to `_raw/kept/<plugin id>.jsonl`: one JSON record per
+line, whole, with a `keptAt` date. A plugin's records are what `read()` yields plus every kept record the read
+doesn't have, and that is what the store holds, what lines are made from and what dumps print. The kept files sit
+with the exports, so they are backed up with them, and a store deleted and built again has the same days. A
+record that comes back in a later read takes its kept copy's place.
+
+- **Which record is the same one.** By its id, where ids are the export's own (a message id, a file's path). A
+  plugin whose ids are positions in the export says `identity: 'content'`: records are then told apart by kind,
+  time, text and links (`data` too, for one with neither text nor links), counted when several are alike, and
+  missing ones are only looked for when the export's files changed since the last read (with the same files, a
+  different result comes from the code, the config or a name in `aliases.json`, and just replaces the old one).
+- **A read that lacks more than half** of what the last one had is not taken: the export was probably moved, or
+  an edit changed the ids. The store and the lines stay as they were, the command fails and says so (a reader
+  goes on with the stored records and repeats the note on stderr), and `run-source.js <id> --keep` (take it, keep
+  everything missing) or `--accept` (take it as it is: the missing records and their lines go) settles it.
+- **`keep: false`** on a plugin: its export mirrors something that is meant to shrink (the photo library, where
+  duplicates get merged; the calendar, where events move), and what leaves it leaves the timeline.
+- `run-source.js <id> --forget <record id>…` or `--forget-all` drops kept records that shouldn't stay.
+
+A plugin whose export is missing from `_raw/` altogether is not read, and keeps what the store has.
+
+## The merged day
+
+`lib/days.js` makes a day: the day file's text, if there is one, then each plugin's lines for that day in turn
+(the order `run-source.js` lists plugins), leaving out the lines that are already there. "Already there" is what
+it always meant when parsers wrote the files (`mergeLines()` in `lib/plugins.js`): the text holds the line's bold
+label, or the whole line for sources with several lines under one label; it cites the line's file, for sources
+whose days count as done once cited; it holds one of the line's `seenAs` texts; it matches apart from a rollup's
+bracketed corrections; or the plugin's `present()` hook says the line is recorded elsewhere. New lines go above
+`## Notes`, or under a new `# date` and `## Events` when the day has no file, and a line with `replaces()` shows
+in place of the file's older one. A day exists when it has a file or any line.
+
+Three things are kept so this isn't worked out on every read:
+
+- **Generated lines** (`gen`), made again from the stored records when a plugin's records were re-read, and when
+  what renders them changed: the config (masking rules and former names included), the code in `lib/plugins.js`
+  and what it loads, or a name `lines()` looked up in `meta/aliases.json`. Only the days whose lines came out
+  different are marked (`gen_days.rev`).
+- **Merged text** per day (`days`), made again when the day file's size or date changes, when a plugin's lines for
+  that day changed, or when something a `present()` hook looked at did (another day's file, whether a file is
+  cited in any day file). `present()` always looks at the day files, at what is written down.
+- `replaces()` and `present()` are functions and can't be stored, so for a day with such a line the plugin's
+  `lines()` runs again on that day's stored records when the day is merged.
+
+Two scripts write day files. `annotate.js <day> "<label>" "<text>"` puts a generated line into its day file with a
+note (or as it is, `--materialize`), keeping its time, label, counts and citation, so the file's line stands for
+the generated one; `--file` takes many at once. `slim-days.js` is for a timeline that parsers wrote into: it takes
+every line still exactly as generated out of the day files, checks that each day reads with the same lines as
+before, keeps in the file the few that are needed for that, and deletes files left with nothing but headings.
 
 ## Staleness
 
 Every summary ends with a hidden stamp: `<!-- rollup: {"date":…,"days":…,"sources":{…}} -->`, the sources and
-line counts it was built from. `rollup-status.js` compares the stamps with the current daily files and lists
+line counts it was built from. `rollup-status.js` compares the stamps with the days as they read now and lists
 summaries that are missing, or stale because a new source arrived or a source grew by 25%+. For a stale month it
 prints the `source-dump.js … --cites=… --only=…` command for just the new material (those sources' day lines
 and full text), so the summary can be revised rather
@@ -67,7 +137,7 @@ than rewritten. `rollup-status.js --stamp YYYY-MM` refreshes a stamp after the s
 
 ## Search
 
-- **Passages.** `lib/archive-chunks.js` splits the markdown: a day file's lines packed into passages of up to
+- **Passages.** `lib/archive-chunks.js` splits the markdown: a day's lines (as it reads, generated lines included) packed into passages of up to
   ~1,100 characters (activity logs such as searches, pages opened, plays and follows packed separately, as
   `activity`), summaries by section, dossiers by bullet groups, memory and life documents by section. Each
   passage starts with context it may not state itself ("2016-03-07, Monday", "Dossier: Jane Doe").
@@ -86,7 +156,8 @@ than rewritten. `rollup-status.js --stamp YYYY-MM` refreshes a stamp after the s
   Activity passages count three-quarters. A query that is only a person's name puts their dossier first. At
   most two passages per file and kind, and three per conversation, are returned.
 - **Serving.** `search-archive.js` (command line) and `mcp-archive.js` (MCP over stdio: `search_archive`,
-  `read_archive` limited to `.md` files under `timeline/`, `people/`, `memory/` and `life/`). The server loads the
+  `read_archive` limited to `.md` files under `timeline/`, `people/`, `memory/` and `life/`, a day coming as it
+  reads, generated lines included). The server loads the
   model and index on the first search and reloads the index after a rebuild.
 
 ## Upkeep
@@ -96,8 +167,9 @@ it (`request`, `browser`, `device`, or `script` for what the kit fetches itself)
 show when it was last fetched. An export's state is worked out, not stored: due when its newest file is older
 than its interval, waiting when the owner marked it requested and nothing newer has arrived. Only what the owner
 decides (requested, snoozed, off, notes, their own reminders) is kept, in `meta/upkeep.json`. `scripts/upkeep.js
---run` runs the `script` jobs that are due, then `run-source.js --all` and, if the timeline changed, the masking
-scripts, `fetch-links.js` and `build-index.js`; each job's result goes to `.souldox-index/upkeep-runs.json` for
+--run` runs the `script` jobs that are due, then `run-source.js --all` and, if the timeline changed (a generated
+line or a day file), the masking scripts, `fetch-links.js` and `build-index.js`; each job's result goes to
+`.souldox-index/upkeep-runs.json` for
 the viewer's Upkeep page. `config.upkeep.exports` changes intervals, turns exports off and adds new ones.
 
 The viewer logs what's done in it to `_raw/viewer/activity.jsonl` (`ui/state.js`), and `sources/viewer.js` turns
@@ -107,10 +179,12 @@ the owner's part of that into a day line like any other source.
 
 The agent instructions live in the data repo (from `templates/data-repo/`): `CLAUDE.md` for the archive's rules,
 and `.claude/commands/rollup.md` and `ingest.md` for the monthly and yearly work. The key rule: **a rollup
-includes the ingest.** Stubs are pointers; every summary is written from the full sources for the period.
+includes the ingest.** Stubs are pointers; every summary is written from the full sources for the period. The
+agent never opens a day file to learn a day (most of its lines aren't in it): it reads days with `source-dump.js`,
+gives lines their summaries with `annotate.js`, and edits a day file only for notes and events of its own.
 
 What the agent reads is kept short, since a busy month's sources run to hundreds of thousands of characters:
-`source-dump.js YYYY-MM --days` prints the month's day files without their citations (about a third of their
+`source-dump.js YYYY-MM --days` prints the month's days without their citations (about a third of their
 length) and then the sources, with conversations under a heading per day and the sender named only when it
 changes. `--flat` gives every message line its date and sender, for scripts that parse the output (the search
 index, `orbit.js`).

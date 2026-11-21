@@ -265,6 +265,12 @@ svg.chart .hit:hover + .bar { filter: brightness(1.12); }
 .events .txt ul { margin: 4px 0 0; }
 .events .srcline { display: block; margin-top: 2px; }
 .events .src { word-break: break-all; }
+/* with citations on: whether the line is in the day file or generated from the store */
+.events .kept { color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+.events .src + .kept::before { content: '· '; margin-left: 6px; }
+/* the day as markdown: generated lines set back, so what the day file holds stands out */
+#raw pre { margin: 0; }
+#raw .gen { color: var(--muted); }
 .events .txt.block { display: block; }
 .events .txt.block p { display: block; margin: 0 0 6px; }
 .events .txt.block > p:last-child { margin-bottom: 0; }

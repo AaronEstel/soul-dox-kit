@@ -4,13 +4,13 @@ This repo aggregates {{OWNER}}'s personal data from many sources into a structur
 The tools that build it live in a separate repo, soul-dox-kit, at `{{KIT}}`. Run them from this folder
 (`node {{KIT}}/scripts/<script>.js`); they find this archive through `soul-dox.config.js`.
 
-**Sources.** Every source is a plugin (`{{KIT}}/docs/plugins.md`). `node {{KIT}}/scripts/run-source.js` lists them and whether their exports are in `_raw/`; `run-source.js <id>` adds that source's day lines (`--dry` prints them instead), and `run-source.js --all` runs every source whose export is there. Re-runs add nothing twice. A source the kit doesn't have yet: `run-source.js --new <id>` starts a plugin in this repo's `sources/`.
+**Sources.** Every source is a plugin (`{{KIT}}/docs/plugins.md`). `node {{KIT}}/scripts/run-source.js` lists them and whether their exports are in `_raw/`; `run-source.js <id>` reads that source's export into the archive's store and says which day lines are new, changed or gone (`--dry` prints them and keeps nothing), and `run-source.js --all` runs every source whose export is there. It writes no day file: day lines are generated from the store whenever a day is read (see "Days" below). An export that comes back with less than it had loses nothing: the run says "N records an earlier read had are missing from this one; kept", and they go on making their lines from `_raw/kept/<id>.jsonl`. A read that lacks more than half of the last one is refused and changes nothing until `run-source.js <id> --keep` or `--accept` says which is meant (`/upkeep` explains when to use each). A source the kit doesn't have yet: `run-source.js --new <id>` starts a plugin in this repo's `sources/`.
 
-**Upkeep.** `node {{KIT}}/scripts/upkeep.js` lists which exports are due for a fresh copy, which were requested and haven't arrived, and what the last scheduled run did; `upkeep.js --run` fetches what the kit can fetch itself and adds the day lines for anything new in `_raw/`. {{OWNER}} sees the same on the viewer's Upkeep page and marks exports requested there (`meta/upkeep.json`). When an export has arrived and been unzipped, run the commands the list gives for it, then `/rollup` the months it made stale. What {{OWNER}} does in the viewer (reading, searches, comments, answers) is logged and becomes an **Archive viewer** day line.
+**Upkeep.** `node {{KIT}}/scripts/upkeep.js` lists which exports are due for a fresh copy, which were requested and haven't arrived, and what the last scheduled run did; `upkeep.js --run` fetches what the kit can fetch itself and reads anything new in `_raw/` into the store (its day lines with it). {{OWNER}} sees the same on the viewer's Upkeep page and marks exports requested there (`meta/upkeep.json`). When an export has arrived and been unzipped, run the commands the list gives for it, then `/rollup` the months it made stale. What {{OWNER}} does in the viewer (reading, searches, comments, answers) is logged and becomes an **Archive viewer** day line.
 
 **Counting.** For questions of amount, ask the store rather than reading: `node {{KIT}}/scripts/stats.js threads YYYY-MM` lists a period's conversations with who said how much, `stats.js person "Name"` the messages exchanged with someone by year and source, `stats.js labels YYYY-MM` what a period's day lines are made of, and `stats.js sql "SELECT …"` anything else (tables `records`, `lines`, `cites`).
 
-**Reading a period.** `node {{KIT}}/scripts/source-dump.js YYYY-MM --days` prints a month's day files (citations left off) and then the full text of its posts, notes and conversations: read that instead of opening the day files one at a time. `--only=<ids>` narrows it to some sources.
+**Reading a period.** `node {{KIT}}/scripts/source-dump.js YYYY-MM --days` prints a month's days (citations left off) and then the full text of its posts, notes and conversations; `source-dump.js YYYY-MM-DD --days-only` prints one day. That is how a day is read. **Never open a file in `timeline/daily/` to learn what happened on a day**: it holds only the lines someone wrote or changed, and most of a day isn't in it. `--only=<ids>` narrows the sources. `read_archive` on a day's path gives the whole day too.
 
 **Search.** The `soul-dox` MCP server (`.mcp.json`) gives `search_archive` (meaning + keyword search over the timeline, summaries, dossiers and memory docs, with date and kind filters) and `read_archive`; from a shell, `node {{KIT}}/scripts/search-archive.js "question"`. Use it to find earlier mentions of a person, place or topic before writing a summary or dossier. Build the index once with `node {{KIT}}/scripts/build-index.js --messages` (it downloads a small embedding model the first time; `--messages` adds the full text of conversations and posts). Refresh it after a rollup or dossier pass with `build-index.js --quick` (markdown only) and after adding a source with `build-index.js`; it only embeds what changed.
 
@@ -24,7 +24,7 @@ The tools that build it live in a separate repo, soul-dox-kit, at `{{KIT}}`. Run
 
 ## Directory Structure
 - `_raw/` — unprocessed exports (gitignored, may be large). Layout per source: `{{KIT}}/docs/sources.md`
-- `timeline/daily/` — one `YYYY-MM-DD.md` per day
+- `timeline/daily/` — `YYYY-MM-DD.md`: what was written or changed by hand for that day (lines with a summary, events, notes). Not the whole day, and many days have no file: see "Days"
 - `timeline/monthly/` — one `YYYY-MM.md` per month
 - `timeline/yearly/` — one `YYYY.md` per year
 - `people/` — one `firstname-lastname.md` per person
@@ -36,7 +36,10 @@ The tools that build it live in a separate repo, soul-dox-kit, at `{{KIT}}`. Run
 
 ## File Conventions
 
-### Daily timeline entries (`timeline/daily/YYYY-MM-DD.md`)
+### Days (`timeline/daily/YYYY-MM-DD.md` and the generated lines)
+A day is read from two places. Each source makes one line per item ("**Messenger: Jane Doe** (12 messages)", a
+day's listening, a post's text); these are generated from the store and stand in no file. The day file holds only
+what someone wrote or changed:
 ```
 # YYYY-MM-DD
 
@@ -46,9 +49,23 @@ The tools that build it live in a separate repo, soul-dox-kit, at `{{KIT}}`. Run
 ## Notes
 [anything that doesn't fit above]
 ```
-Parsers write one stub line per source item ("**Messenger: Jane Doe** (12 messages)"). Agents add a one-line
-summary after the bold label (`**Messenger: Jane Doe**: plans the move (12 messages)`) and keep the label intact,
-so the parsers' dedupe still matches. Days are filed by UTC.
+The day as it reads is the file plus every generated line the file doesn't already have (a line in the file with
+the same bold label stands for the generated one). Read days with `source-dump.js`, never from the file.
+
+- **To give a generated line a summary** (the usual edit): `node {{KIT}}/scripts/annotate.js 2019-06-12 "Messenger: Jane Doe" "plans the move-in"`.
+  It puts the line into the day file with your text after the label, keeping its time, label, counts and citation
+  (`- **Messenger: Jane Doe**: plans the move-in — *Source: …*`). When the label comes more than once that day,
+  add `--match "part of the line"`. Many at once: `--file notes.jsonl`, one `{"day": "…", "label": "…", "text": "…"}`
+  per line. `--replace` rewrites a summary that's already there; `--materialize` puts the line into the file as
+  it is, to edit freely.
+- **A line that already stands in the day file** (it has a summary, or was written by hand): edit the file. Keep
+  the bold label and the citation as they are, or the generated line shows up beside yours.
+- **An event of your own, or notes**: edit the file, creating it with its `# date` and `## Events` headings if the
+  day has none. Cite a source for every event.
+- Don't copy generated lines into day files otherwise, and don't delete a day file's line to "clean up": a line
+  taken out of the file comes back as its generated form, without the summary.
+
+Days are the owner's local days, and `[HH:MM]` times are on their clock.
 
 ### Person dossiers (`people/firstname-lastname.md`)
 ```
@@ -68,21 +85,23 @@ so the parsers' dedupe still matches. Days are filed by UTC.
 - Update `meta/sources.md` when a source is fully processed
 - If a date is uncertain, use the closest known date and note the uncertainty
 - A rollup includes the ingest: read the full sources (`node {{KIT}}/scripts/source-dump.js YYYY-MM --days`), never just
-  the stubs. See `.claude/commands/rollup.md` and `ingest.md`. `node {{KIT}}/scripts/rollup-status.js` lists what's
-  missing or stale.
+  the stubs, and never the day files by themselves. See `.claude/commands/rollup.md` and `ingest.md`.
+  `node {{KIT}}/scripts/rollup-status.js` lists what's missing or stale.
 
 ### Former names (deadnames)
 When someone has rejected a former name, use their current name and pronouns everywhere, including in quotes and
-in text copied from sources. The patterns go in `soul-dox.config.js` under `formerNames` (and nowhere else); run
-`node {{KIT}}/scripts/redact-deadname.js` after any parse. Don't add former names to dossiers or
+in text copied from sources. The patterns go in `soul-dox.config.js` under `formerNames` (and nowhere else):
+generated lines take them as they are made, and `node {{KIT}}/scripts/redact-deadname.js` goes over what the day
+files hold, so run it after writing into them. Don't add former names to dossiers or
 `meta/aliases.json`. This applies to deadnames, not ordinary name changes such as a married surname.
 
 ### Personal identifiers
 Don't copy identifiers into the archive: email addresses, street and unit numbers, phone numbers, order and tracking
 numbers, one-time or confirmation codes, card endings, account IDs, friend or game codes, meeting links and app
-usernames. Parsers mask these on write (`{{KIT}}/scripts/lib/pii.js`, with the personal rules in
-`soul-dox.config.js` under `pii`); still run `node {{KIT}}/scripts/redact-pii.js` after any parse and after writing
-summaries or dossiers. Street names, cities and organizations' email domains are fine to keep.
+usernames. Generated lines are masked as they are made (`{{KIT}}/scripts/lib/pii.js`, with the personal rules in
+`soul-dox.config.js` under `pii`; a new rule reaches every generated line the next time days are read). Run
+`node {{KIT}}/scripts/redact-pii.js` after writing day files, summaries or dossiers. Street names, cities and
+organizations' email domains are fine to keep.
 
 ### Sensitive material
 Don't hold back sensitive material: crises, health, relationship conflict, other people's troubles as they touched

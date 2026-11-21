@@ -20,6 +20,7 @@ module.exports = {
   folder: (ctx) => [...((ctx.config.devices || {}).smsExports || []).map((x) => x.rel), (ctx.config.devices || {}).lgSms],
   detect(ctx) { return this.folder(ctx).some((f) => f && fs.existsSync(path.join(ctx.RAW, f))); },
   dedupe: 'label',
+  identity: 'content',                 // ids here are positions in the export: a record is the same one by its kind, time and text
   dump: 'posts',
   maskDump: true,
 

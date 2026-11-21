@@ -15,6 +15,7 @@ module.exports = {
   family: 'facebook',
   detect: (ctx) => fs.existsSync(root(ctx)),
   dedupe: 'line',
+  identity: 'content',                 // ids here are positions in the export: a record is the same one by its kind, time and text
   dump: false,
 
   *read(ctx) {

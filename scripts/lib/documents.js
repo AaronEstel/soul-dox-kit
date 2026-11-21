@@ -254,8 +254,17 @@ function odtText(xml) {
 const isoMinutes = d => { const m = (d || '').match(/^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?$/); return m ? Math.round((+(m[1] || 0)) * 1440 + (+(m[2] || 0)) * 60 + (+(m[3] || 0)) + (+(m[4] || 0)) / 60) || null : null; };
 
 // ── PDF ──
+// pdftotext and pdfinfo (poppler). On Windows they often exist only in Git's own folder, which is on the PATH
+// inside Git Bash and nowhere else, so a scheduled run wouldn't find what an interactive one does: look there too.
+const TOOL_DIRS = process.platform === 'win32'
+  ? [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs')]
+    .filter(Boolean).map((d) => path.join(d, 'Git', 'mingw64', 'bin')).filter((d) => fs.existsSync(d))
+  : [];
 function tool(cmd, args) {
-  try { return execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 28, timeout: 60000 }); } catch { return null; }
+  for (const exe of [cmd, ...TOOL_DIRS.map((d) => path.join(d, `${cmd}.exe`)).filter((f) => fs.existsSync(f))]) {
+    try { return execFileSync(exe, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 28, timeout: 60000 }); } catch { /* not there, or it failed: try the next */ }
+  }
+  return null;
 }
 function pdfDate(s) {
   const m = (s || '').match(/(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?\s*(Z|[+-]\d{2}'?\d{2}'?)?/);

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Counts from the archive's store (lib/store.js): who talked how much and when, what each source holds, what the
-// day files are made of. For questions that are about amounts, a few lines here stand in for reading a month of
+// days are made of. For questions that are about amounts, a few lines here stand in for reading a month of
 // messages. Read-only.
 //
 // Usage:
@@ -10,10 +10,12 @@
 //        messages exchanged with someone, by year (or month) and source: all of a one-to-one conversation,
 //        and only their own messages in a group
 //   node scripts/stats.js sources [2019]           records per source by year (or by month of that year)
-//   node scripts/stats.js labels 2019-06           the period's day lines by label
-//   node scripts/stats.js sql "SELECT …"           one SELECT of your own (tables: records, lines, cites, days)
+//   node scripts/stats.js labels 2019-06           the period's day lines by label (generated ones and the day files')
+//   node scripts/stats.js sql "SELECT …"           one SELECT of your own (tables: records, lines, cites, days, gen;
+//                                                  lines.origin is the plugin a generated line came from, NULL for
+//                                                  one the day file holds)
 //
-// A period is YYYY, YYYY-MM or YYYY-MM-DD, by the owner's local day as the day files are. The first run reads every export into
+// A period is YYYY, YYYY-MM or YYYY-MM-DD, by the owner's local day. The first run reads every export into
 // the store (a few minutes); after that only what changed.
 
 const store = require('./lib/store');

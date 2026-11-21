@@ -132,7 +132,8 @@ async function main() {
   fs.writeFileSync(path.join(OUT, 'prompts.jsonl'), all.map((p) => JSON.stringify(p)).join('\n') + '\n');
   fs.writeFileSync(path.join(OUT, 'sessions.json'), JSON.stringify(sessions, null, 1));
 
-  // --rewrite: drop the stubs earlier runs wrote (and any summaries added to them) so they're regenerated.
+  // --rewrite: drop the Claude Code lines the day files hold (lines given a summary, or written by an earlier
+  // kit), so the days show the generated ones again.
   if (REWRITE) {
     let n = 0;
     for (const f of fs.readdirSync(TIMELINE_DIR).filter((f) => f.endsWith('.md'))) {
@@ -142,7 +143,7 @@ async function main() {
       fs.writeFileSync(file, md.split('\n').filter((l) => !l.includes(`*Source: ${SRC} (`)).join('\n'));
       n++;
     }
-    console.log(`--rewrite: cleared Claude Code stubs from ${n} day files`);
+    console.log(`--rewrite: cleared Claude Code lines from ${n} day files`);
   }
 
   console.log(`${files} transcripts → ${all.length} prompts (${saved.prompts.length} saved before) in ${Object.keys(sessions).length} sessions`);

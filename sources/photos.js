@@ -58,6 +58,7 @@ module.exports = {
   folder: 'immich',
   detect: (ctx) => fs.existsSync(file(ctx)),
   dedupe: 'label',
+  keep: false,                         // the export mirrors the photo library as it is now: a merged duplicate or a trashed photo leaves the timeline too
   dump: 'posts',
   maskDump: true,   // captions transcribe screens and labels; immich-redact-captions.js cleans them, this is a backstop
 

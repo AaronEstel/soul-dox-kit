@@ -1,12 +1,16 @@
 // Soul Dox viewer — data layer.
-// Reads the markdown archive (timeline, people, memory, life, meta) into memory once,
-// re-reads when files change, and answers the questions the web UI asks.
-// No dependencies. Everything here is derived from the files; nothing is written back.
+// Reads the archive (timeline, people, memory, life, meta) into memory once, re-reads what changes, and answers
+// the questions the web UI asks. Summaries, dossiers and docs are read from their markdown files. Days are read
+// from the store as they read merged (scripts/lib/days.js): a day file holds only what someone wrote or changed,
+// and every other line, on many days all of them, is generated from the source plugins' records.
+// No dependencies. Everything here is derived; nothing is written back to the archive.
 'use strict';
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const config = require('../scripts/lib/config');
+const store = require('../scripts/lib/store');
+const { DATA } = require('../scripts/lib/paths');
 
 // Short content hash, used to tell whether a page changed since a user last read it.
 const hashOf = (s) => crypto.createHash('sha1').update(s).digest('hex').slice(0, 16);
@@ -62,7 +66,11 @@ function parseDay(date, md) {
   const events = [];
   const rest = [];
   let section = null;
-  for (const line of md.split('\n')) {
+  let bullets = 0;   // lines starting "- " so far, in any section: how the store numbers a day's lines
+  const lines = md.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const n = line.startsWith('- ') ? bullets++ : -1;
     if (/^#\s/.test(line)) continue;
     const h = line.match(/^##\s+(.+)/);
     if (h) { section = h[1].trim().toLowerCase(); if (section !== 'events') rest.push(line); continue; }
@@ -70,8 +78,8 @@ function parseDay(date, md) {
     const last = events[events.length - 1];
     // A bullet starts a new event when it has the bold platform prefix or its own source tag;
     // an unmarked bullet after an event is a continuation (nested points written at column 0).
-    if (/^- /.test(line) && (/^- \*\*/.test(line) || /\*Source: /.test(line) || !last)) events.push({ raw: line });
-    else if (last && line.trim()) last.raw += '\n' + line;
+    if (/^- /.test(line) && (/^- \*\*/.test(line) || /\*Source: /.test(line) || !last)) events.push({ raw: line, n, rows: [i] });
+    else if (last && line.trim()) { last.raw += '\n' + line; last.rows.push(i); }
   }
   const families = {};
   const sources = {};
@@ -96,7 +104,9 @@ function parseDay(date, md) {
   });
   const notes = rest.join('\n').trim();
   if (notes) textParts.push(notes);
-  return { date, md, hash: hashOf(md), events: out, notes, families, sources, text: textParts.join('\n') };
+  // at: where each event sits in the text (n: its first row's number among the "- " lines; rows: its lines)
+  const at = events.map(({ n, rows }) => ({ n, rows }));
+  return { date, md, hash: hashOf(md), events: out, at, bullets, notes, families, sources, text: textParts.join('\n') };
 }
 
 function sections(md) {
@@ -181,9 +191,100 @@ function buildPeople(root) {
 
 // ---- build ---------------------------------------------------------------------
 
-// Parsed daily files, keyed by filename, kept across rebuilds so a change to one file
-// only re-reads that file (reading all 5,800 from disk is what makes a cold build slow).
-const dayCache = new Map(); // file -> { key, day }
+// ---- the days, from the store ------------------------------------------------------------
+// The store binds itself to the data repo scripts/lib/paths.js finds (the folder with soul-dox.config.js at or
+// above the current one, else SOULDOX_DATA), so that is the only archive whose days can be read here.
+const samePath = (a, b) => {
+  const norm = (p) => { let r = path.resolve(p); try { r = fs.realpathSync.native(r); } catch { /* not there */ } return process.platform === 'win32' ? r.toLowerCase() : r; };
+  return norm(a) === norm(b);
+};
+const isData = (root) => samePath(root, DATA);
+
+let asked = null;
+function statements() {
+  if (asked) return asked;
+  const db = store.open();
+  return (asked = {
+    // the revision of the generated lines this checkout's days were last merged at (lib/days.js sync())
+    merged: db.prepare("SELECT key, value FROM d.daymeta WHERE key IN ('epoch', 'rev') ORDER BY key"),
+    stamps: db.prepare('SELECT day, size, mtime, deps IS NOT NULL AS hooked FROM d.days WHERE text IS NOT NULL'),
+    all: db.prepare('SELECT day, size, mtime, text FROM d.days WHERE text IS NOT NULL'),
+    one: db.prepare('SELECT size, mtime, text FROM d.days WHERE day = ? AND text IS NOT NULL'),
+    since: db.prepare('SELECT DISTINCT day FROM gen_days WHERE rev > ?'),
+    origins: db.prepare('SELECT n, origin FROM d.lines WHERE day = ?'),
+    anyLines: db.prepare('SELECT 1 AS yes FROM gen LIMIT 1'),
+    rev: db.prepare("SELECT key, value FROM meta WHERE key IN ('epoch', 'rev') ORDER BY key"),
+    daysVersion: db.prepare('PRAGMA d.data_version'),
+  });
+}
+
+// Whether this process has merged the days yet. Until it has, the store's own readers (dayText()) would look at
+// the exports before answering, so they aren't asked.
+let merged = false;
+
+// Brings the store's merged days up to date with the day files and with the generated lines the store already
+// has. The exports are never looked at here (records: false): reading one can take minutes, and a viewer that
+// did so would stop answering. So when an export in _raw/ is newer than the store, the days stay as the store
+// last had them until a kit command reads it (run-source.js, the nightly upkeep.js --run, source-dump.js, …);
+// that moves the store's revision on, which createStore() watches for.
+// what: true looks over every day file (half a second for five thousand of them); a Set of days looks only at
+// those days' files (the ones a watcher named) and at whether the generated lines have moved on since the days
+// were merged, and merges only if one of them has. A kit command that wrote a day file has usually merged the
+// days itself, and then there is nothing to do here.
+// -> the days this merge found to read differently, or null when the store couldn't be written (another process
+//    has it)
+function syncDays(log, what = true) {
+  const touched = [];
+  const all = () => { store.syncDays({ again: true, records: false, report: (x) => touched.push(x.day) }); merged = true; };
+  try {
+    const q = statements(), stamp = (rows) => rows.map((r) => r.value).join(':');
+    if (what === true || !merged || stamp(q.rev.all()) !== stamp(q.merged.all())) all();
+    // dayText() looks at the day's file, and merges the days again if it isn't the one the day was made from
+    else for (const day of what) store.dayText(day);
+    return touched;
+  } catch (e) { log(`the store's days were not brought up to date (${e.message}); showing them as last merged`); return null; }
+}
+
+// Parsed days kept across rebuilds. A day's merged text can only change when its day file does (size and
+// modified time, as the store saw them), when a plugin's lines for it do (gen_days.rev, past the revision the
+// days were last read at), or when something a present() hook looked at does (the few days with `deps`, read
+// each time); `touched` adds the days a merge in this process just found changed. Only those days' texts are
+// read again, and a text that comes back the same keeps its parse.
+const dayCache = new Map(); // date -> { key, day }
+let daysAsOf = { epoch: null, rev: -1 };   // the merge (store epoch and revision) the kept days were read at
+function readDays(touched = null) {
+  const q = statements();
+  // the revision before the days: a merge that lands between the two only gets a day looked at twice
+  const made = Object.fromEntries(q.merged.all().map((r) => [r.key, r.value]));
+  const rev = Number(made.rev || 0);
+  const anew = made.epoch !== daysAsOf.epoch || !dayCache.size;   // a store made anew numbers its revisions afresh
+  const dirty = new Set(touched || []);
+  if (!anew && rev > daysAsOf.rev) for (const r of q.since.all(daysAsOf.rev)) dirty.add(r.day);
+  const days = new Map();
+  let parsed = 0;
+  const take = (date, row) => {
+    const hit = dayCache.get(date);
+    const same = hit && hit.day.md === row.text;
+    if (!same) parsed++;
+    const day = same ? hit.day : parseDay(date, row.text);
+    dayCache.set(date, { key: `${row.size}:${row.mtime}`, day });
+    days.set(date, day);
+  };
+  if (anew) { for (const r of q.all.all()) if (DATE_RE.test(r.day)) take(r.day, r); }
+  else {
+    for (const r of q.stamps.all()) {
+      if (!DATE_RE.test(r.day)) continue;
+      const hit = dayCache.get(r.day);
+      if (hit && !r.hooked && !dirty.has(r.day) && hit.key === `${r.size}:${r.mtime}`) { days.set(r.day, hit.day); continue; }
+      const row = q.one.get(r.day);
+      if (row) take(r.day, row);
+    }
+  }
+  for (const d of [...dayCache.keys()]) if (!days.has(d)) dayCache.delete(d);
+  daysAsOf = { epoch: made.epoch, rev };
+  return { days, parsed };
+}
+
 // Docs the same way: path -> { key, md, hash, title }, so a request never reads them from disk
 const docCache = new Map();
 function cachedDoc(root, rel) {
@@ -199,33 +300,18 @@ function cachedDoc(root, rel) {
   return doc;
 }
 
-// `changed` (a Set of daily filenames the watcher reported) lets a rebuild skip even the stat
-// call for everything else; null means check every file.
-function build(root, { changed = null } = {}) {
+// sync: what to bring the store's days up to date with first (syncDays() above): true for every day file, a Set
+// of days for those days' files, false for nothing (a rebuild because a dossier or a doc changed).
+function build(root, { sync = true, log = () => {} } = {}) {
+  if (!isData(root)) throw new Error(`the viewer reads days from the store, which belongs to the archive at ${DATA}; it can't index ${path.resolve(root)}`);
   const t0 = Date.now();
-  const dailyDir = path.join(root, 'timeline', 'daily');
-  const days = new Map();
-  const seen = new Set();
-  for (const f of listMd(dailyDir)) {
-    const date = f.slice(0, -3);
-    if (!DATE_RE.test(date)) continue;
-    const file = path.join(dailyDir, f);
-    seen.add(f);
-    const hit = dayCache.get(f);
-    if (hit && changed && !changed.has(f)) { days.set(date, hit.day); continue; }
-    let st;
-    try { st = fs.statSync(file); } catch { continue; }
-    const key = `${st.size}:${st.mtimeMs}`;
-    if (hit && hit.key === key) { days.set(date, hit.day); continue; }
-    const md = readIf(file);
-    if (md === null) continue;
-    const day = parseDay(date, md);
-    dayCache.set(f, { key, day });
-    days.set(date, day);
-  }
-  for (const f of [...dayCache.keys()]) if (!seen.has(f)) dayCache.delete(f);
+  const touched = sync ? syncDays(log, sync) : [];
+  const timings = { sync: Date.now() - t0 };
+  const { days, parsed } = readDays(touched);
   const dates = [...days.keys()].sort();
-  const timings = { parse: Date.now() - t0 };
+  timings.parse = Date.now() - t0 - timings.sync;
+  // no generated line at all: the store hasn't been built (or was started over), and days show only their files
+  const storeEmpty = !statements().anyLines.get();
 
   const months = new Map();
   for (const f of listMd(path.join(root, 'timeline', 'monthly'))) {
@@ -243,10 +329,10 @@ function build(root, { changed = null } = {}) {
   }
 
   const { people, patternMap, regex, aliases } = buildPeople(root);
-  timings.summaries = Date.now() - t0 - timings.parse;
+  timings.summaries = Date.now() - t0 - timings.sync - timings.parse;
   const bySlug = new Map(people.map((p) => [p.slug, p]));
   // Matching every day against every name is the slow part of a rebuild, so a day keeps its result until its
-  // file changes or the names do (a dossier added or renamed, an alias learned).
+  // text changes or the names do (a dossier added or renamed, an alias learned).
   const namesKey = [...patternMap].map(([pat, slug]) => `${pat}=${slug}`).join('|');
   for (const day of days.values()) {
     if (day.namesKey !== namesKey) {
@@ -270,7 +356,7 @@ function build(root, { changed = null } = {}) {
     p.first = ds[0] || null; p.last = ds[ds.length - 1] || null;
   }
 
-  timings.people = Date.now() - t0 - timings.parse - timings.summaries;
+  timings.people = Date.now() - t0 - timings.sync - timings.parse - timings.summaries;
 
   // Family totals, in a fixed order so colors stay with the family across every view.
   const famTotals = {};
@@ -296,7 +382,8 @@ function build(root, { changed = null } = {}) {
 
   const docByPath = new Map(docs.map((d) => [d.path, d]));
   for (const rel of [...docCache.keys()]) if (!docByPath.has(rel)) docCache.delete(rel);
-  return { root, days, dates, months, years, people, bySlug, aliases, families, docs, docByPath, periods: new Map(), builtAt: new Date().toISOString(), buildMs: Date.now() - t0, timings };
+  return { root, days, dates, months, years, people, bySlug, aliases, families, docs, docByPath, periods: new Map(), builtAt: new Date().toISOString(), buildMs: Date.now() - t0, timings,
+    parsed, storeEmpty, behind: touched === null };
 }
 
 // ---- queries ---------------------------------------------------------------------
@@ -517,7 +604,7 @@ function overview(S, reads) {
     reading = { unreadDays, changedDays, unreadTotal: n.unreadTotal, changedTotal: n.changedTotal, unreadCounts: n.unreadCounts, changedCounts: n.changedCounts };
   }
   return {
-    builtAt: S.builtAt, buildMs: S.buildMs, reading,
+    builtAt: S.builtAt, buildMs: S.buildMs, reading, storeEmpty: S.storeEmpty,
     totals: { days: S.dates.length, events: totalEvents, years: yearIds.length, months: S.months.size, yearSummaries: S.years.size, people: S.people.length },
     first: S.dates[0] || null, last: S.dates[S.dates.length - 1] || null,
     years, families: S.families,
@@ -579,6 +666,31 @@ function monthData(S, ym, reads) {
   };
 }
 
+// Which of a day's events are generated from the store and which its day file holds (what someone wrote, or a
+// line given a summary). An event is generated when its first row isn't a line of the file; the store's index of
+// the day's lines names the plugin it came from.
+// -> { file: whether the day has a file, events: [the day's events, a generated one with `generated` and, when
+//      known, `origin`], generated: the lines of the day's text (counting from 0) that are generated }
+function origins(S, day) {
+  const text = readIf(path.join(S.root, 'timeline', 'daily', `${day.date}.md`));
+  const written = text === null ? null : new Set(text.split(/\r?\n/));
+  const from = new Map();
+  try {
+    const rows = statements().origins.all(day.date);
+    // (numbered as this text's lines are, unless the store has merged the day again since it was read)
+    if (rows.length === day.bullets) for (const r of rows) if (r.origin) from.set(r.n, r.origin);
+  } catch { /* the store is busy: the plugins go unnamed this once */ }
+  const lines = day.md.split('\n');
+  const generated = [];
+  const events = day.events.map((e, i) => {
+    const { n, rows } = day.at[i];
+    if (written && written.has(lines[rows[0]].replace(/\r$/, ''))) return e;
+    generated.push(...rows);
+    return { ...e, generated: true, ...(from.has(n) ? { origin: from.get(n) } : {}) };
+  });
+  return { file: written !== null, events, generated };
+}
+
 function dayData(S, date, reads) {
   const day = S.days.get(date);
   if (!day) return null;
@@ -586,7 +698,7 @@ function dayData(S, date, reads) {
   const sameDay = S.dates.filter((d) => d !== date && d.slice(5) === mmdd);
   const month = S.months.get(date.slice(0, 7));
   return {
-    date, md: day.md, events: day.events, notes: day.notes, families: day.families,
+    date, md: day.md, ...origins(S, day), notes: day.notes, families: day.families,
     read: readStatus(reads, `d/${date}`, day.hash), readAt: readAt(reads, `d/${date}`),
     people: peopleTop(S, day.people, 50),
     ...neighbors(S, `d/${date}`), sameDay,
@@ -759,23 +871,54 @@ function docRead(S, rel) {
 
 // ---- store with change watching -------------------------------------------------------
 
+const DEBOUNCE_MS = 1500;   // after the last change seen, before reindexing
+const POLL_MS = 5000;       // how often the store is glanced at for changes another process made
+const BUSY_MS = 2000;       // the longest a reindex waits for another process that is writing the store
+const RETRY_MS = 15000;     // then it shows the days as last merged and tries again this much later
+
+// What another process can change about the days without touching a day file: the store's revision (a plugin's
+// generated lines changed: run-source.js, the nightly upkeep run) and this checkout's merged days (a kit command
+// run from the archive merged them first). Two small reads; null when the store can't be read just now.
+function glance() {
+  try {
+    const q = statements();
+    return `${q.rev.all().map((r) => r.value).join(':')}:${q.daysVersion.get().data_version}`;
+  } catch { return null; }
+}
+
 function createStore(root, { log = () => {} } = {}) {
-  let S = build(root);
+  let S = build(root, { log });
   log(`indexed ${S.dates.length} days, ${S.months.size} months, ${S.years.size} years, ${S.people.length} people in ${S.buildMs}ms`);
+  if (S.storeEmpty) log('the store holds no generated lines yet, so days show only what their files hold: run a kit command that reads the exports from the archive (node scripts/run-source.js --all)');
+  // Starting up could wait as long as it took for a process writing the store; a running viewer can't
+  try { store.open().exec(`PRAGMA busy_timeout = ${BUSY_MS}`); } catch (e) { log(`store: ${e.message}`); }
   let timer = null;
   let building = false;
   let again = false;
-  let changed = new Set(); // daily filenames reported since the last build; null = unknown, check all
-  const rebuild = () => {
+  // What the days are to be brought up to date with before the next build: false (nothing), the Set of days
+  // whose files the watcher named (empty: only the store changed), or true (every day file is looked over)
+  let stale = false;
+  const note = (day) => { if (stale === true) return; stale ||= new Set(); if (day) stale.add(day); };
+  const why = new Set();   // what changed, for the log
+  let seen = glance();
+  const schedule = (ms = DEBOUNCE_MS) => { clearTimeout(timer); timer = setTimeout(rebuild, ms); };
+  if (S.behind) { stale = true; schedule(RETRY_MS); }
+  function rebuild() {
     if (building) { again = true; return; }
     building = true;
-    const mine = changed; changed = new Set();
-    try { S = build(root, { changed: mine }); log(`reindexed in ${S.buildMs}ms (${S.dates.length} days${mine ? `, ${mine.size} changed` : ''})`); }
-    catch (e) { log(`reindex failed: ${e.message}`); }
+    const sync = stale; stale = false;
+    const after = [...why].join(', '); why.clear();
+    const now = glance();
+    try {
+      S = build(root, { sync, log });
+      if (now !== null) seen = now;
+      log(`reindexed in ${S.buildMs}ms (${S.dates.length} days, ${S.parsed} read again)${after ? ` after a change to ${after}` : ''}`);
+      // the store was busy: what the day files or the store changed is still to merge
+      if (S.behind) { stale = true; why.add('the days (the store was busy before)'); schedule(RETRY_MS); }
+    } catch (e) { log(`reindex failed: ${e.message}`); if (sync) stale = true; why.add('the archive (the last reindex failed)'); schedule(RETRY_MS); }
     building = false;
     if (again) { again = false; schedule(); }
-  };
-  const schedule = () => { clearTimeout(timer); timer = setTimeout(rebuild, 1500); };
+  }
   const watched = ['timeline/daily', 'timeline/monthly', 'timeline/yearly', 'people', 'memory', 'life', 'meta', 'genetics'];
   for (const rel of watched) {
     const dir = path.join(root, rel);
@@ -784,23 +927,34 @@ function createStore(root, { log = () => {} } = {}) {
       const onChange = (_, name) => {
         if (name && !/\.(md|json)$/.test(name)) return;
         if (rel === 'meta' && /^(comments|questions)\.md(\.tmp-\d+)?$/.test(name || '')) return;   // the viewer's own pages; read when asked for
-        if (rel === 'timeline/daily') { if (name && changed) changed.add(name); else changed = null; }
+        if (rel === 'timeline/daily') {
+          const day = name && name.match(/^(\d{4}-\d{2}-\d{2})\.md$/);
+          if (day) note(day[1]); else if (name) return; else stale = true;
+        }
+        why.add(rel);
         schedule();
       };
       // doc folders have subfolders (memory/keep, life/projects): watched too where the platform can
       let w;
       try { w = fs.watch(dir, { persistent: false, recursive: !rel.startsWith('timeline/') }, onChange); }
       catch { w = fs.watch(dir, { persistent: false }, onChange); }
-      w.on('error', () => { changed = null; });
+      w.on('error', () => { if (rel === 'timeline/daily') stale = true; });
     } catch (e) { log(`cannot watch ${rel}: ${e.message}`); }
   }
+  // Most of a day's lines aren't in a file to be watched: they come from the store, which other processes update
+  const poll = setInterval(() => {
+    const now = glance();
+    if (now !== null && now !== seen && !building) { note(); why.add('the store'); schedule(); }
+  }, POLL_MS);
+  poll.unref();
   return {
     get state() { return S; },
-    reindex() { clearTimeout(timer); changed = null; rebuild(); return S; },
+    reindex() { clearTimeout(timer); stale = true; rebuild(); return S; },
     overview: (reads) => overview(S, reads),
     year: (y, reads) => yearData(S, y, reads),
     month: (m, reads) => monthData(S, m, reads),
     day: (d, reads) => dayData(S, d, reads),
+    hasDay: (d) => S.days.has(d),
     people: (reads) => peopleList(S, reads),
     person: (slug, o) => personData(S, slug, o),
     page: (id) => pageInfo(S, id),
@@ -816,4 +970,4 @@ function createStore(root, { log = () => {} } = {}) {
   };
 }
 
-module.exports = { createStore, build, parseDay, familyOf, pathToId, hashOf, diffLines, FAMILIES };
+module.exports = { createStore, build, parseDay, familyOf, pathToId, hashOf, diffLines, isData, FAMILIES };

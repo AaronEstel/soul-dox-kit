@@ -7,19 +7,19 @@ const fs = require('fs');
 const path = require('path');
 const { INDEX } = require('../scripts/lib/paths');
 
-function createMeaning(ROOT, { log }) {
+// hasDay(day): whether the viewer has that day. Not whether it has a file: most of a day's lines, and on many days
+// all of them, are generated from the store (./index.js).
+function createMeaning({ log, hasDay }) {
   const META = path.join(INDEX, 'meta.json');
   let lib = null, loaded = null;   // loaded: { stamp, ix }
-  const exists = (rel) => fs.existsSync(path.join(ROOT, rel));
 
-  // A message passage is dated by local day; its day file is filed by UTC, so a late-evening message can sit
-  // in the next day's file. Failing both, the month.
+  // A passage under timeline/daily/ links to its day. Messages and links are filed as the days are, by the
+  // owner's local day, but one can fall on a day that has no page (nothing of it made a day line): then the month.
   function hrefFor(r) {
     let m;
     if ((m = r.file.match(/^timeline\/daily\/(\d{4}-\d{2}-\d{2})\.md$/))) {
-      if ((r.kind !== 'message' && r.kind !== 'link') || exists(r.file)) return `#/d/${m[1]}`;
-      const next = new Date(Date.parse(`${m[1]}T12:00:00Z`) + 864e5).toISOString().slice(0, 10);
-      return exists(`timeline/daily/${next}.md`) ? `#/d/${next}` : `#/m/${m[1].slice(0, 7)}`;
+      if ((r.kind !== 'message' && r.kind !== 'link') || hasDay(m[1])) return `#/d/${m[1]}`;
+      return `#/m/${m[1].slice(0, 7)}`;
     }
     if ((m = r.file.match(/^timeline\/monthly\/(\d{4}-\d{2})\.md$/))) return `#/m/${m[1]}`;
     if ((m = r.file.match(/^timeline\/yearly\/(\d{4})\.md$/))) return `#/y/${m[1]}`;

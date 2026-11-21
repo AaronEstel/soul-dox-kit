@@ -4,7 +4,6 @@
 // are replaced (redact-deadname.js) here, since source-dump prints most sources as they are in _raw/.
 
 const path = require('path');
-const fs = require('fs');
 const { execFile } = require('child_process');
 const { pack } = require('./archive-chunks');
 const { maskPII } = require('./pii');
@@ -93,10 +92,10 @@ function parseDump(text) {
   return out;
 }
 
-// Every year the archive has day files for, three source-dump runs at a time (after the first, which saves the
+// Every year the archive has days for, three source-dump runs at a time (after the first, which saves the
 // records for the others to read: lib/store.js)
 async function messageChunks(DATA, progress = () => {}) {
-  const days = fs.readdirSync(path.join(DATA, 'timeline', 'daily')).filter(f => /^\d{4}-/.test(f)).sort();
+  const days = require('./store').days();
   if (!days.length) return [];
   const first = +days[0].slice(0, 4), last = Math.min(+days[days.length - 1].slice(0, 4), new Date().getFullYear());
   const years = [];

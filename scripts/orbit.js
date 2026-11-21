@@ -138,8 +138,8 @@ const iso = (t) => new Date(t).toISOString().slice(0, 10);
 
 async function main() {
   const fromArg = process.argv.indexOf('--from');
-  const days = fs.readdirSync(path.join(DATA, 'timeline', 'daily')).filter((f) => /^\d{4}-\d{2}-\d{2}\.md$/.test(f)).sort();
-  if (!days.length) { console.error('No day files yet.'); process.exit(1); }
+  const days = require('./lib/store').days();
+  if (!days.length) { console.error('No days yet.'); process.exit(1); }
   const first = +days[0].slice(0, 4), last = Math.min(+days[days.length - 1].slice(0, 4), new Date().getFullYear());
   const from = fromArg > 0 ? Math.max(first, +process.argv[fromArg + 1]) : first;
 

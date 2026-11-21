@@ -173,6 +173,7 @@ module.exports = {
   folder: 'google/extracted/Takeout/My Activity',
   detect: (ctx) => fs.existsSync(BASE(ctx)),
   dedupe: 'file',   // these lines get cleaned by hand (addresses typed into Maps): a day citing a product's file has had its lines
+  identity: 'content',                 // ids here are positions in the export: a record is the same one by its kind, time and text
   dump: false,
 
   *read(ctx) {

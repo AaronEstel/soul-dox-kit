@@ -13,6 +13,10 @@
 // Run it in a worktree of the data repo, look at the diff (it prints what moved), then merge. Run every source
 // that has an export; plugins whose export is missing are skipped and keep their UTC lines.
 //
+// This is for a timeline whose day files the parsers wrote into, and it writes the plugins' lines back into them
+// (the one script that still does: write() in lib/plugins.js). Run it BEFORE slim-days.js. A timeline already
+// slimmed has nothing to move but lines someone changed, and its generated lines are on local days as it is.
+//
 // Usage: node scripts/migrate-local-days.js [--only gmail,texts] [--quiet]
 
 const fs = require('fs');

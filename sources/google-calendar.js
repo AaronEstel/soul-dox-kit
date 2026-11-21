@@ -35,6 +35,7 @@ module.exports = {
   folder: 'google/extracted/Takeout/Calendar',
   detect: (ctx) => fs.existsSync(dir(ctx)),
   dedupe: 'file',   // calendar lines get curated (addresses, booking details taken out): a day citing the file has had its events
+  keep: false,                         // the calendar as it stands: an event that was moved or cancelled shouldn't stay on its old day
   dump: false,
 
   *read(ctx) {

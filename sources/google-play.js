@@ -14,6 +14,7 @@ module.exports = {
   folder: 'google/extracted/Takeout',
   detect: (ctx) => fs.existsSync(path.join(T(ctx), 'Google Play Store')),
   dedupe: 'line',
+  identity: 'content',                 // ids here are positions in the export: a record is the same one by its kind, time and text
   dump: false,
 
   *read(ctx) {

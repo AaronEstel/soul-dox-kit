@@ -1,9 +1,13 @@
 # Sources
 
 Every export the kit can read: how to get it, where to unpack it under your data repo's `_raw/`, and which script
-turns it into timeline lines. Run the scripts from your data repo (`node <kit>/scripts/<script>.js`). Most are
-idempotent, so re-running after a fresh export only adds what's new. Exports take anywhere from minutes to a few
-weeks to arrive, so request everything early, and keep a row per source in `meta/sources.md`.
+reads it. Run the scripts from your data repo (`node <kit>/scripts/<script>.js`). A script reads the export into
+the archive's store, and the source's timeline lines are generated from there when a day is read
+([architecture.md](architecture.md)); running one again after a fresh export says what's new. A newer export
+can go in the older one's place: what it no longer has is kept (`_raw/kept/`; architecture.md, "Kept records").
+Exports take
+anywhere from minutes to a few weeks to arrive, so request everything early, and keep a row per source in
+`meta/sources.md`.
 
 Platforms change their export formats. When a parser chokes on a new layout, the fix usually belongs in the parser
 (and it's worth upstreaming to the kit). For a source that isn't listed, write a plugin
@@ -76,7 +80,7 @@ Request everything at takeout.google.com (choose .zip, 50 GB parts). Unzip all p
 | Source | How to get it | Unpack to | Script |
 |---|---|---|---|
 | ChatGPT | Settings → Data controls → Export data | `_raw/llm-chats/OpenAI/extracted/` | `parse-openai.js` |
-| Claude (claude.ai) | Settings → Privacy → Export data | `_raw/llm-chats/Claude/extracted/` | `parse-claude.js` (or `parse_claude_conversations.py`) |
+| Claude (claude.ai) | Settings → Privacy → Export data | `_raw/llm-chats/Claude/extracted/` | `parse-claude.js` |
 | Claude Code | The transcripts in `~/.claude/projects/` (raise `cleanupPeriodDays` so they aren't deleted) | copied to `_raw/claude-code/` by the script | `parse-claude-code.js` |
 | Grok | Twitter/X archive (Grok chats), and the xAI app's own export | `_raw/twitter/`, `_raw/Grok/extracted/` | `parse-grok.js`, `parse-grok-app.js` |
 | Roam Research | ⋯ → Export All → Markdown | `_raw/Roam Research/extracted/` | `parse-roam.js` |
@@ -99,7 +103,7 @@ Request everything at takeout.google.com (choose .zip, 50 GB parts). Unzip all p
 ## After any parse
 
 ```
-node <kit>/scripts/redact-deadname.js
-node <kit>/scripts/redact-pii.js
 node <kit>/scripts/rollup-status.js        # what's missing or stale
 ```
+Generated lines are masked as they are made. `redact-deadname.js` and `redact-pii.js` go over what the day files
+hold: run them after writing into those by hand.

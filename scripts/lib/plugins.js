@@ -163,7 +163,8 @@ function render(plugin, records, ctx = context()) {
   }
 }
 
-// For a plugin's present() hook: any day file's text, and whether the timeline cites a file (or a folder holding it)
+// For a plugin's present() hook: any day file's text, and whether the timeline's day files cite a file (or a
+// folder holding it). These look at the day FILES, what is written down, not at lines generated for a day.
 function timelineLookup() {
   const DAILY = path.join(DATA, 'timeline', 'daily');
   const days = new Map();
@@ -172,22 +173,70 @@ function timelineLookup() {
   const cited = (rel) => {
     if (!cites) {
       cites = new Set();
-      for (const f of fs.existsSync(DAILY) ? fs.readdirSync(DAILY) : []) {
-        for (const m of read(f.slice(0, 10)).matchAll(/Source: _raw\/([^*]+?)\s*\*/g)) for (const s of m[1].split(/;\s*_raw\//)) cites.add(s.trim());
-      }
+      for (const f of fs.existsSync(DAILY) ? fs.readdirSync(DAILY) : []) for (const c of citedIn(read(f.slice(0, 10)))) cites.add(c);
     }
     folders ||= [...cites].filter((c) => c.endsWith('/'));
     const r = rel.replace(/^_raw\//, '');
     return cites.has(r) || folders.some((c) => r.startsWith(c));
   };
-  const shift = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
-  return { read, cited, shift };
+  return { read, cited, shift: shiftDay };
+}
+// the files under _raw/ a day file's text cites, without the "_raw/"
+function citedIn(text) {
+  const out = [];
+  for (const m of text.matchAll(/Source: _raw\/([^*]+?)\s*\*/g)) for (const s of m[1].split(/;\s*_raw\//)) out.push(s.trim());
+  return out;
+}
+const shiftDay = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
+
+// A day's text with one plugin's lines for that day: each line that isn't there yet goes in above any ## Notes
+// (a day with no text gets its heading and ## Events first), and a line a newer one replaces is swapped. Nothing is
+// read or written here: `existing` is the day's text so far (null: none), and the result is the text to go on with.
+// A line is already there when the text holds its key (its bold label, or the whole line), cites its file (dedupe
+// 'file'), holds one of its seenAs texts, matches it apart from a rollup's bracketed corrections, or the plugin's
+// own present() says so.
+// present(line, { day, read, cited, shift }): a plugin's test for lines its other dedupe can't see (a document
+// already cited on another day, a blog post recorded on the day before); look: { read, cited, shift } for it.
+// -> { text, added: [line], replaced: [{ old, next }], present }
+function mergeLines(existing, day, all, { present: isPresent = null, look = null } = {}) {
+  let text = existing;
+  let present = 0;
+  const replaced = [];
+  const lines = all.filter((l) => {
+    if (!l.replaces || !text) return true;
+    const old = text.split('\n').find((x) => x.startsWith('- ') && x.includes(l.key));
+    if (!old) return true;
+    present++;
+    // replaces(old) says yes (true: this line instead) or gives the line to put there (old, with its counts updated)
+    const r = old !== l.line && l.replaces(old);
+    const next = typeof r === 'string' ? scrub(r) : r ? l.line : old;
+    if (next !== old) { text = text.replace(old, () => next); replaced.push({ old, next }); }
+    return false;
+  });
+  const seen = new Set();
+  let corrected = null;
+  const fixed = (key) => (corrected ||= text ? correctedEntries(text) : []).some((re) => re.test(unS(key)));
+  const added = lines.filter((l) => {
+    if ((text && (text.includes(l.key) || (l.cites && text.includes(l.cites)) || (l.also || []).some((a) => text.includes(a)))) || seen.has(l.key) || (l.whole && fixed(l.key))
+      || (isPresent && isPresent({ ...l.src, line: l.line }, { day, ...look }))) { present++; return false; }
+    seen.add(l.key);
+    return true;
+  }).map((l) => l.line);
+  return { text: addEvents(text, day, added), added, replaced, present };
+}
+// A day's text with lines put at the end of its events: above any ## Notes, or under a new "# day" and
+// "## Events" when the day has no text yet
+function addEvents(text, day, lines) {
+  if (!lines.length) return text;
+  if (!text) return `# ${day}\n\n## Events\n${lines.join('\n')}\n`;
+  const at = text.search(/\n## Notes\b/);
+  return at < 0 ? `${text.trimEnd()}\n${lines.join('\n')}\n` : `${text.slice(0, at).trimEnd()}\n${lines.join('\n')}\n${text.slice(at)}`;
 }
 
-// Adds each line whose key isn't in its day file yet, above any ## Notes, and swaps the lines a newer one replaces.
+// Writes a plugin's lines into the day files themselves. Nothing does this in the normal run of things any more:
+// a day is read with its generated lines merged in (lib/days.js), and the files keep only what someone wrote or
+// changed. migrate-local-days.js still needs it, to move a timeline that was written the old way.
 // -> { added, replaced, present, created, files, fresh }
-// present(line, { day, read, cited, shift }): a plugin's own test for lines its other dedupe can't see (a document
-// already cited on another day, a blog post recorded on the day before)
 function write(byDay, { dry = false, present: isPresent = null } = {}) {
   const DAILY = path.join(DATA, 'timeline', 'daily');
   const look = isPresent ? timelineLookup() : null;
@@ -195,36 +244,14 @@ function write(byDay, { dry = false, present: isPresent = null } = {}) {
   const fresh = [];
   for (const [day, all] of byDay) {
     const file = path.join(DAILY, `${day}.md`);
-    let existing = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
-    let swapped = false;
-    const lines = all.filter((l) => {
-      if (!l.replaces || !existing) return true;
-      const old = existing.split('\n').find((x) => x.startsWith('- ') && x.includes(l.key));
-      if (!old) return true;
-      present++;
-      // replaces(old) says yes (true: this line instead) or gives the line to put there (old, with its counts updated)
-      const r = old !== l.line && l.replaces(old);
-      const next = typeof r === 'string' ? scrub(r) : r ? l.line : old;
-      if (next !== old) { existing = existing.replace(old, () => next); swapped = true; replaced++; fresh.push(`${day} ${next} (replacing a line)`); }
-      return false;
-    });
-    const seen = new Set();
-    let corrected = null;
-    const fixed = (key) => (corrected ||= existing ? correctedEntries(existing) : []).some((re) => re.test(unS(key)));
-    const todo = lines.filter((l) => {
-      if ((existing && (existing.includes(l.key) || (l.cites && existing.includes(l.cites)) || (l.also || []).some((a) => existing.includes(a)))) || seen.has(l.key) || (l.whole && fixed(l.key))
-        || (isPresent && isPresent({ ...l.src, line: l.line }, { day, ...look }))) { present++; return false; }
-      seen.add(l.key);
-      return true;
-    }).map((l) => l.line);
-    if (!todo.length) { if (swapped && !dry) fs.writeFileSync(file, existing); continue; }
-    added += todo.length; files++;
-    fresh.push(...todo.map((l) => `${day} ${l}`));
-    if (dry) continue;
-    if (!existing) { fs.mkdirSync(DAILY, { recursive: true }); fs.writeFileSync(file, `# ${day}\n\n## Events\n${todo.join('\n')}\n`); created++; continue; }
-    const at = existing.search(/\n## Notes\b/);
-    fs.writeFileSync(file, at < 0 ? `${existing.trimEnd()}\n${todo.join('\n')}\n`
-      : `${existing.slice(0, at).trimEnd()}\n${todo.join('\n')}\n${existing.slice(at)}`);
+    const existing = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+    const r = mergeLines(existing, day, all, { present: isPresent, look });
+    present += r.present; replaced += r.replaced.length;
+    fresh.push(...r.replaced.map((x) => `${day} ${x.next} (replacing a line)`), ...r.added.map((l) => `${day} ${l}`));
+    if (r.added.length) { added += r.added.length; files++; if (!existing) created++; }
+    if (dry || r.text === existing) continue;
+    fs.mkdirSync(DAILY, { recursive: true });
+    fs.writeFileSync(file, r.text);
   }
   return { added, replaced, present, created, files, fresh };
 }
@@ -313,4 +340,4 @@ function media(want = () => true) {
   return out;
 }
 
-module.exports = { findPlugins, withPluginFlags, missingFlags, context, readRecords, savedRecords, render, write, dumpRecords, media, attachmentTag, recordText, dayOf, scrub };
+module.exports = { findPlugins, withPluginFlags, missingFlags, context, readRecords, savedRecords, render, mergeLines, addEvents, correctedEntries, unS, timelineLookup, citedIn, shiftDay, write, dumpRecords, media, attachmentTag, recordText, dayOf, scrub };
