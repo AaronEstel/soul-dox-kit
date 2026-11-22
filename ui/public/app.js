@@ -7,6 +7,7 @@
 //   #/tags            Immich's tags                #/tag?t=<tag>   the photos under one tag (weed out wrong ones)
 //   #/docs  #/doc/<path>                           memory / life / meta documents
 //   #/upkeep          what needs doing to keep the archive current
+//   #/comments        the reader's comments; #/<page>?c=<id> opens a page at what one of them is about
 //   #/genetics        browse the annotated DNA findings (annotate-genome.js)
 'use strict';
 
@@ -632,7 +633,7 @@ async function viewYear(y) {
     h('div', { class: 'section' }, months),
     h('div', { class: 'cols section' },
       h('div', null,
-        d.md ? h('div', { class: 'card' }, h('div', { class: 'row spread', style: 'margin-bottom:8px' }, h('span', { class: 'row' }, stateChip(d.state, 'yearly'), readChip(d.read, d.readAt, `y/${y}`)), h('span', { class: 'muted small' }, d.stamp ? `rolled up ${d.stamp.date}` : '')), renderMd(d.md, { year: y, skipTitle: true }))
+        d.md ? h('div', { class: 'card' }, h('div', { class: 'row spread', style: 'margin-bottom:8px' }, h('span', { class: 'row' }, stateChip(d.state, 'yearly'), readChip(d.read, d.readAt, `y/${y}`)), h('span', { class: 'muted small' }, d.stamp ? `rolled up ${d.stamp.date}` : '')), quotable(`y/${y}`, renderMd(d.md, { year: y, skipTitle: true })))
           : h('div', { class: 'card empty' }, 'No yearly summary yet. The year is summarized once its months are rolled up.'),
         d.md ? commentsSection(`y/${y}`) : null,
         d.notable.length ? h('details', { class: 'card section plain' }, h('summary', null, `Notable days (${d.notable.length})`),
@@ -678,7 +679,7 @@ async function viewMonth(ym) {
       hasReads ? [h('span', { class: 'key' }, h('span', { class: 'rdot unread' }), 'new to you'), h('span', { class: 'key' }, h('span', { class: 'rdot changed' }), 'changed')] : null)), cal),
     h('div', { class: 'cols section' },
       h('div', null,
-        d.md ? h('div', { class: 'card' }, h('div', { class: 'row spread', style: 'margin-bottom:8px' }, h('span', { class: 'row' }, stateChip(d.state, 'monthly'), readChip(d.read, d.readAt, `m/${ym}`)), h('span', { class: 'muted small' }, d.stamp ? `rolled up ${d.stamp.date}` : '')), renderMd(d.md, { skipTitle: true }))
+        d.md ? h('div', { class: 'card' }, h('div', { class: 'row spread', style: 'margin-bottom:8px' }, h('span', { class: 'row' }, stateChip(d.state, 'monthly'), readChip(d.read, d.readAt, `m/${ym}`)), h('span', { class: 'muted small' }, d.stamp ? `rolled up ${d.stamp.date}` : '')), quotable(`m/${ym}`, renderMd(d.md, { skipTitle: true })))
           : h('div', { class: 'card empty' }, d.days.length < 5 ? 'Too few days this month for a monthly summary; see the yearly summary.' : 'No monthly summary yet.'),
         d.md ? commentsSection(`m/${ym}`) : null),
       h('div', { class: 'rail' },
@@ -700,28 +701,73 @@ async function viewDay(date) {
   for (const e of d.events) { if (!groups.has(e.family)) groups.set(e.family, []); groups.get(e.family).push(e); }
   const fams = [...groups.keys()].sort((a, b) => (famOrder.indexOf(a) + 1 || 999) - (famOrder.indexOf(b) + 1 || 999) || groups.get(b).length - groups.get(a).length);
 
-  const body = h('div');
+  const pageId = `d/${date}`;
+  const body = quotable(pageId, h('div'));
   const filters = h('div', { class: 'chips', style: 'margin:10px 0' });
+  // Comments on single lines sit under them, and ones on a line's records show as a count on its "raw" button
+  // (and under the records, in the drawer). Both by the event's place in d.events, as the server found the line.
+  const onLine = new Map(), onRecords = new Map();
+  const folded = new Set();   // families the reader folded, kept so across redraws
+  let section = null;         // the page's comments card, once made: it fetches the comments and calls place()
+  const openCount = (map, e) => (map.get(d.events.indexOf(e)) || []).filter((c) => c.status === 'open').length;
+  const openRaw = (e, focus = null) => {
+    const i = d.events.indexOf(e);
+    openSource(e, date, null, { pageId, focus, comments: onRecords.get(i) || [], reload: async () => { await section.reload(); return onRecords.get(i) || []; } });
+  };
+  // a change of filters moves comments between the lines and the page's own list (a hidden line's show there)
+  const refilter = () => { store.set('hiddenFamilies', [...state.hidden]); if (section && section.comments) section.redraw(); else draw(); };
   const draw = () => {
     replace(filters,
       fams.map((f) => h('button', { type: 'button', class: `chip ${state.hidden.has(f) ? 'off' : 'on'}`, 'aria-pressed': !state.hidden.has(f), title: state.hidden.has(f) ? `Show ${f}` : `Hide ${f} on every day`,
-        onclick: () => { state.hidden.has(f) ? state.hidden.delete(f) : state.hidden.add(f); store.set('hiddenFamilies', [...state.hidden]); draw(); } },
+        onclick: () => { state.hidden.has(f) ? state.hidden.delete(f) : state.hidden.add(f); refilter(); } },
         swatch(f), f, h('span', { class: 'n' }, groups.get(f).length))),
-      state.hidden.size ? h('button', { type: 'button', class: 'chip', onclick: () => { state.hidden.clear(); store.set('hiddenFamilies', []); draw(); } }, 'show all') : null,
+      state.hidden.size ? h('button', { type: 'button', class: 'chip', onclick: () => { state.hidden.clear(); refilter(); } }, 'show all') : null,
       h('span', { class: 'chips views' },
       h('button', { type: 'button', class: `chip ${state.showSources ? 'on' : ''}`, 'aria-pressed': state.showSources ? 'true' : 'false', title: 'Show the file each event cites, and whether its line is in the day file or generated', onclick: () => { state.showSources = !state.showSources; store.set('showSources', state.showSources); draw(); } }, 'citations'),
       h('button', { type: 'button', class: 'chip', 'aria-pressed': 'false', title: 'Show the day as markdown: its file with the generated lines merged in', onclick: (e) => { const r = $('#raw'); r.hidden = !r.hidden; e.currentTarget.classList.toggle('on', !r.hidden); e.currentTarget.setAttribute('aria-pressed', String(!r.hidden)); if (!r.hidden) r.scrollIntoView({ block: 'nearest' }); } }, 'markdown')));
     replace(body, fams.filter((f) => !state.hidden.has(f)).map((f) => {
-      const list = h('ul', { class: 'events', style: `border-left-color:${famColor(f)}` }, groups.get(f).map((e) => renderEvent(e, date)));
-      return h('details', { class: 'fam', open: true }, h('summary', null, swatch(f, true), f, h('span', { class: 'n' }, groups.get(f).length), h('span', { class: 'caret' }, '›')), list);
+      const list = h('ul', { class: 'events', style: `border-left-color:${famColor(f)}` }, groups.get(f).map((e) => {
+        const i = d.events.indexOf(e);
+        return renderEvent(e, date, { i, pageId, comments: onLine.get(i) || [], onRecords: openCount(onRecords, e), openRaw, changed: () => section && section.reload() });
+      }));
+      // folded, a family still says that lines in it carry comments
+      const n = groups.get(f).reduce((a, e) => a + openCount(onLine, e) + openCount(onRecords, e), 0);
+      return h('details', { class: 'fam', open: !folded.has(f), ontoggle: (ev) => { if (ev.currentTarget.open) folded.delete(f); else folded.add(f); } },
+        h('summary', null, swatch(f, true), f, h('span', { class: 'n' }, groups.get(f).length), n ? h('span', { class: 'cnote' }, `${n} open comment${n === 1 ? '' : 's'}`) : null, h('span', { class: 'caret' }, '›')), list);
     }));
     linkify(body, { dates: true, people: true });
     decorateLinks(body);
+    // the words a comment quotes, marked in its line
+    for (const [i, list] of onLine) for (const c of list) if (c.status === 'open' && c.target.quote) markPassage(body.querySelector(`li[data-ev="${i}"] > .txt`), c);
     const hiddenN = fams.filter((f) => state.hidden.has(f)).reduce((a, f) => a + groups.get(f).length, 0);
     if (hiddenN) body.append(h('p', { class: 'muted small' }, `${hiddenN} events hidden by the filters above.`));
     if (!d.events.length) body.append(h('div', { class: 'empty' }, 'No events recorded.'));
   };
   draw();
+  // Called with the page's comments each time they are read: -> the ids of the ones shown with their line or
+  // record instead of in the page's own list
+  const place = (comments) => {
+    onLine.clear(); onRecords.clear();
+    const elsewhere = new Set();
+    for (const c of [...comments].reverse()) {   // oldest first under a line
+      const w = c.where;
+      if (!w || w.gone) continue;
+      const i = d.events[w.event] && d.events[w.event].line === w.line ? w.event : d.events.findIndex((e) => e.line === w.line);
+      if (i < 0 || state.hidden.has(d.events[i].family)) continue;
+      const map = c.target.record ? onRecords : onLine;
+      (map.get(i) || map.set(i, []).get(i)).push(c);
+      elsewhere.add(c.id);
+    }
+    draw();
+    return elsewhere;
+  };
+  // #/d/2019-06-09?c=<id>: the comment where it sits, or the drawer open on its record
+  const show = (c) => {
+    const i = [...onRecords].find(([, list]) => list.includes(c));
+    if (i) return openRaw(d.events[i[0]], c.id);
+    flashComment(c.id);
+  };
+  section = commentsSection(pageId, { place, show, placedNote: (n) => `${n} more on single lines and records above.` });
 
   // The day as markdown. Most lines are generated from the store; the day file holds what someone wrote or gave
   // a summary. The generated ones are set back in grey, so what's in the file stands out.
@@ -745,9 +791,9 @@ async function viewDay(date) {
         photosSection(date),
         filters,
         h('div', { class: 'card' }, body,
-          d.notes ? h('div', { class: 'section daynotes' }, renderMd(d.notes)) : null,
+          d.notes ? quotable(pageId, h('div', { class: 'section daynotes' }, renderMd(d.notes))) : null,
           rawView),
-        commentsSection(`d/${date}`)),
+        section),
       h('div', { class: 'rail' },
         d.people.length ? h('div', { class: 'card' }, h('h3', null, 'People'), h('div', { class: 'chips' }, d.people.map((p) => h('a', { class: 'chip', href: `#/p/${p.slug}`, title: `${p.mentions} mention${p.mentions === 1 ? '' : 's'}` }, p.name, h('span', { class: 'n' }, p.mentions))))) : null,
         d.sameDay.length ? h('div', { class: 'card' }, h('h3', null, `${MONTHS[+date.slice(5, 7) - 1]} ${+date.slice(8)} in other years`), h('div', { class: 'chips' }, d.sameDay.map((x) => h('a', { class: 'chip', href: `#/d/${x}` }, x.slice(0, 4))))) : null,
@@ -984,19 +1030,35 @@ async function viewTag(tag) {
     grid, more, bar);
 }
 
-function renderEvent(e, date) {
+// x (on a day page): { i: the event's place in the day, pageId, comments: the ones on this line, onRecords: how
+// many open ones its records have, openRaw(e), changed() after a comment was added or its status changed }
+function renderEvent(e, date, x = {}) {
   const multi = e.text.includes('\n');
   const txt = h('div', { class: `txt${multi ? ' block' : ''}`, html: multi ? mdBlock(e.text) : mdInline(e.text) });
   for (const a of txt.querySelectorAll('a[href^="http"]')) { a.target = '_blank'; a.rel = 'noopener'; }
-  const raw = e.source ? h('button', { type: 'button', class: 'rawbtn', title: `Show the raw records behind this event\n${e.source}`, 'aria-label': 'Raw records behind this event', onclick: () => openSource(e, date) }, 'raw') : null;
+  const n = x.onRecords || 0;
+  const raw = e.source ? h('button', { type: 'button', class: 'rawbtn', title: `Show the raw records behind this event${n ? ` (${n} open comment${n === 1 ? '' : 's'} on them)` : ''}\n${e.source}`,
+    'aria-label': `Raw records behind this event${n ? `, ${n} open comment${n === 1 ? '' : 's'} on them` : ''}`, onclick: () => (x.openRaw ? x.openRaw(e) : openSource(e, date)) },
+    'raw', n ? h('span', { class: 'cdot' }, n) : null) : null;
+  // comments on this line: the open ones under it, the resolved ones folded away
+  const under = h('div', { class: 'lcomments' });
+  const mine = x.comments || [];
+  const row = (c) => commentRow(c, x.changed, { about: 'quote', onQuote: showPassage });
+  const done = mine.filter((c) => c.status !== 'open');
+  append(under, [mine.filter((c) => c.status === 'open').map(row),
+    done.length ? h('details', { class: 'plain' }, h('summary', null, `${done.length} resolved comment${done.length === 1 ? '' : 's'} on this line`), done.map(row)) : null]);
+  const target = { line: { text: e.line, origin: e.origin } };
+  const comment = x.pageId && e.line ? h('button', { type: 'button', class: 'cbtn', title: 'Comment on this line', 'aria-label': 'Comment on this line',
+    onclick: (ev) => inlineComment({ pageId: x.pageId, target, what: 'this line', into: under, opener: ev.currentTarget, done: (saved) => { if (saved && x.changed) x.changed(); } }) }, 'comment') : null;
   // With citations on: the file the event cites, and where the line itself is kept. Most lines are generated from
   // the store (by the plugin named); the day file holds the ones someone wrote or gave a summary.
   const kept = e.generated
     ? h('span', { class: 'kept', title: `This line is generated from the store${e.origin ? ` (run-source.js ${e.origin})` : ''}; timeline/daily/${date}.md doesn't hold it` }, e.origin ? `generated by ${e.origin}` : 'generated')
     : h('span', { class: 'kept', title: `This line is written in timeline/daily/${date}.md` }, 'in the day file');
-  return h('li', null,
-    e.sub ? h('span', { class: 'sub' }, e.sub) : null, txt, raw,
-    state.showSources ? h('span', { class: 'srcline' }, e.source ? h('span', { class: 'src', title: e.source }, e.source) : null, kept) : null);
+  return h('li', { dataset: x.pageId ? { ev: x.i, line: e.line || '', origin: e.origin || '' } : null },
+    e.sub ? h('span', { class: 'sub' }, e.sub) : null, txt, raw, comment,
+    state.showSources ? h('span', { class: 'srcline' }, e.source ? h('span', { class: 'src', title: e.source }, e.source) : null, kept) : null,
+    under);
 }
 
 // ---- raw source drawer ---------------------------------------------------------------------------------------
@@ -1022,11 +1084,15 @@ const drawer = {
 };
 function words(s) { return new Set((s || '').toLowerCase().match(/[a-z0-9']{4,}/g) || []); }
 
-async function openSource(e, date, id = null) {
+// x (from a day page): { pageId, comments: the ones on this line's records, focus: one of them to open on,
+// reload() -> those comments read again, after one was added or changed; again: { top } when this is such a
+// re-read, to come back to where the drawer was scrolled }
+async function openSource(e, date, id = null, x = {}) {
   const head = (title, sub, extra) => h('div', { class: 'dhead' }, h('div', { style: 'flex:1;min-width:0' }, h('h2', null, title), sub ? h('div', { class: 'path' }, sub) : null, extra), h('button', { type: 'button', onclick: () => drawer.close(), 'aria-label': 'Close' }, '✕'));
-  drawer.show(head('Loading…', e.source), h('div', { class: 'dbody muted' }, 'Reading the raw file…'));
+  if (!x.again) drawer.show(head('Loading…', e.source), h('div', { class: 'dbody muted' }, 'Reading the raw file…'));
+  const about = id ? [] : x.comments || [];   // (a conversation clicked open shows other records than the line's)
   let r;
-  try { r = await api(`/api/source?src=${encodeURIComponent(e.source)}&date=${date}&label=${encodeURIComponent(e.label || '')}${id ? `&id=${encodeURIComponent(id)}` : ''}`); }
+  try { r = await api(`/api/source?src=${encodeURIComponent(e.source)}&date=${date}&label=${encodeURIComponent(e.label || '')}${id ? `&id=${encodeURIComponent(id)}` : ''}${about.length ? `&c=${encodeURIComponent(about.map((c) => c.id).join(','))}` : ''}`); }
   catch (err) { return drawer.show(head('Could not read source', e.source), h('div', { class: 'dbody' }, h('p', { class: 'muted' }, err.message))); }
   if (r.error) return drawer.show(head('Could not read source', e.source), h('div', { class: 'dbody' }, h('p', { class: 'muted' }, r.error)));
   const body = h('div', { class: 'dbody' });
@@ -1035,10 +1101,17 @@ async function openSource(e, date, id = null) {
   if (r.building) {
     body.append(h('p', { class: 'muted' }, 'The index is being built; this page will refresh itself.'), h('div', { class: 'prog' }, h('div', { style: `width:${Math.round((r.progress || 0) * 100)}%` })));
     drawer.show(top, body);
-    setTimeout(() => { if (drawer.open) openSource(e, date, id); }, 4000);
+    setTimeout(() => { if (drawer.open) openSource(e, date, id, x); }, 4000);
     return;
   }
   if (!r.records.length) body.append(h('p', { class: 'muted' }, r.exists ? 'No records in this file fall on that day.' : 'The file is not on this machine.'));
+  // Comments on records, each under the record the server found it to be about now; the ones whose record isn't
+  // among these come first, with how the record began when the comment was left
+  const again = async () => { const top = body.scrollTop; openSource(e, date, id, { ...x, comments: await x.reload(), focus: null, again: { top } }); };
+  const where = new Map((r.comments || []).map((w) => [w.id, w.record]));
+  const lost = about.filter((c) => where.get(c.id) == null);
+  if (lost.length) body.append(h('div', { class: 'lcomments lost' }, h('div', { class: 'cabout' }, lost.length === 1 ? 'A comment on a record that isn’t found in the current exports:' : 'Comments on records that aren’t found in the current exports:'),
+    lost.map((c) => commentRow(c, again, { about: 'record' }))));
   // Best match: the record sharing the most words with the event text.
   const ew = words(e.text);
   let best = -1, bestN = 1;
@@ -1046,22 +1119,31 @@ async function openSource(e, date, id = null) {
   let section = null;
   r.records.forEach((rec, i) => {
     if (rec.section && rec.section !== section) { section = rec.section; body.append(h('div', { class: 'section' }, section)); }
-    body.append(renderRecord(rec, e, date, i === best, r));
+    body.append(renderRecord(rec, e, date, i === best, r, x.pageId && x.reload && rec.ref ? { pageId: x.pageId, comments: about.filter((c) => where.get(c.id) === i), changed: again } : null));
   });
   if (r.truncated) body.append(h('p', { class: 'muted small' }, `Showing the first ${r.records.length} of ${r.total} records.`));
   drawer.show(top, body);
-  if (best >= 0) body.querySelector('.rec.hit')?.scrollIntoView({ block: 'center' });
+  if (x.again) body.scrollTop = x.again.top;
+  else if (x.focus && body.querySelector(`#c-${CSS.escape(x.focus)}`)) flashComment(x.focus, body);
+  else if (best >= 0) body.querySelector('.rec.hit')?.scrollIntoView({ block: 'center' });
 }
 
-function renderRecord(rec, e, date, hit, r) {
+// y (a record that can be commented on): { pageId, comments: the ones on it, changed() }
+function renderRecord(rec, e, date, hit, r, y = null) {
   const meta = Object.entries(rec.meta || {}).filter(([, v]) => v !== undefined && v !== null && v !== '');
   const long = (rec.text || '').length > 600 && !r.whole;
   const t = h('div', { class: `t${long ? ' clamp' : ''}`, onclick: long ? (ev) => ev.currentTarget.classList.remove('clamp') : null }, rec.text || '');
+  // comments on this record, under it (clicks there are not clicks on the record, which may open it)
+  const under = y ? h('div', { class: 'lcomments', onclick: (ev) => ev.stopPropagation() }, y.comments.map((c) => commentRow(c, y.changed, { about: false }))) : null;
+  const target = y ? { line: { text: e.line, origin: e.origin }, record: { ...rec.ref, text: rec.ref.text ?? (rec.text || '').slice(0, 400) } } : null;
+  const comment = y ? h('button', { type: 'button', class: 'cbtn', title: 'Comment on this record', 'aria-label': 'Comment on this record',
+    onclick: (ev) => { ev.stopPropagation(); inlineComment({ pageId: y.pageId, target, what: 'this record', into: under, opener: ev.currentTarget, done: (saved) => { if (saved) y.changed(); } }); } }, 'comment') : null;
   const el = h('div', { class: `rec${hit ? ' hit' : ''}${rec.drill ? ' drill' : ''}${rec.more ? ' mail' : ''}` },
     h('div', { class: 'h' }, rec.time ? h('span', { class: 'num' }, rec.time) : null, rec.who ? h('b', null, rec.who) : null, hit ? h('span', { class: 'star' }, '★ closest match') : null,
-      rec.link ? h('a', { href: rec.link, target: '_blank', rel: 'noopener', onclick: (ev) => ev.stopPropagation() }, 'open ↗') : null),
+      rec.link ? h('a', { href: rec.link, target: '_blank', rel: 'noopener', onclick: (ev) => ev.stopPropagation() }, 'open ↗') : null, comment),
     t,
-    meta.length ? h('details', { class: 'plain' }, h('summary', null, `${meta.length} fields`), h('div', { class: 'meta' }, meta.map(([k, v]) => [h('span', null, k), h('span', null, String(v))]))) : null);
+    meta.length ? h('details', { class: 'plain' }, h('summary', null, `${meta.length} fields`), h('div', { class: 'meta' }, meta.map(([k, v]) => [h('span', null, k), h('span', null, String(v))]))) : null,
+    under);
   if (rec.drill) el.addEventListener('click', () => openSource(e, date, rec.drill.id));
   if (rec.more) el.addEventListener('click', async () => {
     if (el.querySelector('.mailbody')) { el.querySelector('.mailbody').remove(); return; }
@@ -1145,7 +1227,7 @@ async function viewPerson(slug) {
       tile('Matched as', p.patterns.slice(0, 3).join(', ') || '—', p.patterns.length > 3 ? `+${p.patterns.length - 3} more` : 'name patterns')),
     series.length ? h('div', { class: 'card' }, h('div', { class: 'chart-title' }, 'Mentions per month'), h('div', { class: 'scrollx' }, columns(series, { height: 140, label: 'mentions', tickEvery: 12 }))) : null,
     h('div', { class: 'cols section' },
-      h('div', null, h('div', { class: 'card' }, renderMd(p.md, { skipTitle: true })), commentsSection(`p/${slug}`)),
+      h('div', null, h('div', { class: 'card' }, quotable(`p/${slug}`, renderMd(p.md, { skipTitle: true }))), commentsSection(`p/${slug}`)),
       h('div', { class: 'rail' }, h('div', { class: 'card' }, h('h3', null, `Days mentioning ${p.name.split(' ')[0]}`), list, h('div', { style: 'margin-top:8px' }, more)))));
 }
 
@@ -1560,7 +1642,7 @@ async function viewDoc(rel) {
   const title = (d.md.match(/^#\s+(.+)$/m) || [])[1] || rel;
   setTitle(title);
   trackRead(`doc/${rel}`);
-  setView(h('div', { class: 'crumbs' }, h('a', { href: '#/docs' }, 'Docs'), ' › ', rel, ' ', readChip(d.read, d.readAt, `doc/${rel}`)), questionsSection(`doc/${rel}`), h('div', { class: 'prose' }, h('div', { class: 'card' }, renderMd(d.md)), commentsSection(`doc/${rel}`)));
+  setView(h('div', { class: 'crumbs' }, h('a', { href: '#/docs' }, 'Docs'), ' › ', rel, ' ', readChip(d.read, d.readAt, `doc/${rel}`)), questionsSection(`doc/${rel}`), h('div', { class: 'prose' }, h('div', { class: 'card' }, quotable(`doc/${rel}`, renderMd(d.md))), commentsSection(`doc/${rel}`)));
 }
 
 // What's new ------------------------------------------------------------------------------------------------
@@ -1596,28 +1678,96 @@ async function viewNew() {
 }
 
 // Comments --------------------------------------------------------------------------------------------------
-// Stored in meta/comments.md so agents can read and resolve them; see the server's state.js.
+// Stored in meta/comments.md so agents can read and resolve them (the kit's scripts/lib/comments.js). A comment
+// is about a page and may point at one thing on it: a line of a day, a raw record behind a line, or a passage
+// (the words selected). Those show where they belong: under the line, under the record in the drawer, or as a
+// mark on the words with the comment in the page's card, which lists everything else.
 
-function commentsSection(pageId) {
+// The card under a page. It reads the page's comments and lays them out. hooks, all optional:
+//   place(comments) -> the ids shown elsewhere on the page (a day's lines and records); called on every read
+//   show(comment)      brings one of those to the reader (#/d/2019-06-09?c=<id>)
+//   placedNote(n)      what to say about the n shown elsewhere
+// The element has reload() (read again: a comment was added or changed somewhere on the page), redraw() (lay
+// the same ones out again) and comments.
+function commentsSection(pageId, hooks = {}) {
   const wrap = h('div', { class: 'card section', id: 'comments' });
+  // a link to one comment opens on it; coming back to the page returns to where the reader was instead
+  let wanted = state.restoreY ? null : new URLSearchParams(location.hash.split('?')[1] || '').get('c');
+  let file = '';
+  const render = () => {
+    const comments = wrap.comments;
+    const elsewhere = hooks.place ? hooks.place(comments) : new Set();
+    const here = comments.filter((c) => !elsewhere.has(c.id));
+    replace(wrap, h('h3', null, 'Comments', h('span', { class: 'muted', style: 'font-weight:400' }, ` ${here.length}`)),
+      h('p', { class: 'muted small', style: 'margin:0 0 6px' }, `Corrections or context for this page. They go to ${file}, which agents check when they work on it. `,
+        hooks.place ? 'For one line, use “comment” beside it; for a few words, select them.' : 'For a few words of the text, select them.'),
+      elsewhere.size && hooks.placedNote ? h('p', { class: 'muted small', style: 'margin:0 0 6px' }, hooks.placedNote(elsewhere.size)) : null,
+      here.map((c) => commentRow(c, changed, { about: 'here', onQuote: showPassage })), commentForm(pageId, changed));
+    markPassages(pageId, here);
+    const c = wanted && comments.find((x) => x.id === wanted);
+    wanted = null;
+    if (c) setTimeout(() => (elsewhere.has(c.id) && hooks.show ? hooks.show(c) : document.querySelector(`mark.cmark[data-c="${CSS.escape(c.id)}"]`) ? showPassage(c) : flashComment(c.id)), 60);
+  };
   const draw = async () => {
-    const { comments, file } = await api(`/api/comments?page=${encodeURIComponent(pageId)}`);
-    replace(wrap, h('h3', null, 'Comments', h('span', { class: 'muted', style: 'font-weight:400' }, ` ${comments.length}`)),
-      h('p', { class: 'muted small', style: 'margin:0 0 6px' }, `Corrections or context for this page. They go to ${file}, which agents check when they work on it.`),
-      comments.map((c) => commentRow(c, changed, false)), commentForm(pageId, changed));
+    const r = await api(`/api/comments?page=${encodeURIComponent(pageId)}`);
+    if (!wrap.isConnected) return;   // the reader has moved on
+    file = r.file; wrap.comments = r.comments;
+    render();
   };
   const changed = () => { refreshCommentCount(); return draw(); };
+  wrap.reload = changed; wrap.redraw = render;
   draw().catch(() => replace(wrap, h('div', { class: 'muted small' }, 'Comments unavailable.')));
   return wrap;
 }
-function commentRow(c, redraw, showPage) {
-  const act = async (status) => { await post('/api/comments/status', { id: c.id, status }); toast(status === 'resolved' ? 'Resolved' : 'Reopened'); redraw(); };
-  return h('div', { class: `comment ${c.status}` },
+
+// What a comment is about, above its text. mode: 'full' (the Comments page) and 'here' (a page's own card) say
+// it all; 'quote' (under its line) only the words quoted; 'record' (in the drawer, its record not found) how the
+// record began.
+function commentAbout(c, mode, onQuote) {
+  const t = c.target;
+  if (!t || !mode) return null;
+  const out = [];
+  const said = (text) => h('div', { class: 'cabout' }, text);
+  if (t.line && (mode === 'full' || mode === 'here')) {
+    out.push(said(c.where && c.where.gone ? 'On a line that is no longer on this day:' : t.record ? 'On a record behind the line:' : 'On the line:'),
+      h('blockquote', { class: 'qquote', html: mdInline(t.line.text) }));
+  }
+  if (t.record && mode !== 'quote') {
+    const when = Number.isFinite(t.record.time) ? new Date(t.record.time).toLocaleString() : t.record.time;
+    const from = [t.record.plugin || t.record.kind, when].filter(Boolean).join(', ');
+    out.push(said(`${out.length ? 'the' : 'The'} record${from ? ` (${from})` : ''}${t.record.text ? ', which began:' : ''}`), t.record.text ? h('blockquote', { class: 'qquote' }, t.record.text) : null);
+  }
+  if (t.quote) {
+    out.push(out.length ? said('these words:') : null,
+      h('blockquote', { class: `qquote${onQuote ? ' link' : ''}`, title: onQuote ? 'Show these words on the page' : null, onclick: onQuote ? () => onQuote(c) : null }, t.quote));
+  }
+  return out;
+}
+
+// opts: { showPage: link to its page (the Comments page), about: see commentAbout(), onQuote(c) }
+function commentRow(c, redraw, opts = {}) {
+  const act = async (status, reply) => {
+    try { await post('/api/comments/status', { id: c.id, status, ...(reply ? { reply } : {}) }); } catch (err) { return toast(err.message); }
+    toast(reply ? 'Reply added' : status === 'resolved' ? 'Resolved' : 'Reopened');
+    if (redraw) redraw();
+  };
+  const acts = h('div', { class: 'acts' });
+  const replyBtn = h('button', { type: 'button', onclick: () => {
+    const input = h('input', { type: 'text', placeholder: 'A reply, for whoever applies this…', 'aria-label': 'Reply to this comment' });
+    const form = h('form', { class: 'creply', onsubmit: (e) => { e.preventDefault(); if (input.value.trim()) act(c.status, input.value); else input.focus(); },
+      onkeydown: (e) => { if (e.key === 'Escape') { e.stopPropagation(); form.replaceWith(acts); replyBtn.focus(); } } },
+      input, h('button', { type: 'submit' }, 'Reply'), h('button', { type: 'button', onclick: () => { form.replaceWith(acts); replyBtn.focus(); } }, 'Cancel'));
+    acts.replaceWith(form);
+    input.focus();
+  } }, 'Reply');
+  append(acts, [c.status === 'open' ? h('button', { type: 'button', onclick: () => act('resolved') }, 'Mark resolved') : h('button', { type: 'button', onclick: () => act('open') }, 'Reopen'), replyBtn]);
+  return h('div', { class: `comment ${c.status}`, id: `c-${c.id}` },
     h('div', { class: 'meta' }, h('b', null, c.user), c.at, h('span', { class: `status ${c.status === 'open' ? 'todo' : 'current'}` }, h('span', { class: 'ic' }, c.status === 'open' ? '○' : '✓'), c.status),
-      showPage ? h('a', { href: `#/${c.page}` }, c.title) : null),
+      opts.showPage ? h('a', { href: `#/${c.page}?c=${encodeURIComponent(c.id)}`, title: c.on === 'page' ? 'Open the page' : 'Open the page at what this is about' }, c.title, c.on === 'page' ? null : ' ↗') : null),
+    commentAbout(c, opts.about, opts.onQuote),
     h('div', { class: 'body md', html: mdBlock(c.text) }),
     c.replies.map((r) => h('div', { class: 'reply' }, r)),
-    h('div', { class: 'acts' }, c.status === 'open' ? h('button', { type: 'button', onclick: () => act('resolved') }, 'Mark resolved') : h('button', { type: 'button', onclick: () => act('open') }, 'Reopen')));
+    acts);
 }
 function commentForm(pageId, redraw) {
   const ta = h('textarea', { placeholder: 'A correction, missing context, a question for the next ingest…', 'aria-label': 'New comment' });
@@ -1630,6 +1780,175 @@ function commentForm(pageId, redraw) {
     catch (err) { toast(err.message); }
     btn.disabled = false;
   } }, ta, h('div', { class: 'row' }, btn));
+}
+
+// A small form for a comment on one thing (target: what the server keeps about it), put into `into`, a
+// .lcomments under the line, the record or the passage. done(saved) when it closes.
+function inlineComment({ pageId, target, what, quote = null, into, opener = null, done = null }) {
+  const open = into.querySelector(':scope > .cinline textarea');
+  if (open) return open.focus();
+  const ta = h('textarea', { rows: 2, placeholder: 'A correction, or what an agent should know about it…', 'aria-label': `Comment on ${what}` });
+  const btn = h('button', { type: 'submit', class: 'primary' }, 'Add comment');
+  const close = (saved) => { form.remove(); if (!saved && opener && opener.isConnected) opener.focus({ preventScroll: true }); if (done) done(saved); };
+  const form = h('form', { class: 'cform cinline',
+    onsubmit: async (e) => {
+      e.preventDefault();
+      if (!ta.value.trim()) return ta.focus();
+      btn.disabled = true;
+      try { await post('/api/comments', { page: pageId, text: ta.value, target }); } catch (err) { btn.disabled = false; return toast(err.message); }
+      toast('Comment saved'); refreshCommentCount(); close(true);
+    },
+    onkeydown: (e) => {
+      if (e.key === 'Escape') { e.stopPropagation(); close(false); }   // (not the drawer it may be in)
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) form.requestSubmit();
+    } },
+    h('div', { class: 'cabout' }, `A comment on ${what}`), quote ? h('blockquote', { class: 'qquote' }, quote) : null, ta,
+    h('div', { class: 'row' }, h('button', { type: 'button', onclick: () => close(false) }, 'Cancel'), btn));
+  into.append(form);
+  ta.focus({ preventScroll: true });
+  form.scrollIntoView({ block: 'nearest' });
+}
+
+// One comment brought into view and lit for a moment (scope: the drawer's body for one under a record)
+function flashComment(id, scope = document) {
+  const el = scope.querySelector(`#c-${CSS.escape(id)}`);
+  if (!el) return;
+  for (let d = el.closest('details'); d; d = d.parentElement.closest('details')) d.open = true;
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
+}
+
+// ---- passages: the words of a page's text a comment quotes ----
+// A page's text that can be quoted carries the page's id (quotable()). The words of a block are its text without
+// the app's own additions (buttons, link previews, the comments under a line), runs of whitespace as one space;
+// a quote is found again as the same run of words, so it holds through links and bold.
+const quotable = (pageId, el) => { el.dataset.cq = pageId; return el; };
+const NOT_WORDS = '.comment, .question, .cform, .lcomments, .lp, .srcline, .qflag, .cflag, button, textarea, input, select';
+const BLOCKS = 'li, p, td, th, blockquote, h1, h2, h3, h4, h5, h6, pre, dd, dt';
+
+// -> { flat: the block's words, at: for each character of flat, the text node and offset it came from }
+function flatWords(block) {
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.parentElement.closest(NOT_WORDS) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
+  let flat = '';
+  const at = [];
+  while (walker.nextNode()) {
+    const n = walker.currentNode, s = n.nodeValue;
+    for (let i = 0; i < s.length; i++) {
+      if (/\s/.test(s[i])) { if (flat && !flat.endsWith(' ')) { flat += ' '; at.push([n, i]); } } else { flat += s[i]; at.push([n, i]); }
+    }
+  }
+  return { flat, at };
+}
+// Where a quote is in a block: [[text node, from, to]] in document order, or null
+function findWords(block, quote) {
+  const { flat, at } = flatWords(block);
+  const want = String(quote).replace(/\s+/g, ' ').trim();
+  if (!want) return null;
+  let i = flat.indexOf(want);
+  if (i < 0) i = flat.toLowerCase().indexOf(want.toLowerCase());
+  if (i < 0) return null;
+  const out = [];
+  for (const [n, k] of at.slice(i, i + want.length)) {
+    const last = out[out.length - 1];
+    if (last && last[0] === n) last[2] = k + 1; else out.push([n, k, k + 1]);
+  }
+  return out;
+}
+// Marks a comment's quoted words in a block, with a flag after them that leads to the comment. -> whether found
+function markPassage(block, c, cls = '') {
+  const hit = block && findWords(block, c.target.quote);
+  if (!hit) return false;
+  let end = null;
+  for (const [node, from, to] of hit.reverse()) {   // from the last node back, so earlier offsets still hold
+    const r = document.createRange();
+    r.setStart(node, from); r.setEnd(node, to);
+    const m = h('mark', { class: `cmark ${cls}`.trim(), dataset: { c: c.id } });
+    r.surroundContents(m);
+    end = end || m;
+  }
+  end.after(h('button', { type: 'button', class: `cflag ${cls}`.trim(), title: 'A comment on these words', 'aria-label': 'Go to the comment on these words',
+    onclick: (e) => { e.preventDefault(); e.stopPropagation(); flashComment(c.id); } }, '…'));
+  return true;
+}
+// The page card's open comments that quote words (and aren't shown under a line): marked in the page's text
+function markPassages(pageId, comments) {
+  const roots = [...document.querySelectorAll('[data-cq]')].filter((r) => r.dataset.cq === pageId);
+  for (const root of roots) {
+    for (const m of root.querySelectorAll('mark.cmark.page')) m.replaceWith(...m.childNodes);
+    for (const f of root.querySelectorAll('.cflag.page')) f.remove();
+    root.normalize();
+  }
+  for (const c of comments) {
+    if (c.status !== 'open' || !c.target || !c.target.quote) continue;
+    const start = c.target.quote.slice(0, 24).toLowerCase();
+    let found = false;
+    for (const root of roots) {
+      // the smallest block that holds the words
+      const blocks = [...root.querySelectorAll(BLOCKS)].filter((b) => !b.closest(NOT_WORDS) && b.textContent.replace(/\s+/g, ' ').toLowerCase().includes(start));
+      for (const b of blocks.filter((x) => !blocks.some((o) => o !== x && x.contains(o)))) if ((found = markPassage(b, c, 'page'))) break;
+      if (found || (found = markPassage(root, c, 'page'))) break;
+    }
+    if (!found) document.getElementById(`c-${c.id}`)?.querySelector('.qquote.link')?.after(h('div', { class: 'cabout' }, 'These words are no longer on the page.'));
+  }
+}
+// A comment's quoted words brought into view and lit
+function showPassage(c) {
+  const marks = [...document.querySelectorAll(`mark.cmark[data-c="${CSS.escape(c.id)}"]`)];
+  if (!marks.length) return toast('Those words aren’t on the page any more');
+  for (let d = marks[0].closest('details'); d; d = d.parentElement.closest('details')) d.open = true;
+  marks[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
+  for (const m of marks) { m.classList.remove('flash'); void m.offsetWidth; m.classList.add('flash'); }
+}
+
+// "Comment on this" beside words the reader selects in a page's text. A passage stays inside the block it starts
+// in (a paragraph, a bullet, a table cell; on a day, one line's text), and is at most 300 characters.
+function selectedPassage() {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || !sel.rangeCount || drawer.open) return null;
+  const range = sel.getRangeAt(0);
+  const el = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+  const root = el && el.closest('[data-cq]');
+  if (!root || el.closest(NOT_WORDS)) return null;
+  const line = el.closest('li[data-ev]');
+  const block = line ? el.closest('.txt') : el.closest(BLOCKS);
+  if (!block || !root.contains(block)) return null;
+  const { flat, at } = flatWords(block);
+  let quote = '';
+  at.forEach(([n, i], k) => { if (range.comparePoint(n, i) === 0 && range.comparePoint(n, i + 1) === 0) quote += flat[k]; });
+  quote = quote.trim().slice(0, 300).trim();
+  if (quote.length < 3) return null;
+  const r = range.getBoundingClientRect(), b = block.getBoundingClientRect();
+  return { pageId: root.dataset.cq, block, line, quote, x: Math.max(r.left, b.left), y: Math.min(r.bottom, b.bottom) };
+}
+const selc = h('button', { id: 'selc', type: 'button', hidden: true }, 'Comment on this');
+selc.addEventListener('pointerdown', (e) => e.preventDefault());   // pressing it doesn't drop the selection
+selc.addEventListener('click', () => { const p = selc.passage; hideSelc(); if (p) { window.getSelection().removeAllRanges(); commentOnPassage(p); } });
+function hideSelc() { selc.hidden = true; selc.passage = null; }
+let selTimer = null;
+function onSelection() {
+  clearTimeout(selTimer);
+  selTimer = setTimeout(() => {
+    const p = selectedPassage();
+    if (!p) { if (document.activeElement !== selc) hideSelc(); return; }
+    selc.passage = p; selc.hidden = false;
+    // under the selection's last line (lower where a finger's selection handles hang), kept on the screen
+    const w = selc.offsetWidth, room = document.documentElement.clientWidth;
+    selc.style.left = `${Math.max(8, Math.min(p.x + scrollX, scrollX + room - w - 8))}px`;
+    selc.style.top = `${p.y + scrollY + (matchMedia('(hover: none)').matches ? 30 : 6)}px`;
+  }, 200);
+}
+function commentOnPassage(p) {
+  const card = document.getElementById('comments');
+  const reload = (saved) => { if (saved && card && card.reload) card.reload(); };
+  if (p.line) {
+    // words in a day's line: the comment goes under the line, like one on the whole line
+    return inlineComment({ pageId: p.pageId, target: { line: { text: p.line.dataset.line, origin: p.line.dataset.origin || undefined }, quote: p.quote }, what: 'these words in the line', quote: p.quote,
+      into: p.line.querySelector(':scope > .lcomments'), done: reload });
+  }
+  // elsewhere: a form right under the paragraph, bullet or table the words are in
+  const into = h('div', { class: 'lcomments passage' });
+  if (p.block.matches('td, th')) p.block.closest('table').after(into); else if (p.block.matches('li, dd')) p.block.append(into); else p.block.after(into);
+  inlineComment({ pageId: p.pageId, target: { quote: p.quote }, what: 'these words', quote: p.quote, into, done: (saved) => { into.remove(); reload(saved); } });
 }
 async function refreshCommentCount() {
   try {
@@ -1650,7 +1969,7 @@ async function viewComments(params) {
   const draw = () => {
     const shown = comments.filter((c) => filter === 'all' || c.status === filter);
     replace(chips, chip('open', 'open'), chip('resolved', 'resolved'), chip('all', 'all'));
-    replace(list, shown.length ? shown.map((c) => commentRow(c, changed, true)) : h('div', { class: 'empty' }, filter === 'open' ? 'No open comments.' : 'Nothing here.'));
+    replace(list, shown.length ? shown.map((c) => commentRow(c, changed, { showPage: true, about: 'full' })) : h('div', { class: 'empty' }, filter === 'open' ? 'No open comments.' : 'Nothing here.'));
   };
   draw();
   setView(
@@ -2116,6 +2435,7 @@ async function router() {
   const seg = pathPart.split('/').filter(Boolean);
   state.keys = null; state.pageId = null;
   state.seq++;
+  hideSelc();
   // Back and forward return to where the reader was on that page; a link starts at the top.
   clearTimeout(scrollTimer);
   state.restoreY = (history.state && history.state.y) || 0;
@@ -2176,7 +2496,10 @@ async function init() {
   $('#searchForm').addEventListener('submit', (e) => { e.preventDefault(); location.hash = `#/search?q=${encodeURIComponent($('#q').value.trim())}`; });
   window.addEventListener('hashchange', () => { drawer.close(); router(); });
   $('#drawer-backdrop').addEventListener('click', () => drawer.close());
+  document.body.append(selc);
+  document.addEventListener('selectionchange', onSelection);
   document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !selc.hidden) hideSelc();
     if (e.key === 'Escape' && drawer.open) { drawer.close(); return; }
     if (e.altKey || e.ctrlKey || e.metaKey || (e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable]'))) return;
     if (drawer.open) return;
