@@ -11,6 +11,7 @@ const crypto = require('crypto');
 const config = require('../scripts/lib/config');
 const store = require('../scripts/lib/store');
 const { DATA } = require('../scripts/lib/paths');
+const { lineOf } = require('../scripts/lib/comments');
 
 // Short content hash, used to tell whether a page changed since a user last read it.
 const hashOf = (s) => crypto.createHash('sha1').update(s).digest('hex').slice(0, 16);
@@ -530,15 +531,9 @@ function diffLines(a, b) {
   return out;
 }
 
-// Page id for an archive path, e.g. "timeline/daily/2019-06-09.md" -> "d/2019-06-09".
-function pathToId(rel) {
-  let m;
-  if ((m = rel.match(/^timeline\/daily\/(\d{4}-\d{2}-\d{2})\.md$/))) return `d/${m[1]}`;
-  if ((m = rel.match(/^timeline\/monthly\/(\d{4}-\d{2})\.md$/))) return `m/${m[1]}`;
-  if ((m = rel.match(/^timeline\/yearly\/(\d{4})\.md$/))) return `y/${m[1]}`;
-  if ((m = rel.match(/^people\/([a-z0-9-]+)\.md$/))) return `p/${m[1]}`;
-  return `doc/${rel}`;
-}
+// Page id for an archive path, e.g. "timeline/daily/2019-06-09.md" -> "d/2019-06-09" (the kit's scripts name
+// pages the same way).
+const { pageId: pathToId } = require('../scripts/lib/questions');
 
 function allPages(S) {
   const out = [];
@@ -670,7 +665,8 @@ function monthData(S, ym, reads) {
 // line given a summary). An event is generated when its first row isn't a line of the file; the store's index of
 // the day's lines names the plugin it came from.
 // -> { file: whether the day has a file, events: [the day's events, a generated one with `generated` and, when
-//      known, `origin`], generated: the lines of the day's text (counting from 0) that are generated }
+//      known, `origin`; each with `line`, its first row as a comment on it holds it (scripts/lib/comments.js)],
+//      generated: the lines of the day's text (counting from 0) that are generated }
 function origins(S, day) {
   const text = readIf(path.join(S.root, 'timeline', 'daily', `${day.date}.md`));
   const written = text === null ? null : new Set(text.split(/\r?\n/));
@@ -684,9 +680,10 @@ function origins(S, day) {
   const generated = [];
   const events = day.events.map((e, i) => {
     const { n, rows } = day.at[i];
-    if (written && written.has(lines[rows[0]].replace(/\r$/, ''))) return e;
+    const line = lineOf(lines[rows[0]]);
+    if (written && written.has(lines[rows[0]].replace(/\r$/, ''))) return { ...e, line };
     generated.push(...rows);
-    return { ...e, generated: true, ...(from.has(n) ? { origin: from.get(n) } : {}) };
+    return { ...e, line, generated: true, ...(from.has(n) ? { origin: from.get(n) } : {}) };
   });
   return { file: written !== null, events, generated };
 }
@@ -954,6 +951,8 @@ function createStore(root, { log = () => {} } = {}) {
     year: (y, reads) => yearData(S, y, reads),
     month: (m, reads) => monthData(S, m, reads),
     day: (d, reads) => dayData(S, d, reads),
+    // a day's events alone ({ line, label, origin, source, … }), for placing comments on them
+    events: (d) => { const day = S.days.get(d); return day ? origins(S, day).events : null; },
     hasDay: (d) => S.days.has(d),
     people: (reads) => peopleList(S, reads),
     person: (slug, o) => personData(S, slug, o),
