@@ -47,7 +47,7 @@ const { dumpRecords, withPluginFlags } = P;
 // only the plugins it prints; the days are made from every plugin's lines
 withPluginFlags((p) => p.dump || process.argv.includes('--days') || process.argv.includes('--days-only'));
 const { loadStore: loadLinks, annotate } = require('./lib/links');
-const { DATA } = require('./lib/paths');
+const { DATA, MAIN } = require('./lib/paths');
 const { localStamp, localMidnight } = require('./lib/local-time');
 
 const args = process.argv.slice(2);
@@ -91,7 +91,8 @@ const notes = (() => {
   const C = require('./lib/comments');
   const every = args.includes('--comments=all');
   const days = new Map(), summaries = new Map();   // day -> comments; a summary's path -> comments (oldest first)
-  for (const c of C.list(DATA).reverse()) {
+  // the main checkout's comments, also from a worktree: the viewer writes the owner's there
+  for (const c of C.list(MAIN).reverse()) {
     if (!every && c.status !== 'open') continue;
     const day = (c.page.match(/^d\/(\d{4}-\d{2}-\d{2})$/) || [])[1];
     if (day && day.startsWith(period)) (days.get(day) || days.set(day, []).get(day)).push(c);

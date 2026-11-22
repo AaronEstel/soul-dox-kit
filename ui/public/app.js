@@ -1070,7 +1070,11 @@ const drawer = {
   show(...parts) {
     this.el = this.el || $('#drawer');
     replace(this.el, parts);
-    if (!this.open) this.from = document.activeElement;
+    if (!this.open) {
+      this.from = document.activeElement;
+      // the drawer gets a history entry of its own, so the browser's Back closes it instead of leaving the page
+      if (!(history.state && history.state.drawer)) { try { history.pushState({ ...(history.state || {}), drawer: true }, ''); } catch { /* no history */ } }
+    }
     this.el.hidden = false; $('#drawer-backdrop').hidden = false; this.open = true;
     document.body.style.overflow = 'hidden';
     if (!this.el.contains(document.activeElement)) this.el.querySelector('.dhead button')?.focus({ preventScroll: true });
@@ -1080,8 +1084,12 @@ const drawer = {
     this.el.hidden = true; $('#drawer-backdrop').hidden = true; this.open = false; document.body.style.overflow = '';
     if (this.from && this.from.isConnected) this.from.focus({ preventScroll: true });
     this.from = null;
+    // closed by its button, Escape or the backdrop: step back over its history entry (not after following a link
+    // out of it, when the entry in front is the new page's)
+    if (history.state && history.state.drawer) { try { history.back(); } catch { /* no history */ } }
   },
 };
+window.addEventListener('popstate', () => { if (drawer.open) drawer.close(); });
 function words(s) { return new Set((s || '').toLowerCase().match(/[a-z0-9']{4,}/g) || []); }
 
 // x (from a day page): { pageId, comments: the ones on this line's records, focus: one of them to open on,

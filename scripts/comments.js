@@ -13,10 +13,10 @@
 // --from and --to keep the comments on dated pages (days, months, years) in that range. --list defaults to open.
 // --by names who resolved it in the Reply line (default: claude).
 //
-// The file read and written is the one in the archive this is run from, the same one a viewer started there
-// writes: in a worktree of the data repo that is the worktree's copy.
+// The file read and written is the main checkout's meta/comments.md, also when this is run from a worktree of the
+// data repo (as ask.js does for questions): that is where the viewer puts what the owner writes.
 'use strict';
-const { DATA } = require('./lib/paths');
+const { MAIN: DATA } = require('./lib/paths');
 const C = require('./lib/comments');
 const { pageRef } = require('./lib/questions');
 

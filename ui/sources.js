@@ -26,10 +26,15 @@ function localDate(d) { return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${p
 function utcDate(d) { return d.toISOString().slice(0, 10); }
 function localTime(d) { return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`; }
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-// Time label for a record on the requested day; records matched through their UTC date show their local day too.
-function tl(d, date) { return localDate(d) === date ? localTime(d) : `${MON[d.getMonth()]} ${d.getDate()} ${localTime(d)}`; }
-// A record counts as "that day" if either its local-time or UTC date matches: the parsers used both conventions.
-function onDate(d, date) { return d instanceof Date && !isNaN(d) && (localDate(d) === date || utcDate(d) === date); }
+// A moment on the owner's clock where they were then (lib/local-time.js), which is how days are filed and what the
+// day lines' times show: not this computer's zone, which may be three hours from where a message was sent.
+const { localStamp } = require('../scripts/lib/local-time');
+const own = (d) => localStamp(d.getTime());
+// Time label for a record on the requested day; records matched through their UTC date show their own day too.
+function tl(d, date) { const s = own(d); return s.day === date ? s.time : `${MON[+s.day.slice(5, 7) - 1]} ${+s.day.slice(8, 10)} ${s.time}`; }
+// A record counts as "that day" if its day on the owner's clock matches, or its UTC date: lines written before
+// days were filed by local time may still sit on their UTC day.
+function onDate(d, date) { return d instanceof Date && !isNaN(d) && (own(d).day === date || utcDate(d) === date); }
 function fromEpoch(n) { return new Date(n > 1e14 ? n / 1000 : n > 1e11 ? n : n * 1000); } // µs, ms or s
 
 // Date in any of the shapes the exports use; null if not a date.
@@ -763,7 +768,7 @@ class MboxIndex {
       const h = {};
       for (const line of cur.headers) { const i = line.indexOf(':'); if (i > 0) { const k = line.slice(0, i).toLowerCase(); if (!h[k]) h[k] = line.slice(i + 1).trim(); } }
       const d = anyDate(h.date) || (cur.sep ? new Date(cur.sep) : null);
-      if (d && !isNaN(d)) items.push({ o: cur.o, l: end - cur.o, d: localDate(d), t: localTime(d), s: decodeMime(h.subject || '(no subject)').slice(0, 160), f: fromName(h.from || '').slice(0, 80), to: fromName(h.to || '').slice(0, 80), lb: (h['x-gmail-labels'] || '').slice(0, 80) });
+      if (d && !isNaN(d)) items.push({ o: cur.o, l: end - cur.o, d: own(d).day, t: own(d).time, s: decodeMime(h.subject || '(no subject)').slice(0, 160), f: fromName(h.from || '').slice(0, 80), to: fromName(h.to || '').slice(0, 80), lb: (h['x-gmail-labels'] || '').slice(0, 80) });
       cur = null;
     };
     // Work on Buffers, not strings: V8 keeps a sliced string's parent alive, so slicing lines out of
