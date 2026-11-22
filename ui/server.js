@@ -17,6 +17,7 @@ const { execFileSync } = require('child_process');
 require('../scripts/lib/plugins').withPluginFlags();   // plugins that read SQLite need node's flag for it
 const { createStore, diffLines, pathToId, isData } = require('./index');
 const questions = require('../scripts/lib/questions');
+const comments = require('../scripts/lib/comments');
 const upkeep = require('../scripts/lib/upkeep');
 const state = require('./state');
 const { createSources } = require('./sources');
@@ -209,13 +210,21 @@ async function api(req, res, url) {
       return send(res, 200, out);
     }
     if (p === '/api/comments') {
-      const { page: id, text } = await readJson(req);
+      // target (optional): what on the page the comment is about. { line: { text, origin } } a day's line;
+      // { line, record: { plugin, id, time, text } } a raw record behind that line; { quote } the words
+      // selected, with { line } when they are part of a day's line. Without it, the whole page, as ever.
+      const { page: id, text, target: asked } = await readJson(req);
       const page = typeof id === 'string' ? store.page(id) : null;
       if (!page) throw httpError(404, 'No such page');
       if (typeof text !== 'string' || !text.trim()) throw httpError(400, 'Empty comment');
       if (text.length > 20000) throw httpError(413, 'Comment too long');
-      state.logActivity(RAW, user, { kind: 'comment', page: id, text: text.trim().slice(0, 300) });
-      return send(res, 200, { ok: true, comment: state.addComment(ROOT, { user, pageInfo: page, text }) });
+      let target;
+      try { target = comments.cleanTarget(asked); } catch (e) { throw httpError(400, e.message); }
+      if (target && target.line && page.kind !== 'day') throw httpError(400, 'Only a day has lines');
+      if (target && target.record && !target.line) throw httpError(400, 'A record is commented on from the line it sits behind');
+      const on = comments.kindOf(target);
+      state.logActivity(RAW, user, { kind: 'comment', page: id, text: text.trim().slice(0, 300), ...(on === 'page' ? {} : { on }) });
+      return send(res, 200, { ok: true, comment: state.addComment(ROOT, { user, pageInfo: page, text, target }) });
     }
     if (p === '/api/questions/answer') {
       const { id, answer } = await readJson(req);
@@ -245,8 +254,11 @@ async function api(req, res, url) {
       return send(res, 200, upkeepPage());
     }
     if (p === '/api/comments/status') {
+      // status as it is, with a reply: a reader's reply alone
       const { id, status, reply } = await readJson(req);
-      const c = state.setCommentStatus(ROOT, String(id), String(status), reply ? `${reply} (${user})` : null);
+      if (!['open', 'resolved'].includes(status)) throw httpError(400, 'A comment is open or resolved');
+      if (reply != null && (typeof reply !== 'string' || reply.length > 5000)) throw httpError(400, 'A reply is up to 5,000 characters of text');
+      const c = state.setCommentStatus(ROOT, String(id), String(status), reply && reply.trim() ? `${reply.trim()} (${user})` : null);
       if (!c) throw httpError(404, 'No such comment');
       return send(res, 200, { ok: true, comment: c });
     }
@@ -302,7 +314,11 @@ async function api(req, res, url) {
   if (p === '/api/source') {
     const date = q.get('date') || '';
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw httpError(400, 'Bad date');
-    return send(res, 200, sources.lookup({ src: q.get('src') || '', date, label: q.get('label') || '', id: q.get('id') || null }));
+    const found = sources.lookup({ src: q.get('src') || '', date, label: q.get('label') || '', id: q.get('id') || null });
+    // c: the ids of comments on records behind this line; each comes back with the record it is about now
+    const ids = (q.get('c') || '').split(',').filter(Boolean).slice(0, 200);
+    if (ids.length && Array.isArray(found.records)) found.comments = recordComments(ids, found.records);
+    return send(res, 200, found);
   }
   if (p === '/api/source/mail') {
     const m = sources.mail({ src: q.get('src') || '', offset: Number(q.get('offset')), length: Number(q.get('length')) });
@@ -310,7 +326,10 @@ async function api(req, res, url) {
     return send(res, 200, m);
   }
   if (p === '/api/source/status') return send(res, 200, { raw: RAW, exists: fs.existsSync(RAW), mbox: sources.status() });
-  if (p === '/api/comments') return send(res, 200, { comments: state.listComments(ROOT, { page: q.get('page') || null }), file: state.COMMENTS_REL });
+  if (p === '/api/comments') {
+    const page = q.get('page') || null;
+    return send(res, 200, { comments: placed(state.listComments(ROOT, { page }), page), file: state.COMMENTS_REL });
+  }
   if (p === '/api/upkeep') return send(res, 200, upkeepPage());
   if (p === '/api/questions') {
     const page = q.get('page') || null;
@@ -563,6 +582,36 @@ function orbitData() {
   try { st = fs.statSync(file); } catch { return { missing: true, command: 'node scripts/orbit.js' }; }
   if (st.mtimeMs !== orbitCache.mtime) orbitCache = { mtime: st.mtimeMs, data: JSON.parse(fs.readFileSync(file, 'utf8')) };
   return orbitCache.data;
+}
+
+// A day page's comments, each one about a line (or a record behind one) with where that line is now: `where` is
+// { event: its place among the day's events, line: how it reads now, how: 'text' | 'label' | 'start' }, or
+// { gone: true } when no line of the day is that one any more (the comment then shows with the page's own).
+function placed(list, page) {
+  const day = /^d\/(\d{4}-\d{2}-\d{2})$/.exec(page || '');
+  if (!day || !list.some((c) => c.target && c.target.line)) return list;
+  const events = store.events(day[1]) || [];   // (none: the day itself is gone)
+  const lines = events.map((e) => ({ text: e.line, origin: e.origin || null }));
+  return list.map((c) => {
+    if (!c.target || !c.target.line) return c;
+    const hit = comments.resolveLine(c.target.line, lines);
+    return { ...c, where: hit ? { event: hit.index, line: events[hit.index].line, how: hit.how } : { gone: true } };
+  });
+}
+
+// Which of a drawer's records each of these comments is about: [{ id, record: its place among them or null (not
+// in the current exports), how: 'id' | 'content' | null }]
+function recordComments(ids, records) {
+  const all = new Map(state.listComments(ROOT).map((c) => [c.id, c]));
+  const cands = records.map((rec) => (rec.ref ? { plugin: rec.ref.plugin || null, id: rec.ref.id, time: rec.ref.time, text: rec.ref.text ?? rec.text } : { plugin: null, time: undefined, text: '' }));
+  const out = [];
+  for (const id of ids) {
+    const c = all.get(id);
+    if (!c || !c.target || !c.target.record) continue;
+    const hit = comments.resolveRecord(c.target.record, cands, (plugin) => sources.identity(plugin) === 'content');
+    out.push({ id, record: hit && records[hit.index].ref ? hit.index : null, how: hit ? hit.how : null });
+  }
+  return out;
 }
 
 // A question with the viewer's id and title for the page it's about.

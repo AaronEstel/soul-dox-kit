@@ -13,6 +13,7 @@ const { twitterNames } = require('../scripts/lib/twitter-names');
 const { loadTwitterContext, idTime, stripMentions } = require('../scripts/lib/twitter-context');
 const { findPlugins, context: pluginContext, readRecords, recordText } = require('../scripts/lib/plugins');
 const { loadClaudeCode } = require('../scripts/lib/claude-code');
+const { recordWords } = require('../scripts/lib/comments');
 
 const MAX_RECORDS = 500;
 const CACHE_MAX = 14;         // parsed big files kept in memory
@@ -270,13 +271,18 @@ adapters.push({
       const meta = {};
       for (const a of r.attachments || []) meta[a.type || 'attachment'] = path.basename(a.path || a.url || '');
       if (r.ref.locator) meta.at = r.ref.locator;
+      const text = r.text != null || (r.attachments || []).length ? recordText(r) : l ?`${l.label}${l.text ? `: ${l.text}` : ''}` : r.kind;
+      // ref: what a comment on this record keeps to find it again (scripts/lib/comments.js): its words are its
+      // own text, not the markers shown before it for attachments (a caption added later changes those)
+      const words = recordWords(r, text).slice(0, 400);
       return {
         time: Number.isFinite(r.time) ? tl(new Date(r.time), date) : undefined,
         who: r.author || undefined,
-        text: r.text != null || (r.attachments || []).length ? recordText(r) : l ?`${l.label}${l.text ? `: ${l.text}` : ''}` : r.kind,
+        text,
         section: threads.size > 1 ? r.thread : undefined,
         link: (r.links || [])[0],
         meta,
+        ref: { plugin: p.id, id: String(r.id), time: Number.isFinite(r.time) ? r.time : r.day, ...(text.startsWith(words) ? {} : { text: words }) },
       };
     });
     const title = threads.size === 1 ? [...threads][0] : narrowed.length ? want : p.name || p.id;
@@ -855,7 +861,11 @@ function createSources(rawDir, { dataDir, log = () => {}, aliases = () => ({}) }
       try {
         const r = a.run(info, { date, label, id: id || info.id }, ctx);
         const total = r.records.length;
-        return { ...base, kind: r.kind || a.name, title: r.title || path.basename(info.rel), note: r.note || null, building: r.building || false, progress: r.progress || 0, whole: r.whole || false, total, truncated: total > MAX_RECORDS, records: r.records.slice(0, MAX_RECORDS) };
+        // A record one of the readers here made has no plugin or id to be known by: a comment on it keeps the
+        // reader's name, the time shown and how the text starts. (None inside a conversation that was clicked
+        // open: reopening the line wouldn't show those records.)
+        const records = r.records.slice(0, MAX_RECORDS).map((rec) => (rec.ref || id ? rec : { ...rec, ref: { kind: r.kind || a.name, time: rec.time || null } }));
+        return { ...base, kind: r.kind || a.name, title: r.title || path.basename(info.rel), note: r.note || null, building: r.building || false, progress: r.progress || 0, whole: r.whole || false, total, truncated: total > MAX_RECORDS, records };
       } catch (e) {
         log(`source adapter ${a.name} failed for ${info.rel}: ${e.message}`);
         return { ...base, kind: a.name, note: `Could not read this file: ${e.message}`, records: [] };
@@ -870,6 +880,10 @@ function createSources(rawDir, { dataDir, log = () => {}, aliases = () => ({}) }
       return idx.read(offset, length);
     },
     status() { return [...mboxes.values()].map((m) => ({ file: m.abs, status: m.status, progress: m.progress, messages: m.count })); },
+    // 'content' for a plugin whose record ids are positions in its export (docs/plugins.md), else 'id'
+    identity(pluginId) {
+      try { const p = (loaded.plugins || findPlugins()).get(pluginId); return p && p.identity === 'content' ? 'content' : 'id'; } catch { return 'content'; }
+    },
   };
 }
 
