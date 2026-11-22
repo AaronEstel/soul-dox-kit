@@ -2,23 +2,15 @@
 //  * Reading state per user: ui/data/reads-<user>.json (gitignored). Which pages each user has
 //    opened and the content hash at that time, so changed pages can be flagged.
 //  * Comments: <root>/meta/comments.md, plain markdown in the archive so agents can read and
-//    resolve them. One "## " heading per comment; see COMMENTS_HEADER for the format.
+//    resolve them. One "## " heading per comment; scripts/lib/comments.js has the format.
 'use strict';
 const fs = require('fs');
 const path = require('path');
 const { pathToId } = require('./index');
+const comments = require('../scripts/lib/comments');
 
 const DATA = path.join(__dirname, 'data');
-const COMMENTS_REL = 'meta/comments.md';
-const COMMENTS_HEADER = `# Reader comments
-
-Corrections and context left from the web viewer (\`ui/\`). One entry per comment: the heading
-gives the time, the reader, and the page it was left on; \`Status:\` is \`open\` or \`resolved\`.
-
-Agents: before working on a page, check here for open comments about it. After applying one,
-change its \`Status: open\` to \`Status: resolved\` and add a line starting with \`Reply:\` saying
-what changed (and where). Readers can also resolve or reopen comments from the viewer.
-`;
+const { COMMENTS_REL } = comments;
 
 const safeUser = (u) => String(u).toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'user';
 function writeAtomic(file, text) {
@@ -76,81 +68,18 @@ function markAllRead(user, pages) {
 }
 
 // ---- comments -----------------------------------------------------------------------------
-const HEAD_RE = /^## (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) — (.+?) on \[([^\]]*)\]\(([^)]+)\)\s*$/;
+// The file, its syntax and how a comment's line or record is found again live in scripts/lib/comments.js, which
+// the kit's scripts read too (source-dump.js prints comments beside what they are about; comments.js resolves).
+const listComments = (root, opts) => comments.list(root, opts);
 
-function commentsFile(root) { return path.join(root, COMMENTS_REL); }
-function commentId(at, user) { return `${at.replace(/\D/g, '')}-${safeUser(user)}`; }
-
-function parseComments(text) {
-  const out = [];
-  let cur = null;
-  for (const line of text.split('\n')) {
-    const m = line.match(HEAD_RE);
-    if (m) {
-      if (cur) out.push(finish(cur));
-      cur = { at: m[1], user: m[2], title: m[3], path: m[4], page: pathToId(m[4]), status: 'open', lines: [], replies: [] };
-      continue;
-    }
-    if (!cur) continue;
-    const st = line.match(/^Status:\s*(\w+)/);
-    if (st) { cur.status = st[1].toLowerCase(); continue; }
-    const rp = line.match(/^Reply:\s*(.*)$/);
-    if (rp) { cur.replies.push(rp[1].trim()); continue; }
-    cur.lines.push(line);
-  }
-  if (cur) out.push(finish(cur));
-  return out;
-  function finish(c) { return { id: commentId(c.at, c.user), at: c.at, user: c.user, title: c.title, path: c.path, page: c.page, status: c.status, text: c.lines.join('\n').trim(), replies: c.replies }; }
-}
-
-function listComments(root, { page = null } = {}) {
-  let text = '';
-  try { text = fs.readFileSync(commentsFile(root), 'utf8'); } catch {}
-  const all = parseComments(text).reverse(); // newest first
-  return page ? all.filter((c) => c.page === page) : all;
-}
-
-function stamp() {
-  const d = new Date();
-  const p = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
-}
-
-function addComment(root, { user, pageInfo: page, text }) {
-  const file = commentsFile(root);
-  let existing = '';
-  try { existing = fs.readFileSync(file, 'utf8'); } catch {}
-  const at = stamp();
-  const title = String(page.title).replace(/[\[\]]/g, '');
-  const body = String(text).trim().replace(/^(##? |Status:|Reply:)/gm, '\\$1'); // keep bodies from impersonating structure
-  const entry = `## ${at} — ${user} on [${title}](${page.path})\nStatus: open\n\n${body}\n`;
-  const head = existing.trim() ? existing.replace(/\s*$/, '\n\n') : COMMENTS_HEADER + '\n';
-  writeAtomic(file, head + entry);
-  return { id: commentId(at, user), at, user, title, path: page.path, page: page.id, status: 'open', text: body, replies: [] };
+// pageInfo: the viewer's page ({ id, title, path }); target: comments.cleanTarget()'s result, or nothing for a
+// comment about the whole page
+function addComment(root, { user, pageInfo: page, text, target = null }) {
+  return comments.add(root, { user, page, text, target });
 }
 
 // Rewrites one comment's Status line in place; optionally appends a Reply line.
-function setCommentStatus(root, id, status, reply) {
-  if (!['open', 'resolved'].includes(status)) throw new Error('Bad status');
-  const file = commentsFile(root);
-  let text;
-  try { text = fs.readFileSync(file, 'utf8'); } catch { return null; }
-  const lines = text.split('\n');
-  let i = lines.findIndex((l) => { const m = l.match(HEAD_RE); return m && commentId(m[1], m[2]) === id; });
-  if (i < 0) return null;
-  let end = lines.length;
-  for (let j = i + 1; j < lines.length; j++) if (HEAD_RE.test(lines[j])) { end = j; break; }
-  let statusLine = -1;
-  for (let j = i + 1; j < end; j++) if (/^Status:/.test(lines[j])) { statusLine = j; break; }
-  if (statusLine >= 0) lines[statusLine] = `Status: ${status}`; else lines.splice(i + 1, 0, `Status: ${status}`), end++;
-  if (reply) {
-    let last = end - 1;
-    while (last > i && !lines[last].trim()) last--;
-    lines.splice(last + 1, 0, `Reply: ${String(reply).trim().replace(/\n+/g, ' ')}`);
-  }
-  writeAtomic(file, lines.join('\n'));
-  return listComments(root).find((c) => c.id === id) || null;
-}
+const setCommentStatus = (root, id, status, reply) => comments.setStatus(root, id, status, reply);
 
 // ---- activity log -----------------------------------------------------------------------
 // What's done in the viewer is itself part of the record (an evening spent rereading a year, a correction, a

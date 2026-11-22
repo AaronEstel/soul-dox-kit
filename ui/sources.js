@@ -13,6 +13,7 @@ const { twitterNames } = require('../scripts/lib/twitter-names');
 const { loadTwitterContext, idTime, stripMentions } = require('../scripts/lib/twitter-context');
 const { findPlugins, context: pluginContext, readRecords, recordText } = require('../scripts/lib/plugins');
 const { loadClaudeCode } = require('../scripts/lib/claude-code');
+const { recordWords } = require('../scripts/lib/comments');
 
 const MAX_RECORDS = 500;
 const CACHE_MAX = 14;         // parsed big files kept in memory
@@ -25,10 +26,15 @@ function localDate(d) { return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${p
 function utcDate(d) { return d.toISOString().slice(0, 10); }
 function localTime(d) { return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`; }
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-// Time label for a record on the requested day; records matched through their UTC date show their local day too.
-function tl(d, date) { return localDate(d) === date ? localTime(d) : `${MON[d.getMonth()]} ${d.getDate()} ${localTime(d)}`; }
-// A record counts as "that day" if either its local-time or UTC date matches: the parsers used both conventions.
-function onDate(d, date) { return d instanceof Date && !isNaN(d) && (localDate(d) === date || utcDate(d) === date); }
+// A moment on the owner's clock where they were then (lib/local-time.js), which is how days are filed and what the
+// day lines' times show: not this computer's zone, which may be three hours from where a message was sent.
+const { localStamp } = require('../scripts/lib/local-time');
+const own = (d) => localStamp(d.getTime());
+// Time label for a record on the requested day; records matched through their UTC date show their own day too.
+function tl(d, date) { const s = own(d); return s.day === date ? s.time : `${MON[+s.day.slice(5, 7) - 1]} ${+s.day.slice(8, 10)} ${s.time}`; }
+// A record counts as "that day" if its day on the owner's clock matches, or its UTC date: lines written before
+// days were filed by local time may still sit on their UTC day.
+function onDate(d, date) { return d instanceof Date && !isNaN(d) && (own(d).day === date || utcDate(d) === date); }
 function fromEpoch(n) { return new Date(n > 1e14 ? n / 1000 : n > 1e11 ? n : n * 1000); } // µs, ms or s
 
 // Date in any of the shapes the exports use; null if not a date.
@@ -270,13 +276,18 @@ adapters.push({
       const meta = {};
       for (const a of r.attachments || []) meta[a.type || 'attachment'] = path.basename(a.path || a.url || '');
       if (r.ref.locator) meta.at = r.ref.locator;
+      const text = r.text != null || (r.attachments || []).length ? recordText(r) : l ?`${l.label}${l.text ? `: ${l.text}` : ''}` : r.kind;
+      // ref: what a comment on this record keeps to find it again (scripts/lib/comments.js): its words are its
+      // own text, not the markers shown before it for attachments (a caption added later changes those)
+      const words = recordWords(r, text).slice(0, 400);
       return {
         time: Number.isFinite(r.time) ? tl(new Date(r.time), date) : undefined,
         who: r.author || undefined,
-        text: r.text != null || (r.attachments || []).length ? recordText(r) : l ?`${l.label}${l.text ? `: ${l.text}` : ''}` : r.kind,
+        text,
         section: threads.size > 1 ? r.thread : undefined,
         link: (r.links || [])[0],
         meta,
+        ref: { plugin: p.id, id: String(r.id), time: Number.isFinite(r.time) ? r.time : r.day, ...(text.startsWith(words) ? {} : { text: words }) },
       };
     });
     const title = threads.size === 1 ? [...threads][0] : narrowed.length ? want : p.name || p.id;
@@ -757,7 +768,7 @@ class MboxIndex {
       const h = {};
       for (const line of cur.headers) { const i = line.indexOf(':'); if (i > 0) { const k = line.slice(0, i).toLowerCase(); if (!h[k]) h[k] = line.slice(i + 1).trim(); } }
       const d = anyDate(h.date) || (cur.sep ? new Date(cur.sep) : null);
-      if (d && !isNaN(d)) items.push({ o: cur.o, l: end - cur.o, d: localDate(d), t: localTime(d), s: decodeMime(h.subject || '(no subject)').slice(0, 160), f: fromName(h.from || '').slice(0, 80), to: fromName(h.to || '').slice(0, 80), lb: (h['x-gmail-labels'] || '').slice(0, 80) });
+      if (d && !isNaN(d)) items.push({ o: cur.o, l: end - cur.o, d: own(d).day, t: own(d).time, s: decodeMime(h.subject || '(no subject)').slice(0, 160), f: fromName(h.from || '').slice(0, 80), to: fromName(h.to || '').slice(0, 80), lb: (h['x-gmail-labels'] || '').slice(0, 80) });
       cur = null;
     };
     // Work on Buffers, not strings: V8 keeps a sliced string's parent alive, so slicing lines out of
@@ -855,7 +866,11 @@ function createSources(rawDir, { dataDir, log = () => {}, aliases = () => ({}) }
       try {
         const r = a.run(info, { date, label, id: id || info.id }, ctx);
         const total = r.records.length;
-        return { ...base, kind: r.kind || a.name, title: r.title || path.basename(info.rel), note: r.note || null, building: r.building || false, progress: r.progress || 0, whole: r.whole || false, total, truncated: total > MAX_RECORDS, records: r.records.slice(0, MAX_RECORDS) };
+        // A record one of the readers here made has no plugin or id to be known by: a comment on it keeps the
+        // reader's name, the time shown and how the text starts. (None inside a conversation that was clicked
+        // open: reopening the line wouldn't show those records.)
+        const records = r.records.slice(0, MAX_RECORDS).map((rec) => (rec.ref || id ? rec : { ...rec, ref: { kind: r.kind || a.name, time: rec.time || null } }));
+        return { ...base, kind: r.kind || a.name, title: r.title || path.basename(info.rel), note: r.note || null, building: r.building || false, progress: r.progress || 0, whole: r.whole || false, total, truncated: total > MAX_RECORDS, records };
       } catch (e) {
         log(`source adapter ${a.name} failed for ${info.rel}: ${e.message}`);
         return { ...base, kind: a.name, note: `Could not read this file: ${e.message}`, records: [] };
@@ -870,6 +885,10 @@ function createSources(rawDir, { dataDir, log = () => {}, aliases = () => ({}) }
       return idx.read(offset, length);
     },
     status() { return [...mboxes.values()].map((m) => ({ file: m.abs, status: m.status, progress: m.progress, messages: m.count })); },
+    // 'content' for a plugin whose record ids are positions in its export (docs/plugins.md), else 'id'
+    identity(pluginId) {
+      try { const p = (loaded.plugins || findPlugins()).get(pluginId); return p && p.identity === 'content' ? 'content' : 'id'; } catch { return 'content'; }
+    },
   };
 }
 

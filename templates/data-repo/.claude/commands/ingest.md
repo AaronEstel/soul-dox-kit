@@ -28,6 +28,8 @@ If no arguments given, list months that have parsed-but-not-ingested content.
 
 Start with `node {{KIT}}/scripts/source-dump.js YYYY-MM --days > .claude/dump-YYYY-MM.txt`, which prints the month's days as they read (citations left off; don't read the files in `timeline/daily/` instead, they hold only what was written by hand) and then the full content of every source that has more than its day lines: posts, notes, comments, texts and every message thread, in local time. Read it to the end. `--only=<plugin ids>` narrows it to some sources; `node {{KIT}}/scripts/run-source.js` lists the ids.
 
+**{{OWNER}}'s comments** from the viewer are in the dump too, each on a line starting `> comment <id> (who, date)`: indented under the day line or the message it is about, at the top of a day when it is about the whole day, at the top of the file when it is about the month's summary. Apply each one as you go and mark it with `node {{KIT}}/scripts/comments.js --resolve <id> "what changed and where"`.
+
 **AI conversations** (Claude, ChatGPT, Grok) are in the dump whole, both sides, each under its title and the day it began. Read every one to the end, whatever its title: conversations often start as one thing and become something entirely different, and the personal turn may come late.
 
 Beyond the dump:

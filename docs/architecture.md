@@ -189,5 +189,14 @@ length) and then the sources, with conversations under a heading per day and the
 changes. `--flat` gives every message line its date and sender, for scripts that parse the output (the search
 index, `orbit.js`).
 
+The owner's comments reach the agent in the same reading. A comment left in the viewer is about a page, or about
+one line of a day, one raw record behind a line, or the words selected in a summary or dossier, and
+`meta/comments.md` says which in plain lines under the comment's heading (`Line:`, `Record:`, `Quote:`;
+`lib/comments.js`). `source-dump.js … --days` prints each open one beside what it is about: under its day line,
+under its message or post in the sources, otherwise at the top of its day, and for the period's summary at the
+top of the dump (never with `--flat`). A line is found again by its text, else its label; a record by its id
+while its time and text still match (ids that are positions move with a new export), else by plugin, time and
+text. `comments.js --resolve <id> "what changed"` marks one applied.
+
 `init-data-repo.js --update`, run from a data repo, writes the kit's current commands over the data repo's, so
 the archive's own rules belong in its `CLAUDE.md`.

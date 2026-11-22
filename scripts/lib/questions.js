@@ -130,6 +130,16 @@ function pageRef(ref) {
   return pageRef(`doc/${rel}`);
 }
 
+// The other way: the viewer's page id for a path in the archive ("timeline/daily/2019-06-09.md" -> "d/2019-06-09").
+function pageId(rel) {
+  let m;
+  if ((m = rel.match(/^timeline\/daily\/(\d{4}-\d{2}-\d{2})\.md$/))) return `d/${m[1]}`;
+  if ((m = rel.match(/^timeline\/monthly\/(\d{4}-\d{2})\.md$/))) return `m/${m[1]}`;
+  if ((m = rel.match(/^timeline\/yearly\/(\d{4})\.md$/))) return `y/${m[1]}`;
+  if ((m = rel.match(/^people\/([a-z0-9-]+)\.md$/))) return `p/${m[1]}`;
+  return `doc/${rel}`;
+}
+
 // Adds questions ({ text, page, photos?, photo?, quote?, options?, batch?, by? }); returns them with their ids.
 function add(root, items) {
   const qs = load(root);
@@ -169,4 +179,4 @@ const setStatus = (root, id, status, note, by) => {
   return update(root, id, (q) => { q.status = status; if (note) q.applied.push(`${oneLine(note)} (${by || 'claude'}, ${stamp().slice(0, 10)})`); });
 };
 
-module.exports = { QUESTIONS_REL, STATUSES, parse, serialize, load, add, answer, setStatus, pageRef };
+module.exports = { QUESTIONS_REL, STATUSES, parse, serialize, load, add, answer, setStatus, pageRef, pageId };

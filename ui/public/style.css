@@ -352,9 +352,9 @@ a.status:hover { text-decoration: none; color: var(--ink); }
 #drawer .rec .t.clamp { max-height: 7.5em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); cursor: pointer; }
 #drawer .rec.drill, #drawer .rec.mail { cursor: pointer; }
 #drawer .rec.drill:hover, #drawer .rec.mail:hover { background: var(--surface-2); }
-#drawer .rec .meta { font-size: 12px; color: var(--ink-2); margin-top: 4px; display: grid; grid-template-columns: max-content 1fr; gap: 1px 10px; }
-#drawer .rec .meta span:nth-child(odd) { color: var(--muted); }
-#drawer .rec .meta span { overflow-wrap: anywhere; }
+#drawer .rec details .meta { font-size: 12px; color: var(--ink-2); margin-top: 4px; display: grid; grid-template-columns: max-content 1fr; gap: 1px 10px; }
+#drawer .rec details .meta span:nth-child(odd) { color: var(--muted); }
+#drawer .rec details .meta span { overflow-wrap: anywhere; }
 #drawer details.plain > summary { font-size: 12px; margin-top: 3px; }
 #drawer .section { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 12px 0 2px; }
 #drawer .mailbody { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; background: var(--surface); border: 1px solid var(--grid); border-radius: 8px; padding: 10px; margin-top: 6px; }
@@ -389,6 +389,47 @@ button.status { cursor: pointer; text-decoration: underline dotted; text-underli
 .comment .acts button { min-height: 28px; padding: 2px 10px; font-size: 12.5px; }
 .cform { margin-top: 10px; display: grid; gap: 8px; }
 .cform .row { justify-content: flex-end; }
+.comment { scroll-margin-top: 120px; }
+.comment.flash { animation: cflash 1.6s ease-out 2; border-radius: 6px; }
+@keyframes cflash { 0%, 100% { background: transparent; } 40% { background: color-mix(in srgb, var(--s1) 22%, transparent); } }
+.comment .creply { display: flex; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
+.comment .creply input { flex: 1 1 200px; min-width: 0; min-height: 28px; padding: 2px 8px; font-size: 13px; }
+.comment .creply button { min-height: 28px; padding: 2px 10px; font-size: 12.5px; }
+/* what a comment is about (a line, a record, the words quoted), above its text */
+.cabout { font-size: 12.5px; color: var(--muted); margin-top: 3px; }
+.comment .qquote { max-width: 84ch; overflow-wrap: anywhere; }
+.comment .qquote + .cabout { margin-top: 0; }
+/* the "comment" button beside a day's line and a drawer's record: like "raw", and out of sight until the line is
+   pointed at or reached with the keyboard (always there where there is no hover) */
+.cbtn { margin-left: 4px; font-size: 11.5px; color: var(--muted); border: 1px solid var(--grid); border-radius: var(--pill); padding: 0 7px; background: none; min-height: 0; line-height: 1.6; vertical-align: 1px; cursor: pointer; opacity: 0; }
+.events li:hover > .cbtn, .events li:focus-within > .cbtn, #drawer .rec:hover .cbtn, #drawer .rec:focus-within .cbtn, .cbtn:focus-visible { opacity: 1; }
+.cbtn:hover { color: var(--ink); border-color: var(--axis); }
+@media (hover: none) { .cbtn { opacity: 1; } }
+#drawer .rec .h .cbtn { margin-left: auto; }
+/* how many open comments a line's records have, on its "raw" button */
+.rawbtn .cdot { display: inline-block; min-width: 15px; margin-left: 5px; padding: 0 4px; border-radius: var(--pill); background: var(--s1); color: #fff; font-size: 10.5px; font-weight: 700; line-height: 15px; text-align: center; vertical-align: 1px; }
+.events .rawbtn:has(.cdot) { border-color: var(--grid); color: var(--ink-2); }
+/* comments under the line, record or passage they are about */
+.lcomments { margin: 6px 0 4px; padding-left: 10px; border-left: 2px solid var(--s1); cursor: auto; }
+.lcomments:empty { display: none; }
+.events .lcomments li { padding: 0; border-top: none; }
+.lcomments .comment { padding: 6px 0; }
+.lcomments > .cabout + .comment { border-top: none; }
+.lcomments .comment .body { margin: 2px 0; }
+.lcomments .cform { margin-top: 4px; }
+.lcomments .cform textarea { min-height: 56px; }
+.lcomments details.plain > summary { font-size: 12.5px; }
+.lcomments.lost { border-left-color: var(--warn); margin-bottom: 12px; }
+.fam > summary .cnote { display: none; color: var(--muted); font-weight: 400; font-size: 12.5px; }
+.fam:not([open]) > summary .cnote { display: inline; }
+/* the words a comment quotes, marked in the text, and the flag after them that leads to the comment */
+mark.cmark { background: color-mix(in srgb, var(--s1) 16%, transparent); color: inherit; border-radius: 3px; padding: 1px 0; }
+mark.cmark.flash { animation: cmflash 1.6s ease-out 2; }
+@keyframes cmflash { 0%, 100% { background: color-mix(in srgb, var(--s1) 16%, transparent); } 40% { background: color-mix(in srgb, var(--s1) 48%, transparent); } }
+.cflag { display: inline-grid; place-items: center; width: 18px; height: 18px; min-height: 0; margin-left: 4px; padding: 0 0 5px; border: 0; border-radius: 50%; font-size: 12px; font-weight: 700; line-height: 1; color: #fff; background: var(--s1); vertical-align: 1px; cursor: pointer; }
+/* "Comment on this", beside words the reader has selected */
+#selc { position: absolute; z-index: 30; min-height: 30px; padding: 3px 12px; border: 0; border-radius: var(--pill); background: var(--ink); color: var(--page); font-size: 13px; font-weight: 600; box-shadow: var(--shadow-pop); white-space: nowrap; }
+#selc[hidden] { display: none; }
 .newgroup h3 { margin-top: 12px; }
 .newgroup .chips { margin-bottom: 8px; }
 .monthchips { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 6px; }
@@ -570,4 +611,4 @@ details.plain > summary { cursor: pointer; color: var(--ink-2); }
 @media (prefers-reduced-motion: reduce) { .upk-fold .caret { transition: none; } }
 /* a single document (a memory or life doc) is one column of prose, not the full width of the app */
 .prose { max-width: 860px; }
-@media print { #top, #tip, #toast, .steps, .skip, .cform, .rawbtn { display: none; } .card { border: none; box-shadow: none; } #view { max-width: none; } }
+@media print { #top, #tip, #toast, .steps, .skip, .cform, .rawbtn, .cbtn, .cflag, #selc { display: none; } .card { border: none; box-shadow: none; } #view { max-width: none; } }
