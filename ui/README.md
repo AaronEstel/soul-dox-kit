@@ -122,7 +122,30 @@ The archive is mostly other people's words (messages, mail subjects, posts), and
 
 ## Comments
 
-Every day, month, year, person and doc page has a comments box for corrections or context. Comments are appended to `meta/comments.md` in the archive as plain markdown, so agents can read them in the main checkout: one `## ` heading per comment naming the time, the reader and the page, a `Status: open` line, and the text. `CLAUDE.md` tells agents to check for open comments before working on a page, then change the status to `resolved` and add a `Reply:` line. **Comments** (`#/comments`) in the nav lists them all, filtered by status, and readers can resolve or reopen from there too.
+Every day, month, year, person and doc page has a comments box for corrections or context. A comment can also be about one thing on the page:
+
+- **A line of a day.** Each line has a quiet **comment** button beside **raw** (it shows when the line is pointed at or reached with the keyboard, and always on a touch screen). The comment sits under its line, with the same controls as any other: mark resolved, reopen, reply. Resolved ones fold away under the line, and a folded source says how many open comments its lines carry.
+- **A raw record.** In the drawer that **raw** opens, each record (one message, one photo, one purchase) has the same button, and its comments sit under it. The line's **raw** button then carries the number of open comments on its records.
+- **A passage.** Select words in a summary, a dossier, a doc or a day's line and **Comment on this** appears beside them. The words are marked in the text afterwards, with a small flag that leads to the comment; the comment quotes the words, and clicking the quote goes back to them. A passage stays inside one paragraph, bullet or table cell and is at most 300 characters.
+
+Comments are appended to `meta/comments.md` in the archive as plain markdown, so a person or an agent can read them: one `## ` heading per comment naming the time, the reader and the page, a `Status: open` line, and the text. One that points at something has more lines under `Status:`, written so that the thing can be found again after the page changes (`scripts/lib/comments.js` has the details):
+
+```
+## 2026-11-21 14:03:11 — jane on [2019-06-09](timeline/daily/2019-06-09.md)
+Status: open
+Line (messenger): [14:02] **Messenger: Sam Lee** (12 messages)
+Record: messenger "inbox/samlee_1/message_1.json:41" · 2019-06-09T18:02:33.000Z · see you at six then
+
+this is the wrong Sam
+```
+
+- `Line:` is the line as it read then, with the plugin that generates it in brackets (a line the day file holds has none). It is found again by its text, else by its bold label, which stays when a rollup gives the line a summary or a count changes (when the label comes more than once that day, the line most like it), else, for a line with no label, by how it starts. A line that is no longer on the day leaves the comment in the page's own list, saying so and quoting the line.
+- `Record:` is the plugin, the record's id, its time and how its text starts (masked like a day line). Many plugins number their records by position, so a newer export moves the ids: a record is taken by its id only while its time and text still match, and is otherwise looked for by plugin, time and text. One that isn't in the current exports is shown at the top of the drawer with how it began. A record comes with the `Line:` it was opened from. Records from the viewer's own readers (a mailbox, a Twitter folder) have no plugin or id and are known by the time shown and their text; records inside a conversation that was clicked open in the drawer can't be commented on.
+- `Quote:` is the words selected. With a `Line:`, they are part of that line.
+
+**Comments** (`#/comments`) in the nav lists them all, filtered by status, each with what it is about and a link that opens the page at that spot: scrolled to the line or the marked words, or with the drawer open on the record (`#/d/2019-06-09?c=<id>`). Readers can resolve, reopen and reply there too.
+
+Agents see open comments where they read: `scripts/source-dump.js <period> --days` prints each one under the day line or the record it is about (and the rest at the top of its day, or of the dump for the period's summary), and `scripts/comments.js` lists them and marks one resolved with a `Reply:` line saying what changed. `CLAUDE.md` in the data repo tells them to.
 
 ## Questions
 
@@ -155,7 +178,7 @@ All of these can also go in `.env` at the data repo's root.
 - `index.js` — reads and parses the archive, watches for changes, answers queries. Days come from the store, merged; a parsed day is kept until its text can have changed (its day file's size or modified time, the revision of its generated lines), summaries, dossiers and docs by file size and modified time, and each day's name matches until the names change, so a rebuild after one change takes well under a second
 - `sources.js` — the raw records behind an event: source plugins first, then the built-in readers
 - `meaning.js` — search by meaning, over the kit's search index
-- `state.js` — per-user reading state in `data/`, and comments in `meta/comments.md`; answers to questions go through `../scripts/lib/questions.js` into `meta/questions.md`
+- `state.js` — per-user reading state in `data/`, and the activity log; comments go through `../scripts/lib/comments.js` into `meta/comments.md` (the file's syntax, and how a comment's line or record is found again, are there, shared with `source-dump.js` and `comments.js`), and answers to questions through `../scripts/lib/questions.js` into `meta/questions.md`
 - `public/` — the single-page app (`app.js`, `style.css`, `index.html`), `theme.js` (sets the theme before the first paint), the service worker, and the vendored `marked` markdown renderer
 - `tools/screenshot.js` — a page at any width and theme through headless Chrome, for checking layout; `tools/check-sources.js` — tries the raw view of a sample of events per source
 - `tools/check-index.js` — builds the index from the command line and prints what it found (useful after changing the parser)

@@ -92,6 +92,11 @@ later runs change or delete under `_versions/`.
 Reading, searching, commenting and answering questions in the viewer is itself recorded
 (`_raw/viewer/activity.jsonl`) and becomes an **Archive viewer** line on each day you used it.
 
+A comment is how you correct the archive: leave one on a whole page, on one line of a day, on one raw record (a
+message, a photo, a purchase) or on a few words you select in a summary or a dossier. They land in
+`meta/comments.md` as plain text, and the agent finds the open ones beside what they are about when it reads the
+period (`source-dump.js … --days`), applies them and marks them resolved (`scripts/comments.js`).
+
 ## Links
 
 Links rot. `fetch-links.js` visits every link in the days and in the messages and posts `source-dump.js`

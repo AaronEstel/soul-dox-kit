@@ -140,6 +140,19 @@ Before working on a period or dossier, run `ask.js --list answered` (narrow it w
 
 ### Reader comments
 `meta/comments.md` holds corrections and context left from the web viewer (`{{KIT}}/ui/`), one `## ` entry per
-comment with the page it was left on and a `Status:` line. Before ingesting or rolling up a period, or editing a
-dossier, check it for open comments about those pages. After applying one, change `Status: open` to
-`Status: resolved` and add a `Reply:` line saying what changed.
+comment with the page it was left on and a `Status:` line. A comment can be about the whole page or about one
+thing on it, named on the lines under `Status:`: `Line:` (a line of a day, as it read then), `Record:` (one raw
+record behind that line: a message, a post, a purchase) or `Quote:` (the words selected in a summary, a dossier
+or a line).
+
+You mostly don't need to open the file. `source-dump.js YYYY-MM --days` prints the period's open comments where
+they belong, each on a line starting `> comment <id> (who, date)`: indented under the day line or the message it
+is about, at the top of a day for comments on the whole day (and ones whose line is gone, with the line quoted),
+and at the top of the dump for comments on the month's or year's summary. Before editing a dossier or a doc, run
+`node {{KIT}}/scripts/comments.js --list open --page p/<slug>` (or `--page memory/x.md`); `--list open` alone
+shows everything waiting.
+
+Apply each comment where it points (the summary of that line with `annotate.js`, the monthly or yearly summary,
+a dossier, an alias), then mark it: `node {{KIT}}/scripts/comments.js --resolve <id> "what changed and where"`,
+which sets `Status: resolved` and adds a `Reply:` line. If a comment can't be applied yet, leave it open, and ask
+with `ask.js` if it needs an answer from {{OWNER}}.
