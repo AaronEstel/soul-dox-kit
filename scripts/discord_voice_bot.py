@@ -78,12 +78,17 @@ async def on_ready():
         beat = asyncio.get_running_loop().create_task(heartbeat())
     write({'type': 'start', 'guilds': [{'guild_id': str(g.id), 'guild': g.name} for g in client.guilds]})
     for g in client.guilds:
-        for c in list(g.voice_channels) + list(g.stage_channels):
-            for m, v in c.voice_states.items():
-                member = g.get_member(m)
-                person = who(member) if member else {'user_id': str(m), 'username': None, 'display': None, 'bot': False}
-                write({'type': 'present', 'guild_id': str(g.id), 'guild': g.name, **chan(c), **person, **flags(v)})
+        snapshot(g)
     print(f'logging voice in {len(client.guilds)} servers to {LOG_DIR}', flush=True)
+
+
+def snapshot(g):
+    # a "present" line for everyone already in a voice channel
+    for c in list(g.voice_channels) + list(g.stage_channels):
+        for m, v in c.voice_states.items():
+            member = g.get_member(m)
+            person = who(member) if member else {'user_id': str(m), 'username': None, 'display': None, 'bot': False}
+            write({'type': 'present', 'guild_id': str(g.id), 'guild': g.name, **chan(c), **person, **flags(v)})
 
 
 @client.event
@@ -105,6 +110,8 @@ async def on_voice_state_update(member, before, after):
 @client.event
 async def on_guild_join(g):
     write({'type': 'guild_join', 'guild_id': str(g.id), 'guild': g.name})
+    snapshot(g)
+    print(f'joined {g.name}', flush=True)
 
 
 @client.event
