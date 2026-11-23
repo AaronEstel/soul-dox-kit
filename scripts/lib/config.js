@@ -51,7 +51,9 @@ const DEFAULTS = {
   reddit: { accounts: [] },        // [{ dir, handle }]
   claude: { skipBefore: null },    // ISO date: Claude conversations before it are skipped (ingested by hand)
   steam: { shortNames: {} },       // dossier slug -> the short name used in gift lines
-  discord: { expressionServers: [] }, // server ids whose soundboard, emojis and stickers fetch-discord-expressions.js saves
+  // expressionServers: server ids whose soundboard, emojis and stickers fetch-discord-expressions.js saves;
+  // voiceLog: where discord_voice_bot.py writes its log ({ ssh: 'user@host', key, dir }), for fetch-discord-voice-log.js
+  discord: { expressionServers: [], voiceLog: null },
   patreon: { creatorsByDate: {} }, // 'YYYY-MM-DD' -> { name, work } for pledges the export leaves unnamed
   spotify: { musicCutoff: null },  // last day the extended streaming history covers
   calendar: { quietNames: [] },    // calendar names not shown in brackets on calendar lines
