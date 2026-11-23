@@ -2,8 +2,8 @@
 // into _raw/discord/expressions/<server id>/ for the servers in config.discord.expressionServers. One record per
 // sound, emoji or sticker, at the moment it was added (from its snowflake id); one line per server per day:
 //   **Discord server: Game Night**: soundboard "And they say..." (by Sam); emojis :blep: and :mlem: (by Jo)
-// Uploaders resolve through meta/aliases.json (platform Discord), and are "another member" until they do; Discord
-// doesn't always say who uploaded one, and then the line names no one.
+// Uploaders resolve through meta/aliases.json (platform Discord), and are named by their Discord display name until
+// they do; Discord doesn't always say who uploaded one, and then the line names no one.
 
 const fs = require('fs');
 const path = require('path');
@@ -36,7 +36,7 @@ module.exports = {
         const u = it.user;
         const by = !u ? null
           : self.has(u.username.toLowerCase()) ? ctx.config.owner.name
-          : ctx.aliases.name('Discord', u.username) || 'another member';   // no handle reaches the archive
+          : ctx.aliases.name('Discord', u.username) || u.global_name || u.username;
         yield {
           id: `${gid}:${it.kind}:${it.id}`,
           kind: it.kind,

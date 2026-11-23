@@ -3,8 +3,8 @@
 // rebuilt from the join, move, leave and "present" lines; overlapping stays in one channel make a call. One record
 // per call, one line per server per day:
 //   **Discord call log: Game Night**: #General 21:10–23:40: Jo 2 h 30 min, Sam 2 h 30 min (streamed 40 min), Lee 30 min
-// Names resolve through meta/aliases.json (platform Discord); others are counted ("2 others") so no handle reaches
-// the archive. Bots are left out. When the bot was down, stays open at the time are ended at its last line before
+// Names resolve through meta/aliases.json (platform Discord), else the person's Discord display name; only someone
+// the log never named is counted ("1 other"). Bots are left out. When the bot was down, stays open at the time are ended at its last line before
 // the gap, and the call is marked "(bot was offline; may have run longer)".
 
 const fs = require('fs');
@@ -64,7 +64,7 @@ module.exports = {
       }
       lastSeen = e.t;   // any line, "alive" heartbeats included, shows the bot was up
       if (!e.user_id || e.bot) continue;
-      if (e.username) names[e.user_id] = e.username;
+      if (e.username) names[e.user_id] = { username: e.username, display: e.display || null };
       const key = `${e.guild_id}:${e.user_id}`;
       if (e.type === 'present') { if (!open.has(key)) begin(e); }
       else if (e.type === 'join') { close(key, e.t); begin(e); }
@@ -82,8 +82,9 @@ module.exports = {
 
     const person = (id) => {
       const u = names[id];
-      if (u && self.has(u.toLowerCase())) return ctx.config.owner.name;
-      return (u && ctx.aliases.name('Discord', u)) || null;
+      if (!u) return null;
+      if (self.has(u.username.toLowerCase())) return ctx.config.owner.name;
+      return ctx.aliases.name('Discord', u.username) || u.display || u.username;
     };
 
     // overlapping stays in one channel make a call

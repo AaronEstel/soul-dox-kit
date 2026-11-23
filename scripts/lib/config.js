@@ -53,7 +53,8 @@ const DEFAULTS = {
   steam: { shortNames: {} },       // dossier slug -> the short name used in gift lines
   // expressionServers: server ids whose soundboard, emojis and stickers fetch-discord-expressions.js saves;
   // voiceLog: where discord_voice_bot.py writes its log ({ ssh: 'user@host', key, dir }), for fetch-discord-voice-log.js
-  discord: { expressionServers: [], voiceLog: null },
+  // voiceChatServers: server ids whose voice channels' text chats refresh-discord-voice-chats.js keeps current
+  discord: { expressionServers: [], voiceLog: null, voiceChatServers: [] },
   patreon: { creatorsByDate: {} }, // 'YYYY-MM-DD' -> { name, work } for pledges the export leaves unnamed
   spotify: { musicCutoff: null },  // last day the extended streaming history covers
   calendar: { quietNames: [] },    // calendar names not shown in brackets on calendar lines

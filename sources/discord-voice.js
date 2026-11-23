@@ -5,7 +5,7 @@
 //   **Discord voice: Game Night**: 2 h 40 min in #general, up to 6 people; watched a stream 25 min
 //   **Discord call: Sam**: 1 h 5 min, camera on
 // Server and channel names come from the package's Servers/ and Messages/ indexes; a DM's name resolves through
-// meta/aliases.json (platform Discord), and is "a Discord friend" when it doesn't.
+// meta/aliases.json (platform Discord), and is the handle when it doesn't ("a Discord friend" when the package lost it).
 
 const fs = require('fs');
 const path = require('path');
@@ -51,7 +51,7 @@ module.exports = {
       const handle = n.dms[x.channel_id];
       const group = n.channels[x.channel_id];
       if (x.channel_type === 3 || (!handle && x.channel_type !== 1)) return { label: `Discord group call${group && !/^(None|Unknown)/.test(group) ? `: ${group}` : ''}` };
-      if (handle && !self.has(handle.toLowerCase())) return { label: `Discord call: ${ctx.aliases.name('Discord', handle) || 'a Discord friend'}` };
+      if (handle && !self.has(handle.toLowerCase())) return { label: `Discord call: ${ctx.aliases.name('Discord', handle) || handle}` };
       return { label: 'Discord call: a Discord friend' };
     };
     // the package gives some fields as JSON text ("\"Overwatch\"") or an empty list

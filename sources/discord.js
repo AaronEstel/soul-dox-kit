@@ -62,14 +62,19 @@ module.exports = {
       const msgs = log.messages.map((m) => ({ m, ms: Date.parse(m.timestamp) })).filter((x) => Number.isFinite(x.ms));
       const mine = msgs.filter((x) => isSelf(x.m)).map((x) => x.ms);
       const near = (ms) => mine.some((t) => Math.abs(t - ms) <= WINDOW);
+      const other = log.messages.find((m) => !isSelf(m));
       const title = isDm(log)
-        ? `DM with ${(() => { const o = log.messages.find((m) => !isSelf(m)); return o ? authorName(o, names) : log.channel?.name || '?'; })()}`
+        ? `DM with ${other ? authorName(other, names) : log.channel?.name || '?'}`
         : `#${log.channel?.name || '?'} in ${log.guild?.name || '?'}`;
+      // the day line's label, as the official export's lines have it, for days that export doesn't cover
+      const handle = other?.author?.name;
+      const label = isDm(log) ? `Discord DM (${handle ? ctx.aliases.name('Discord', handle) || handle : 'unknown'})` : `Discord (${title})`;
       for (const { m, ms } of msgs) {
         if (!isDm(log) && !near(ms)) continue;   // group channels: only the conversation around the owner's messages
         yield {
           id: `log:${id}:${m.id}`, kind: 'message', time: ms,
           thread: `Discord: ${title} (full log)`, author: authorName(m, names), text: words(m),
+          data: { label, channel: id, full: true, mine: isSelf(m) },
           attachments: (m.attachments || []).map((a) => {
             const local = a.url && !/^https?:/.test(a.url) ? path.join(dir, a.url) : null;
             const type = kindOf(a.fileName || a.url || '');
@@ -113,6 +118,16 @@ module.exports = {
   lines(records) {
     const by = new Map();
     for (const r of records) if (r.data?.label) (by.get(r.data.channel) || by.set(r.data.channel, []).get(r.data.channel)).push(r);
-    return [...by.values()].map((rs) => ({ label: rs[0].data.label, text: `${rs.length} ${rs.length === 1 ? 'message' : 'messages'}`, ref: { file: rs[0].ref.file } }));
+    const n = (k, one) => `${k} ${k === 1 ? one : `${one}s`}`;
+    const out = [];
+    for (const all of by.values()) {
+      // the official export's count of the owner's messages where it has the day; else the full log's, which
+      // covers channels and days after the package was made (voice-channel side-chats, refreshed weekly)
+      const rs = all.filter((r) => !r.data.full);
+      if (rs.length) { out.push({ label: rs[0].data.label, text: n(rs.length, 'message'), ref: { file: rs[0].ref.file } }); continue; }
+      const mine = all.filter((r) => r.data.mine).length, theirs = all.length - mine;
+      out.push({ label: all[0].data.label, text: mine ? `${n(mine, 'message')}${theirs ? ` (${theirs} from others)` : ''}` : `${n(theirs, 'message')} from others`, ref: { file: all[0].ref.file } });
+    }
+    return out;
   },
 };
