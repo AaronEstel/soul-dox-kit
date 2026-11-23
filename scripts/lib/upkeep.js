@@ -44,6 +44,8 @@ const EXPORTS = [
     how: 'New deviations and favorites through the API. When its login needs renewing: node scripts/deviantart-auth.js' },
   { id: 'steam-api', name: 'Steam friends (Web API)', by: 'script', every: 90, plugins: ['steam'], watch: ['steam/steam-api.json'], run: [node('fetch-steam-api.js'), node('run-source.js', 'steam')], needs: ['STEAM_API_KEY'],
     how: 'Friends and friends-since dates. Play history and achievements come from the browser (see Steam).' },
+  { id: 'discord-expressions', name: 'Discord server sounds, emojis and stickers', by: 'script', every: 30, plugins: ['discord-expressions'], watch: ['discord/expressions'], run: [node('fetch-discord-expressions.js')], needs: ['DISCORD_TOKEN'], needsConfig: 'discord.expressionServers',
+    how: 'Saves the soundboard, custom emojis and stickers of the servers in discord.expressionServers, dated by when each was added. Discord shows only what a server has now, so fetching often catches what is later removed.' },
   { id: 'backup', name: 'Backup of the exports', by: 'script', every: 1, plugins: [], watch: ['upkeep/backup.json'], run: [node('backup-raw.js')], needsConfig: 'backup.remote', minutes: 200,
     how: 'Mirrors _raw/ to the rclone remote named in soul-dox.config.js (backup.remote), keeping changed and deleted files under _versions/. The exports are in no repository, so without this there is one copy of them.' },
 
@@ -183,7 +185,7 @@ function missing(e) {
   if (e.windows && process.platform !== 'win32') return 'runs on Windows only';
   const keys = (e.needs || []).filter((k) => !env()[k]);
   if (keys.length) return `needs ${keys.join(' and ')} in .env`;
-  if (e.needsConfig && !configAt(e.needsConfig)) return `needs ${e.needsConfig} in soul-dox.config.js`;
+  if (e.needsConfig && ![].concat(configAt(e.needsConfig) || []).length) return `needs ${e.needsConfig} in soul-dox.config.js`;
   return null;
 }
 
