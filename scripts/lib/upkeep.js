@@ -65,7 +65,7 @@ const EXPORTS = [
     how: 'Download your information for the Meta account. Unzip into _raw/meta/extracted/.' },
   { id: 'twitter', name: 'Twitter / X archive', by: 'request', every: 90, arrives: 2, url: 'https://x.com/settings/download_your_data', plugins: ['twitter', 'grok'], watch: ['twitter'],
     how: 'Each archive goes in its own folder under _raw/twitter/; later ones only add what earlier ones lacked.' },
-  { id: 'discord', name: 'Discord data package', by: 'request', every: 180, arrives: 14, plugins: ['discord', 'discord-games'], watch: ['discord/extracted'], after: [node('parse-discord-games.js')],
+  { id: 'discord', name: 'Discord data package', by: 'request', every: 180, arrives: 14, plugins: ['discord', 'discord-games', 'discord-voice'], watch: ['discord/extracted'], after: [node('parse-discord-games.js'), node('parse-discord-voice.js')],
     how: 'User Settings → Data & Privacy → Request all of my data. It can take two weeks. Unzip into _raw/discord/extracted/.' },
   { id: 'reddit', name: 'Reddit', by: 'request', every: 180, arrives: 7, url: 'https://www.reddit.com/settings/data-request', plugins: ['reddit'], watch: ['reddit'],
     how: 'One request per account; unzip each into _raw/reddit/<account>/.' },
