@@ -59,7 +59,7 @@ module.exports = {
         id: `${doc.rel}:saved`, kind: 'saved', time: doc.fileSaved,
         thread: `Document "${short}" saved (${facts})`, text: `\n${doc.text.length > CAP ? `${doc.text.slice(0, CAP)}\n…[${doc.text.length - CAP} more characters in _raw/${doc.rel}]` : doc.text}`,
         shadowed: Boolean(doc.journal),   // the journals reader prints these
-        data: { ...base, line: !doc.journal && { label: `Document saved: ${doc.name}`, after: where, text: `${FORMAT[doc.format]}${begun ? `, begun ${when(doc.started)}` : ''}${counts.length ? `; ${counts.join(', ')}` : ''}: ${quote(preview(doc.text))}` } },
+        data: { ...base, line: !doc.journal && !doc.quiet && { label: `Document saved: ${doc.name}`, after: where, text: `${FORMAT[doc.format]}${begun ? `, begun ${when(doc.started)}` : ''}${counts.length ? `; ${counts.join(', ')}` : ''}: ${quote(preview(doc.text))}` } },
         ref,
       };
       const authors = new Set(doc.changes.map((c) => c.author).filter(Boolean));

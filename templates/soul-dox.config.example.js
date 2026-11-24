@@ -95,7 +95,13 @@ module.exports = {
   // Folders of old documents (.doc, .docx, .rtf, .odt, .pdf, .txt) under _raw: parse-documents.js puts each
   // one on the day it was created and the day it was last saved, with its dated comments and tracked changes,
   // and source-dump.js prints their text (files the journals reader covers are left to it)
+  // An entry may add `skip` (a regular expression on paths inside the folder, for files to leave out) and
+  // `quiet: true` (no "Document saved" lines: for a folder another source lists day by day, as Google Drive's)
   documents: [{ dir: 'old-drive/Documents' }],
+  // documents: [..., { dir: 'google/extracted/Takeout/Drive', skip: '\\.pdf$|^Pics/', quiet: true }],
+  // An older Facebook download in HTML (2018–2019), for what friends wrote on your timeline and pages you liked,
+  // which later downloads drop: its folder under _raw and the time zone its dates were written in
+  // facebookOld: [{ dir: 'old-laptop/facebook-yourname', zone: 'America/Los_Angeles' }],
   // Voice-recording folders (scripts/parse-recordings.js): a line per recording with its transcript
   recordings: [{ dir: 'old-devices/pixel-6/Recorder', label: 'the Pixel' }],
   // Blogs saved from the Wayback Machine (scripts/lib/old-blogs.js)

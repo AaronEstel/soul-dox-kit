@@ -367,10 +367,14 @@ function loadDocuments(RAW) {
   const J = config.journals || {};
   const journalFiles = new Set([J.running, ...(J.single || []).map(s => s[0])].filter(Boolean).map(f => `${J.src}/${f}`));
   const out = [], seenText = new Set();
-  for (const { dir } of config.documents || []) {
+  // an entry may also say `skip` (a regular expression on a file's path inside the folder: files to leave out) and
+  // `quiet: true` (no "Document saved" line: for a folder another source already lists day by day, as Google Drive's)
+  for (const { dir, skip, quiet } of config.documents || []) {
     const root = path.join(RAW, dir);
     if (!fs.existsSync(root)) continue;
+    const out_ = skip ? new RegExp(skip, 'i') : null;
     for (const file of findDocuments(root)) {
+      if (out_ && out_.test(path.relative(root, file).replace(/\\/g, '/'))) continue;
       const d = readDocument(file);
       if (!d.format || !d.text) continue;
       const key = d.text.replace(/\s+/g, ' ');
@@ -380,7 +384,7 @@ function loadDocuments(RAW) {
       const starts = d.format === 'pdf' ? [] : [d.created, d.fileCreated].filter(Boolean);
       out.push({
         ...d, rel, name: path.basename(file), folder: path.relative(root, path.dirname(file)).replace(/\\/g, '/'),
-        started: starts.length ? Math.min(...starts) : null, journal: journalFiles.has(rel),
+        started: starts.length ? Math.min(...starts) : null, journal: journalFiles.has(rel), quiet: Boolean(quiet),
       });
     }
   }
