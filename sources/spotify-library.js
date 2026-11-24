@@ -54,10 +54,12 @@ module.exports = {
         yield { id: `chat:${m.uri || `${uri}:${m.time}`}`, kind: 'message', time, thread, author: /^\d+$/.test(m.from || '') ? ctx.config.owner.name : m.from, text, ref: { file: ctx.rel(chats) } };
       }
     }
-    const searches = path.join(d, 'SearchQueries.json');
+    const searches = path.join(d, 'SearchQueries.json'), searched = new Set();
     for (const s of readJson(searches) || []) {
       const time = Date.parse((s.searchTime || '').replace(/\[.*\]$/, ''));   // "2026-02-26T03:09:15.601Z[UTC]"
-      if (time && s.searchQuery) yield { id: `search:${s.searchTime}:${s.searchQuery}`, kind: 'search', time, text: s.searchQuery, ref: { file: ctx.rel(searches) } };
+      if (!time || !s.searchQuery || searched.has(`${time}:${s.searchQuery}`)) continue;   // the export repeats some rows
+      searched.add(`${time}:${s.searchQuery}`);
+      yield { id: `search:${s.searchTime}:${s.searchQuery}`, kind: 'search', time, text: s.searchQuery, ref: { file: ctx.rel(searches) } };
     }
   },
 
