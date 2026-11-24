@@ -90,9 +90,13 @@ module.exports = {
         const label = `Instagram DM: ${fix(j.title || '') || others[0] || t}`;
         for (const [i, m] of (j.messages || []).entries()) {
           if (!m.timestamp_ms) continue;
+          // a reel or post sent in the chat: whose it was and its caption, which is all the export says of it
+          const caption = fix(m.share?.share_text || '').replace(/\s+/g, ' ').trim(), owner = fix(m.share?.original_content_owner || '');
+          const shared = caption || owner ? `[shared${owner ? ` a post by ${owner}` : ''}${caption ? `: "${caption.length > 300 ? `${caption.slice(0, 300).replace(/\s+\S*$/, '')}…` : caption}"` : ''}]` : '';
+          const reacts = (m.reactions || []).map((r) => `${fix(r.reaction)} ${fix(r.actor || '').split(' ')[0]}`.trim());
           yield {
             id: `dm:${t}/${f}:${i}`, kind: 'message', time: m.timestamp_ms,
-            thread: `Instagram DM: ${shown} (${t})`, author: fix(m.sender_name), text: fix(m.content || ''),
+            thread: `Instagram DM: ${shown} (${t})`, author: fix(m.sender_name), text: [fix(m.content || ''), shared, reacts.length ? `(${reacts.join(', ')})` : ''].filter(Boolean).join(' '),
             attachments: [...mediaOf(ctx, m.photos), ...mediaOf(ctx, m.videos).map((a) => ({ ...a, type: 'video' })), ...mediaOf(ctx, m.audio_files).map((a) => ({ ...a, type: 'voice' }))],
             links: m.share?.link ? [m.share.link] : [],
             data: { label, dm: true },
