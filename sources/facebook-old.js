@@ -3,9 +3,13 @@
 // (the time zone its dates were written in: where the owner was when it was made) }:
 //   posts/other_people's_posts_to_your_timeline.html   what friends wrote on the owner's timeline
 //   likes_and_reactions/pages.html                     pages liked, with the day
+//   posts/your_posts_1.html                            the owner's own posts; only those the current export lacks
+//   photos_and_videos/album/*.html                     albums: each photo's caption and the comments under it
 // Timeline: a "Facebook timeline" line a day (birthday wishes gathered into one count with their senders, anything
-// else quoted) and a "Facebook pages liked" line. The owner's own posts, comments and reactions in the old download
-// are left to the current export's plugins (most are in both; telling them apart needs matching by minute).
+// else quoted), a "Facebook pages liked" line, a "Facebook posts (older download)" line for the owner's posts that
+// the current JSON download (_raw/facebook/extracted/) no longer has (matched to it by the minute, or by text), and
+// a "Facebook photo comments" line for what others wrote under the owner's photos. The owner's own comments there
+// are in the current export (facebook-comments): they're read for the dump's threads but make no line here.
 
 const fs = require('fs');
 const path = require('path');
@@ -34,6 +38,39 @@ function entries(file) {
     return { head, text: plain(body), date, links };
   });
 }
+// The current JSON download's own posts, to leave out what it already has: their minutes and the start of their text
+function current(ctx) {
+  const dir = path.join(ctx.RAW, 'facebook', 'extracted', 'your_facebook_activity', 'posts');
+  const minutes = new Set(), texts = new Set();
+  if (!fs.existsSync(dir)) return null;
+  for (const f of fs.readdirSync(dir).filter((f) => /^your_posts.*\.json$|^posts_on_other_pages/.test(f))) {
+    let j; try { j = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); } catch { continue; }
+    for (const p of Array.isArray(j) ? j : Object.values(j).find(Array.isArray) || []) {
+      if (p.timestamp) minutes.add(Math.floor(p.timestamp / 60));
+      for (const d of p.data || []) if (typeof d.post === 'string') texts.add(key(Buffer.from(d.post, 'latin1').toString('utf8')));
+    }
+  }
+  return { minutes, texts };
+}
+const key = (s) => (s || '').toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 40);
+// The album pages: photo file -> { album, caption, page, comments: [{ who, text, date }] }
+function albums(dir) {
+  const out = new Map(), adir = path.join(dir, 'photos_and_videos', 'album');
+  if (!fs.existsSync(adir)) return out;
+  for (const f of fs.readdirSync(adir).filter((f) => f.endsWith('.html'))) {
+    const s = fs.readFileSync(path.join(adir, f), 'utf8');
+    const album = plain((s.match(/<title>([\s\S]*?)<\/title>/) || [])[1]);
+    for (const b of s.split('<div class="pam _3-95 _2pi0 _2lej uiBoxWhite noborder">').slice(1)) {
+      const src = (b.match(/<img src="(photos_and_videos\/[^"]+)"/) || [])[1];
+      if (!src) continue;
+      const comments = [...b.matchAll(/<span class="_3-8_ _2oao">([\s\S]*?)<\/span>([\s\S]*?)<\/div><div class="_67gx">([\s\S]*?)<\/div>/g)]
+        .map((m) => ({ who: plain(m[1]), text: plain(m[2]), date: plain(m[3]) }));
+      out.set(src, { album, caption: plain((b.match(/<\/a><div class="_3-95">([\s\S]*?)<\/div>/) || [])[1]), page: path.join(adir, f), date: plain((b.match(/class="_3-94 _2lem">([\s\S]*?)<\/div>/) || [])[1]), comments });
+    }
+  }
+  return out;
+}
+
 const list = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs[0] || '');
 const cut = (t, max = 160) => { const one = t.replace(/\s+/g, ' '); return one.length <= max ? one : `${one.slice(0, max).replace(/\s+\S*$/, '')}…`; };
 const WISH = /\b(?:birthday|b-?day|bday|born day)\b/i;
@@ -46,7 +83,7 @@ module.exports = {
   family: 'facebook',
   detect: (ctx) => folders(ctx).length > 0,
   dedupe: 'label',
-  dump: { post: 'posts' },
+  dump: { post: 'posts', own: 'posts', comment: 'thread' },
 
   *read(ctx) {
     for (const f of folders(ctx)) {
@@ -67,6 +104,44 @@ module.exports = {
         const time = when(e.date, zone);
         if (time && e.head) yield { id: `page:${e.head}:${time}`, kind: 'like', time, text: '', data: { page: e.head }, ref: { file: ctx.rel(pages) } };
       }
+
+      const dir = path.join(ctx.RAW, f.dir), owner = ctx.config.owner.name;
+      const names = [...(ctx.config.owner.displayNames || []), owner].sort((a, b) => b.length - a.length), isMe = (n) => names.includes(n);
+      const photos = albums(dir), cur = current(ctx);
+      const mine = path.join(dir, 'posts', 'your_posts_1.html');
+      const raw = fs.existsSync(mine) ? fs.readFileSync(mine, 'utf8').split('<div class="pam _3-95 _2pi0 _2lej uiBoxWhite noborder">').slice(1) : [];
+      for (const [i, e] of entries(mine).entries()) {
+        const time = when(e.date, zone);
+        if (!time) continue;
+        const min = Math.floor(time / 60000);
+        if (cur && ([min - 1, min, min + 1].some((m) => cur.minutes.has(m)) || (key(e.text).length > 8 && cur.texts.has(key(e.text))))) continue;
+        const src = (raw[i].match(/<img src="(photos_and_videos\/[^"]+)"/) || [])[1];
+        const photo = src && photos.get(src);
+        const what = names.reduce((h, n) => (h === n || h.startsWith(`${n} `) ? h.slice(n.length) : h), e.head).trim().replace(/\.$/, '');
+        const text = e.text.replace(/\s*Updated [A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2} [AP]M$/, '') || photo?.caption || '';
+        if (!text && !src && !e.links.length) continue;   // "posted on a timeline." with nothing kept of it
+        yield {
+          id: `own:${time}:${i}`, kind: 'own', time, author: owner, text, links: e.links,
+          ...(src ? { attachments: [{ path: path.join(dir, src), type: 'photo' }] } : {}),
+          data: { what, album: photo?.album || null }, ref: { file: ctx.rel(mine) },
+        };
+      }
+
+      // comments under the owner's photos, a thread a photo
+      for (const [src, p] of photos) {
+        if (!p.comments.length) continue;
+        const posted = when(p.date, zone);
+        const thread = `Facebook: comments on ${owner}'s photo${p.caption ? ` "${cut(p.caption, 60)}"` : ''} (${p.album}${posted ? `, ${new Date(posted).toISOString().slice(0, 10)}` : ''})`;
+        for (const [j, c] of p.comments.entries()) {
+          const time = when(c.date, zone);
+          if (!time) continue;
+          const who = c.who || 'someone whose account is gone';
+          yield {
+            id: `comment:${src}:${j}`, kind: 'comment', time, thread, author: who, people: c.who && !isMe(c.who) ? [c.who] : [], text: c.text,
+            data: { mine: isMe(c.who), who, photo: p.caption || null, album: p.album }, ref: { file: ctx.rel(p.page), locator: src },
+          };
+        }
+      }
     }
   },
 
@@ -83,6 +158,28 @@ module.exports = {
     }
     const likes = records.filter((r) => r.kind === 'like').sort((a, b) => a.time - b.time);
     if (likes.length) out.push({ label: 'Facebook pages liked', text: list(likes.map((r) => r.data.page)), ref: { file: likes[0].ref.file } });
+
+    const own = records.filter((r) => r.kind === 'own').sort((a, b) => a.time - b.time);
+    if (own.length) {
+      const parts = [], bare = {};
+      for (const r of own) {
+        const photo = r.attachments?.length;
+        if (photo && !r.text) { const k = r.data.album || 'an album'; bare[k] = (bare[k] || 0) + 1; continue; }
+        const where = photo ? `photo${r.data.album ? ` in "${r.data.album}"` : ''}` : r.data.what.replace(/^(?:posted|updated his status|added a new photo)$/, '') || 'post';
+        parts.push(`${where}: ${r.text ? `"${cut(r.text)}"` : r.links[0] || ''}`);
+      }
+      for (const [album, n] of Object.entries(bare)) parts.push(`${n > 1 ? `${n} photos` : 'a photo'} in "${album}"`);
+      out.push({ label: 'Facebook posts (older download)', text: parts.join('; '), ref: { file: own[0].ref.file } });
+    }
+
+    const comments = records.filter((r) => r.kind === 'comment' && !r.data.mine).sort((a, b) => a.time - b.time);
+    if (comments.length) {
+      out.push({
+        label: 'Facebook photo comments',
+        text: comments.map((r) => `${r.data.who} on ${r.data.photo ? `"${cut(r.data.photo, 50)}"` : `a photo in "${r.data.album}"`}: "${cut(r.text, 120)}"`).join('; '),
+        ref: { file: comments[0].ref.file },
+      });
+    }
     return out;
   },
 };
