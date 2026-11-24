@@ -1,7 +1,9 @@
 // Facebook profile updates, friends added and removed, and events, from the Facebook download (JSON) in
 // _raw/facebook/extracted/. One record and one timeline line each; events go on the day they happened.
 // Invitations the owner didn't answer go on the event's day too; tickets bought through Facebook on the day bought.
-// Event pages and groups visited (logged_information/interactions/recently_visited.json) make a line a day each.
+// Event pages and groups visited (logged_information/interactions/recently_visited.json), searches, and
+// Marketplace listings looked at make a line a day each. Groups joined and left, comments and posts in groups,
+// Marketplace listings of the owner's own, friend requests sent and declined, and pokes make a line each.
 
 const fs = require('fs');
 const path = require('path');
@@ -58,6 +60,44 @@ module.exports = {
       if (t.timestamp) yield rec(T, i, t.timestamp, 'Facebook Event Tickets', `${v['Ticket count'] || '?'} ticket${v['Ticket count'] === '1' ? '' : 's'}${v.Total ? `, ${v.Total}` : ''}${v['Ticket provider'] ? ` through ${v['Ticket provider']}` : ''}`);
     }
 
+    const arr = (j) => (Array.isArray(j) ? j : Object.values(j || {}).find(Array.isArray) || []);
+    const G = 'your_facebook_activity/groups/your_group_membership_activity.json';
+    for (const [i, g] of arr(json(G)).entries()) {
+      if (g.timestamp && g.title) yield rec(G, i, g.timestamp, 'Facebook Group', fix(g.title).replace(/^You /, '').replace(/\.$/, ''));
+    }
+    const GC = 'your_facebook_activity/groups/your_comments_in_groups.json';
+    for (const [i, g] of arr(json(GC)).entries()) {
+      const c = g.data?.[0]?.comment;
+      if (g.timestamp && c?.comment) yield rec(GC, i, g.timestamp, `Facebook Group Comment${c.group ? ` (${fix(c.group)})` : ''}`, `"${fix(c.comment).replace(/\s+/g, ' ').slice(0, 300)}"`);
+    }
+    const GP = 'your_facebook_activity/groups/group_posts_and_comments.json';
+    for (const [i, g] of arr(json(GP)).entries()) {
+      const post = g.data?.find((d) => d.post)?.post;
+      if (g.timestamp && post) yield rec(GP, i, g.timestamp, 'Facebook Group Post', `${stripName(fix(g.title || '')).replace(/\.$/, '')}: "${fix(post).replace(/\s+/g, ' ').slice(0, 300)}"`);
+    }
+    const MS = 'your_facebook_activity/facebook_marketplace/items_sold.json';
+    for (const [i, m] of arr(json(MS)).entries()) {
+      if (m.created_timestamp && m.title) yield rec(MS, i, m.created_timestamp, 'Facebook Marketplace', `listed "${fix(m.title)}"${m.price ? ` for ${m.price}` : ''}${m.description ? ` — ${fix(m.description).replace(/\s+/g, ' ').slice(0, 160)}` : ''}`);
+    }
+    for (const [f, label] of [['connections/friends/sent_friend_requests.json', 'Facebook Friend Request Sent'], ['connections/friends/rejected_friend_requests.json', 'Facebook Friend Request Declined']]) {
+      for (const [i, e] of arr(json(f)).entries()) if (e.timestamp && e.name) yield rec(f, i, e.timestamp, label, fix(e.name));
+    }
+    const PK = 'your_facebook_activity/other_activity/pokes.json';
+    for (const [i, p] of arr(json(PK)).entries()) {
+      if (p.timestamp) yield rec(PK, i, p.timestamp, 'Facebook Poke', names.includes(fix(p.poker)) ? `poked ${fix(p.pokee)}` : `poked by ${fix(p.poker)}`);
+    }
+    // searches and marketplace listings looked at: a line a day each, like the visits below
+    const S = 'logged_information/search/your_search_history.json';
+    for (const [i, s] of arr(json(S)).entries()) {
+      const q = s.data?.[0]?.text;
+      if (s.timestamp && q) yield { id: `${S}:${i}`, kind: 'visit', time: s.timestamp * 1000, data: { what: 'search', name: fix(q) }, ref: { file: ctx.rel(path.join(root(ctx), S)) } };
+    }
+    const ML = 'your_facebook_activity/facebook_marketplace/your_marketplace_listing_history.json';
+    for (const [i, m] of arr(json(ML)).entries()) {
+      const v = Object.fromEntries((m.label_values || []).map((l) => [l.label, l.value ?? l.timestamp_value]));
+      if (v['Time first viewed'] && v.Title) yield { id: `${ML}:${i}`, kind: 'visit', time: v['Time first viewed'] * 1000, data: { what: 'listing', name: fix(v.Title) }, ref: { file: ctx.rel(path.join(root(ctx), ML)) } };
+    }
+
     const V = 'logged_information/interactions/recently_visited.json';
     for (const s of ((json(V) || {}).visited_things_v2 || [])) {
       const what = /^Events/i.test(s.name) ? 'event' : /^Groups/i.test(s.name) ? 'group' : null;
@@ -70,7 +110,7 @@ module.exports = {
 
   lines(records) {
     const out = records.filter((r) => r.kind !== 'visit').map((r) => ({ ...r.data, ref: r.ref }));
-    for (const [what, label] of [['event', 'Facebook events looked at'], ['group', 'Facebook groups visited']]) {
+    for (const [what, label] of [['event', 'Facebook events looked at'], ['group', 'Facebook groups visited'], ['search', 'Facebook searches'], ['listing', 'Facebook Marketplace listings looked at']]) {
       const seen = records.filter((r) => r.kind === 'visit' && r.data.what === what).sort((a, b) => a.time - b.time);
       if (!seen.length) continue;
       const names = [...new Set(seen.map((r) => r.data.name))];
