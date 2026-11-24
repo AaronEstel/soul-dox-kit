@@ -114,9 +114,11 @@ function loadAndroidTexts(RAW) {
         const others = (m.__recipient_addresses || []).map(a => label(a.address, a.__display_name));
         const people = [...new Set([from, ...others].filter(p => p && p !== OWNER))].sort();
         const text = m.__parts.filter(p => p.ct === 'text/plain' && p.text).map(p => p.text).join('\n').trim();
-        const attachments = m.__parts.filter(p => /^(image|video|audio)\//.test(p.ct) || /^application\/(?!smil)/.test(p.ct))
-          .map(p => p.ct.split('/')[0].replace('application', 'file'));
-        out.push({ ms: +m.date * 1000, sent, from, people, text, attachments, file });
+        const media = m.__parts.filter(p => /^(image|video|audio)\//.test(p.ct) || /^application\/(?!smil)/.test(p.ct));
+        const attachments = media.map(p => p.ct.split('/')[0].replace('application', 'file'));
+        // the export saves each part's file in sms-ie/data/ under the name the phone stored it by
+        const files = media.map(p => { const f = p._data && path.join(dir, 'sms-ie', 'data', path.basename(p._data)); return f && fs.existsSync(f) ? f : null; });
+        out.push({ ms: +m.date * 1000, sent, from, people, text, attachments, files, file });
       } else {
         if (m.type !== '1' && m.type !== '2') continue;
         const who = label(m.address, m.__display_name) || 'an unknown sender';

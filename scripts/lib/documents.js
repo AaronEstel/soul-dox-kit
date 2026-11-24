@@ -387,4 +387,4 @@ function loadDocuments(RAW) {
   return out;
 }
 
-module.exports = { readDocument, findDocuments, loadDocuments, rtfText, localToUtc };
+module.exports = { readDocument, findDocuments, loadDocuments, rtfText, localToUtc, tool };

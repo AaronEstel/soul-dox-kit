@@ -2,7 +2,8 @@
 // and Android phones exported with SMS Import / Export (config.devices.smsExports; lib/android-sms.js, which also
 // skips a phone's messages from before it was handed over). Numbers are identifiers and stay in _raw.
 // Timeline: one "**Texts: Name**" line per conversation per day and one "**Calls: Name**" per person per day,
-// leaving out short codes and unknown numbers; source-dump.js has every message, masked.
+// leaving out short codes and unknown numbers; source-dump.js has every message, masked. A picture message's
+// pictures, videos and audio are attachments, with their files where the export saved them (sms-ie/data/).
 
 const fs = require('fs');
 const path = require('path');
@@ -43,7 +44,7 @@ module.exports = {
       const group = t.people.length > 1 ? ` (group: ${t.people.join(', ')})` : '';
       yield { id: `sms:${i}`, kind: 'text', time: t.ms,
         thread: t.sent ? `Text to ${t.people.join(', ') || owner}` : `Text from ${t.from}${group}`,
-        text: t.text || (t.attachments.length ? '' : '(no text)'), attachments: t.attachments.map((a) => ({ type: KIND[a] || 'file', label: `[${a}]` })),
+        text: t.text || (t.attachments.length ? '' : '(no text)'), attachments: t.attachments.map((a, k) => ({ type: KIND[a] || 'file', label: `[${a}]`, ...(t.files && t.files[k] ? { path: t.files[k] } : {}) })),
         shadowed: t.people.every((p) => p === 'a short code'),
         data: { conversation: groupName(t.people), android: true }, ref: { file: `_raw/${t.file}` } };
     }

@@ -1,12 +1,16 @@
 // Telegram Desktop's export: Settings → Advanced → Export Telegram data, "Machine-readable JSON", into
 // _raw/telegram/ (result.json beside the chats/ folder of media). One record per message; the timeline gets one
-// line per chat per day ("Telegram: Sam: 7 messages"), and source-dump.js prints the conversations.
+// line per chat per day ("Telegram: Sam: 7 messages"), and source-dump.js prints the conversations. Calls are
+// service messages (action phone_call, with duration_seconds when it connected and a discard_reason): each is a
+// record in its chat, and the timeline gets a "Telegram call: Sam" line per chat per day.
 
 const fs = require('fs');
 const path = require('path');
 
 const SERVICE = 777000;   // Telegram's own notifications (login codes): not a conversation
 const file = (ctx) => path.join(ctx.RAW, 'telegram', 'result.json');
+
+const span = (s) => (s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.round((s % 3600) / 60)}m` : s >= 60 ? `${Math.round(s / 60)}m` : `${s}s`);
 
 // A message's text is a string or a list of strings and { type, text } pieces (links, bold, mentions).
 const plain = (t) => (Array.isArray(t) ? t.map((p) => (typeof p === 'string' ? p : p.text || '')).join('') : t || '');
@@ -54,6 +58,7 @@ module.exports = {
     for (const c of data.chats?.list || []) {
       if (c.id === SERVICE) continue;
       const msgs = (c.messages || []).filter((m) => m.type === 'message' && m.date_unixtime);
+      const calls = (c.messages || []).filter((m) => m.type === 'service' && m.action === 'phone_call' && m.date_unixtime);
       const byId = new Map(msgs.map((m) => [m.id, m]));
       const thread = `Telegram: ${c.name && c.name !== 'null' ? c.name : 'deleted account'}`;
       for (const m of msgs) {
@@ -69,12 +74,33 @@ module.exports = {
           ref: { file: ctx.rel(file(ctx)), locator: `chat ${c.id}, message ${m.id}` },
         };
       }
+      for (const m of calls) {
+        const seconds = m.duration_seconds || 0;
+        const how = seconds ? span(seconds) : m.discard_reason === 'busy' ? 'declined' : m.discard_reason === 'missed' ? 'missed' : 'no answer';
+        yield {
+          id: `${c.id}:${m.id}`,
+          kind: 'call',
+          time: Number(m.date_unixtime) * 1000,
+          thread,
+          author: m.actor || 'deleted account',
+          text: `[call, ${how}]`,
+          data: { seconds },
+          ref: { file: ctx.rel(file(ctx)), locator: `chat ${c.id}, message ${m.id}` },
+        };
+      }
     }
   },
 
   lines(records) {
     const byThread = new Map();
-    for (const r of records) (byThread.get(r.thread) || byThread.set(r.thread, []).get(r.thread)).push(r);
-    return [...byThread].map(([thread, rs]) => ({ label: thread, text: `${rs.length} ${rs.length === 1 ? 'message' : 'messages'}`, ref: { file: rs[0].ref.file } }));
+    const calls = new Map();
+    for (const r of records) ((r.kind === 'call' ? calls : byThread).get(r.thread) || (r.kind === 'call' ? calls : byThread).set(r.thread, []).get(r.thread)).push(r);
+    const out = [...byThread].map(([thread, rs]) => ({ label: thread, text: `${rs.length} ${rs.length === 1 ? 'message' : 'messages'}`, ref: { file: rs[0].ref.file } }));
+    for (const [thread, rs] of calls) {
+      const on = rs.filter((r) => r.data?.seconds), off = rs.length - on.length;
+      const bits = [...(on.length ? [`${on.length} ${on.length === 1 ? 'call' : 'calls'} (${span(on.reduce((n, r) => n + r.data.seconds, 0))})`] : []), ...(off ? [`${off} unanswered`] : [])];
+      out.push({ label: thread.replace(/^Telegram:/, 'Telegram call:'), text: bits.join(', '), ref: { file: rs[0].ref.file } });
+    }
+    return out;
   },
 };

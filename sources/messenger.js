@@ -2,7 +2,9 @@
 // _raw/facebook/extracted/your_facebook_activity/messages/<folder>/<thread>/message_N.json, media beside them.
 // One record per message. The timeline gets one "**Messenger: Name**" line per thread per day for the inbox and
 // the threads that later moved to end-to-end encryption (e2ee_cutover; their later messages are messenger-e2ee);
-// archived, filtered and request threads are in source-dump.js and search but get no timeline lines.
+// archived, filtered and request threads are in source-dump.js and search but get no timeline lines. Calls are
+// messages with a call_duration (seconds; 0 for one nobody answered): the timeline gets a "**Messenger call: Name**"
+// line per thread per day with how many connected, for how long, and how many went unanswered.
 
 const fs = require('fs');
 const path = require('path');
@@ -14,6 +16,16 @@ const msgDir = (ctx) => path.join(root(ctx), 'your_facebook_activity', 'messages
 
 // Facebook writes UTF-8 bytes as latin1 code points
 const fixFb = (s) => (s && /[\u0080-ÿ]/.test(s) ? Buffer.from(s, 'latin1').toString('utf8') : s || '');
+
+// A call message: how long it lasted, or that it rang out. A group call writes "started a call" when it begins and
+// "The call ended" with the length when it's over, so the start is not a call of its own.
+function call(m) {
+  if (m.call_duration == null) return null;
+  const said = fixFb(m.content);
+  if (!m.call_duration && /\bstarted an? (?:video )?call\b/.test(said)) return { start: true };
+  return { seconds: m.call_duration || 0, video: /\bvideo\b/.test(said) };
+}
+const span = (s) => (s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.round((s % 3600) / 60)}m` : s >= 60 ? `${Math.round(s / 60)}m` : `${s}s`);
 
 module.exports = {
   id: 'messenger',
@@ -66,7 +78,7 @@ module.exports = {
               text: [m.is_unsent ? '[unsent]' : fixFb(m.content), reacts.length ? `(${reacts.join(', ')})` : ''].filter(Boolean).join(' '),
               attachments,
               links: m.share?.link ? [m.share.link] : [],
-              data: { label, folder },
+              data: { label, folder, ...(call(m) ? { call: call(m) } : {}) },
               ref: { file: ctx.rel(path.join(tdir, f)), locator: `message ${i + 1}` },
             };
           }
@@ -78,6 +90,20 @@ module.exports = {
   lines(records) {
     const byLabel = new Map();
     for (const r of records) if (ON_TIMELINE.has(r.data.folder) && !byLabel.has(r.data.label)) byLabel.set(r.data.label, r.ref.file);
-    return [...byLabel].map(([label, file]) => ({ label, ref: { file } }));
+    const out = [...byLabel].map(([label, file]) => ({ label, ref: { file } }));
+    const calls = new Map();
+    for (const r of records) {
+      const c = r.data.call;
+      if (!c || c.start || !ON_TIMELINE.has(r.data.folder)) continue;
+      const label = r.data.label.replace(/^Messenger:/, 'Messenger call:');
+      const t = calls.get(label) || calls.set(label, { n: 0, seconds: 0, video: 0, missed: 0, file: r.ref.file }).get(label);
+      if (c.seconds) { t.n++; t.seconds += c.seconds; if (c.video) t.video++; } else t.missed++;
+    }
+    for (const [label, t] of calls) {
+      const kind = t.n && t.video === t.n ? 'video call' : 'call';
+      const bits = [...(t.n ? [`${t.n} ${kind}${t.n === 1 ? '' : 's'} (${span(t.seconds)})`] : []), ...(t.missed ? [`${t.missed} unanswered`] : [])];
+      out.push({ label, text: bits.join(', '), ref: { file: t.file } });
+    }
+    return out;
   },
 };

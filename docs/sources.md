@@ -64,7 +64,9 @@ Request everything at takeout.google.com (choose .zip, 50 GB parts). Unzip all p
 |---|---|---|---|
 | Spotify | spotify.com/account/privacy: request **Extended streaming history** (all plays) and **Account data** | `_raw/Spotify/extracted/Spotify Extended Streaming History/` and `_raw/Spotify/extracted_2/Spotify Account Data/` | `parse-spotify.js`, `parse-spotify-account.js` |
 | Netflix | Account → Profile → Viewing activity → Download all | `_raw/netflix/NetflixViewingHistory.csv` | `parse-netflix.js` |
-| Amazon (orders, Prime Video, Kindle, Audible, Alexa) | amazon.com/hz/privacy-central/data-requests/preview.html, "Request All Your Data" | `_raw/amazon/extracted/` | `parse-amazon.js`, `parse-kindle.js`, `parse-alexa.js` |
+| Amazon (orders, Prime Video, Kindle, Audible, Alexa) | amazon.com/hz/privacy-central/data-requests/preview.html, "Request All Your Data" | `_raw/amazon/extracted/` (unzip every zip: Alexa's recordings and what they said are under `Additional Data/Alexa_*` in the larger ones) | `parse-amazon.js`, `parse-kindle.js`, `parse-alexa.js` (every request Alexa recorded, with whose voice it was) |
+| LinkedIn | linkedin.com → Settings → Data privacy → Get a copy of your data (the larger archive) | `_raw/LinkedIn/extracted/` | `run-source.js linkedin` (connections, endorsements, messages, job applications, posts, follows) |
+| Beeminder | nothing to request: the Android app's cache in an old phone's adb backup (`devices.adbBackup` in the config) | `_raw/<phone>/extracted/apps/com.beeminder.beeminder/` | `run-source.js beeminder` (each day's datapoints by goal, with their comments) |
 | Patreon | Settings → Privacy → Download your data | `_raw/Patreon/extracted/` | `parse-patreon.js` |
 | Steam | No export: save store.steampowered.com/account/history, help.steampowered.com/en/accountdata and your community pages (see `sources/steam.js`), or use `fetch-steam-api.js` | `_raw/steam/` | `run-source.js steam` (plugin `sources/steam.js`) |
 | Xbox | Microsoft's privacy export has no achievements; the script header describes pulling them from xbox.com. `fetch-openxbl.js` fills gaps. | `_raw/xbox/xbox-profile.json` | `parse-xbox.js` |

@@ -20,6 +20,11 @@ function words(m) {
   if (!text && !(m.attachments || []).length && m.stickers?.length) text = `[sticker ${m.stickers[0].name || ''}]`;
   if (!text && !(m.attachments || []).length && m.embeds?.length) text = `[embed ${m.embeds[0].title || m.embeds[0].url || ''}]`;
   if (m.type && m.type !== 'Default' && m.type !== 'Reply') text = `[${m.type}] ${text}`;
+  // a call's message, from whoever started it: "Started a call that lasted 90 minutes." Its end says when
+  if (m.type === 'Call' && m.callEndedTimestamp && !/lasted/.test(text)) {
+    const min = Math.round((Date.parse(m.callEndedTimestamp) - Date.parse(m.timestamp)) / 60e3);
+    if (Number.isFinite(min)) text = `[Call] Started a call that lasted ${min} minutes.`;
+  }
   return text;
 }
 

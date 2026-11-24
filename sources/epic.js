@@ -10,14 +10,15 @@
 
 const fs = require('fs');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const { tool } = require('../scripts/lib/documents');   // finds pdftotext in Git's folder too, where a scheduled run's PATH lacks it
 
 const mdy = (s) => { const m = s.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/); return m ? `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}` : null; };
 const LINKS = { xbl: 'Xbox', psn: 'PlayStation', nintendo: 'Nintendo', steam: 'Steam', github: 'GitHub', google: 'Google', apple: 'Apple', twitch: 'Twitch', discord: 'Discord', facebook: 'Facebook', vk: 'VK', lego: 'LEGO' };
 
 function pdfText(file, layout) {
-  try { return execFileSync('pdftotext', [...(layout ? ['-layout'] : []), '-enc', 'UTF-8', file, '-'], { encoding: 'utf8', maxBuffer: 1 << 28 }); }
-  catch { console.error(`can't read ${file} (pdftotext missing?)`); return ''; }
+  const text = tool('pdftotext', [...(layout ? ['-layout'] : []), '-enc', 'UTF-8', file, '-']);
+  if (text == null) console.error(`can't read ${file} (pdftotext missing?)`);
+  return text || '';
 }
 
 // ── the account report ("…-EpicGamesAccountData.pdf") ──

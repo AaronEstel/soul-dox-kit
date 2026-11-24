@@ -1,6 +1,7 @@
 // The Grok app's own export (accounts.x.ai → Download your data, separate from the X archive's Grok chats),
 // unzipped into _raw/Grok/extracted/ (ttl/30d/export_data/<uuid>/prod-grok-backend.json). Records: conversations
-// and Imagine posts. Timeline: a line per conversation, with its opening question; a line a day for Imagine.
+// and Imagine posts. Timeline: a line per conversation, with its opening question; a line a day for Imagine, with
+// how many images and videos were made and the first few prompts (a post made from an earlier one has none).
 
 const fs = require('fs');
 const path = require('path');
@@ -18,7 +19,6 @@ module.exports = {
   folder: 'Grok/extracted',
   detect: (ctx) => fs.existsSync(base(ctx)),
   dedupe: 'line',
-  identity: 'content',                 // ids here are positions in the export: a record is the same one by its kind, time and text
   dump: false,
 
   *read(ctx) {
@@ -35,15 +35,23 @@ module.exports = {
       yield { id: `conv:${c.id}`, kind: 'conversation', day, text: c.title || 'Untitled', data: { topic: truncate((first && message(first)) || c.title || 'Untitled', 120), images }, ref: { file: `${src} \`${c.id}\`` } };
     }
     for (const [i, p] of (data.media_posts || []).entries()) {
-      const day = dateOf(p.create_time);
-      if (day) yield { id: `imagine:${i}`, kind: 'imagine', day, text: p.prompt || '', ref: { file: src } };
+      const time = Date.parse(p.create_time);
+      if (!time) continue;
+      yield { id: `imagine:${p.id || i}`, kind: 'imagine', time, text: p.original_prompt || p.prompt || '', data: { video: p.media_type === 'video' }, ref: { file: src } };
     }
   },
 
   lines(records) {
     const out = records.filter((r) => r.kind === 'conversation').map((r) => ({ label: 'Grok', after: ' (app)', text: `"${truncate(r.text, 80)}"${r.data.images ? ` — generated ${r.data.images} image(s)` : ''} — "${r.data.topic}"`, ref: r.ref }));
     const im = records.filter((r) => r.kind === 'imagine');
-    if (im.length) out.push({ label: 'Grok Imagine', text: `generated ${im.length} image(s)`, ref: im[0].ref });
+    if (im.length) {
+      const count = (n, word) => (n ? [`${n} ${word}${n === 1 ? '' : 's'}`] : []);
+      const videos = im.filter((r) => r.data?.video).length;
+      const prompts = [...new Set(im.map((r) => (r.text || '').replace(/\s+/g, ' ').trim()).filter(Boolean))];
+      const shown = prompts.slice(0, 3).map((p) => `"${truncate(p, 140)}"`).join('; ');
+      const more = prompts.length > 3 ? ` (and ${prompts.length - 3} more prompts)` : '';
+      out.push({ label: 'Grok Imagine', text: `generated ${[...count(im.length - videos, 'image'), ...count(videos, 'video')].join(' and ')}${shown ? `: ${shown}${more}` : ''}`, ref: im[0].ref });
+    }
     return out;
   },
 };

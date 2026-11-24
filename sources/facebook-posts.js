@@ -2,7 +2,9 @@
 //   your_facebook_activity/posts/your_posts*.json, posts_on_other_pages*.json   statuses, shares, photos, check-ins
 //   your_facebook_activity/other_activity/notes.json                         notes (the export repeats them)
 // Posts' photos and videos are attachments. Timeline: a line per post in your_posts…_1.json; a day that already
-// cites that file is left alone, since rollups rewrite these lines.
+// cites that file is left alone, since rollups rewrite these lines. Posts on other people's profiles and pages
+// (posts_on_other_pages…) come in another shape, the text under label_values' "Message" and no word of whose
+// profile it was: each with text gets a "Facebook Post (on someone's profile or a page)" line.
 
 const fs = require('fs');
 const path = require('path');
@@ -58,11 +60,13 @@ module.exports = {
           if (d.place?.name) extras.push(`place: ${fixFb(d.place.name)}`);
           if (d.media?.uri && !/stickers_used/.test(d.media.uri)) attachments.push({ type: /\.(mp4|mov)$/i.test(d.media.uri) ? 'video' : 'photo', path: path.join(root(ctx), d.media.uri) });
         }
-        const text = (p.data || []).map((d) => fixFb(d.post)).filter(Boolean).join(' ');
+        const said = fixFb(((p.label_values || []).find((l) => l.label === 'Message') || {}).value || '').trim();   // the other-profiles file
+        for (const m of p.media || []) if (m.uri) attachments.push({ type: /\.(mp4|mov)$/i.test(m.uri) ? 'video' : 'photo', path: path.join(root(ctx), m.uri) });
+        const text = (p.data || []).map((d) => fixFb(d.post)).filter(Boolean).join(' ') || said;
         yield {
           id: `${f}:${i}`, kind: 'post', time: p.timestamp * 1000,
           thread: `FB ${fixFb(p.title) || 'post'}`, text: `${text}${extras.length ? ` (${extras.join('; ')})` : ''}`, attachments,
-          data: f === MAIN ? lineOf(p) : null,
+          data: f === MAIN ? lineOf(p) : said ? { label: 'Facebook Post', after: " (on someone's profile or a page)", text: said } : null,
           ref: { file: ctx.rel(path.join(postsDir, f)), locator: `post ${i + 1}` },
         };
       }
