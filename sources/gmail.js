@@ -1,9 +1,9 @@
 // Gmail: the messages' headers that scripts/parse-gmail.js saves from Google Takeout's mbox into
 // _raw/gmail/headers.jsonl (the mbox itself is too big to read whole). Messages before Gmail opened (April 2004)
 // are spam with forged dates and are left out. Timeline: a line a day for mail received (the first three senders
-// and subjects) and one for mail sent. The text of the owner's sent mail (_raw/gmail/sent.jsonl, from the same
-// script) makes no line of its own: source-dump.js and search read it as conversations, a thread a subject, with
-// identifiers masked. The viewer keeps its own mbox reader, which opens the messages themselves.
+// and subjects) and one for mail sent. The text of the threads the owner wrote in (his messages in
+// _raw/gmail/sent.jsonl, the others in replies.jsonl, both from the same script) makes no line of its own:
+// source-dump.js and search read it as conversations, a thread a Gmail thread, with identifiers masked. The viewer keeps its own mbox reader, which opens the messages themselves.
 
 const fs = require('fs');
 const path = require('path');
@@ -30,18 +30,25 @@ module.exports = {
       if (new Date(m.ms).toISOString().slice(0, 10) < '2004-04-01') continue;
       yield { id: `${i}`, kind: m.sent ? 'sent' : 'received', time: m.ms, text: m.subject, data: { from: m.from, to: m.to }, ref: { file: SRC } };
     }
-    const sent = path.join(ctx.RAW, 'gmail', 'sent.jsonl');
-    if (!fs.existsSync(sent)) return;
+    // the text of the threads the owner wrote in: his messages (sent.jsonl) and the others (replies.jsonl)
+    const mail = [];
+    for (const [f, sent] of [['sent.jsonl', true], ['replies.jsonl', false]]) {
+      const p = path.join(ctx.RAW, 'gmail', f);
+      if (fs.existsSync(p)) for (const line of fs.readFileSync(p, 'utf8').split('\n')) if (line) mail.push({ ...JSON.parse(line), sent });
+    }
+    mail.sort((a, b) => a.ms - b.ms);
+    const bare = (s) => (s || '').replace(/^((re|fwd?|fw|aw)\s*:\s*)+/i, '').trim() || '(no subject)';
+    const names = new Map();   // a thread's name: its first message's subject
+    for (const m of mail) { const t = m.thread || `subject:${bare(m.subject)}`; if (!names.has(t)) names.set(t, bare(m.subject)); m.t = t; }
     const seen = new Set();
-    for (const line of fs.readFileSync(sent, 'utf8').split('\n')) {
-      if (!line) continue;
-      const m = JSON.parse(line);
-      const id = `text:${m.ms}:${m.subject}`;
+    for (const m of mail) {
+      const id = m.sent ? `text:${m.ms}:${m.subject}` : `reply:${m.ms}:${m.from}:${m.subject}`;
       if (seen.has(id) || new Date(m.ms).toISOString().slice(0, 10) < '2004-04-01') continue;
+      if (!m.sent && /mail delivery (subsystem|system)|mailer-daemon|postmaster/i.test(m.from)) continue;   // bounces
       seen.add(id);
       const to = [m.to, m.cc].filter(Boolean).join(', ');
-      yield { id, kind: 'mail', time: m.ms, thread: `Gmail: ${m.subject.replace(/^((re|fwd?|fw):\s*)+/i, '') || '(no subject)'}`, author: ctx.config.owner.name,
-        people: to ? [to] : [], text: to ? `[to ${to}] ${m.text}` : m.text, ref: { file: SRC } };
+      yield { id, kind: 'mail', time: m.ms, thread: `Gmail: ${names.get(m.t)}`, author: m.sent ? ctx.config.owner.name : m.from,
+        people: m.sent ? (to ? [to] : []) : [m.from], text: m.sent && to ? `[to ${to}] ${m.text}` : m.text, ref: { file: SRC } };
     }
   },
 
