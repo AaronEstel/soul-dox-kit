@@ -60,6 +60,32 @@ module.exports = {
         data: { len: l?.length_in_minutes && l.length_in_minutes !== 'Not Available' ? ` (${dur(parseInt(l.length_in_minutes, 10) * 60000)})` : '', narrator: l?.audiobook_narrator && l.audiobook_narrator !== 'Not Available' ? `, narrated by ${l.audiobook_narrator}` : '' },
         ref: ref(pf) };
     }
+
+    // The Kindle library (Additional Data/Digital.Content.Ownership/*.json, a file a title): books that came in some
+    // way the orders don't show, such as free ones and those shared through Amazon Household. Titles in the digital
+    // orders or borrows (the amazon plugin's) are left to those; dictionaries, user guides and the Kindle copies that
+    // came with a paper book are left out.
+    const od = path.join(base(ctx), 'Additional Data', 'Digital.Content.Ownership');
+    if (fs.existsSync(od)) {
+      const orders = path.join(base(ctx), 'Your Amazon Orders');
+      // the amazon plugin keeps paid digital orders (not $0 ones) and every borrow
+      const known = new Set([
+        ...csv(path.join(orders, 'Digital Content Orders.csv')).filter((r) => r['Component Type'] === 'Price Amount' && parseFloat(r.Price)).map((r) => r.ASIN),
+        ...csv(path.join(orders, 'Digital Borrowed Items.csv')).map((r) => r.ASIN),
+      ]);
+      const HOW = { Purchase: 'added', KindleUnlimited: 'borrowed through Kindle Unlimited', PublicLibraryLending: 'borrowed from the library', Sharing: 'shared through Amazon Household', Prime: 'borrowed through Prime Reading' };
+      for (const f of fs.readdirSync(od).filter((f) => f.endsWith('.json')).sort()) {
+        let j; try { j = JSON.parse(fs.readFileSync(path.join(od, f), 'utf8')); } catch { continue; }
+        const res = j.resource || {}, name = res['Product Name'];
+        if (res.resourceType !== 'KindleEBook' || !name || name === 'Not Available' || known.has(res.ASIN)) continue;
+        for (const r of j.rights || []) {
+          const how = HOW[r.origin?.originType], time = Date.parse(r.acquiredDate || '');
+          if (!how || !Number.isFinite(time) || known.has(`${res.ASIN}:${r.acquiredDate}`)) continue;
+          known.add(`${res.ASIN}:${r.acquiredDate}`);   // the export lists some titles twice
+          yield { id: `owned:${res.ASIN}:${r.acquiredDate}`, kind: 'acquired', time, text: truncate(name, 70), data: { how }, ref: ref(path.join(od, f)) };
+        }
+      }
+    }
   },
 
   lines(records) {
@@ -70,6 +96,10 @@ module.exports = {
     if (sorted.length) out.push({ label: 'Kindle', text: `${dur(sorted.reduce((s, [, ms]) => s + ms, 0))} reading — ${sorted.slice(0, 3).map(([t]) => `"${t}"`).join(', ')}${sorted.length > 3 ? ` + ${sorted.length - 3} more` : ''}`, ref: records.find((r) => r.kind === 'reading').ref });
     for (const r of records.filter((r) => r.kind === 'finished')) out.push({ label: 'Kindle', text: `finished "${r.text}"`, ref: r.ref });
     for (const r of records.filter((r) => r.kind === 'audible')) out.push({ label: 'Audible', text: `purchased "${r.text}"${r.data.len}${r.data.narrator}`, ref: r.ref });
+    const got = records.filter((r) => r.kind === 'acquired');
+    const byHow = {};
+    for (const r of got) (byHow[r.data.how] ||= new Set()).add(`"${r.text}"`);
+    for (const [how, titles] of Object.entries(byHow)) out.push({ label: 'Kindle library', text: `${how} ${[...titles].join(', ')}`, ref: got[0].ref });
     return out;
   },
 };
