@@ -4,7 +4,9 @@
 // id, which is how a line is known to be there already.
 // Every message is a record too, so source-dump.js prints the conversations whole and the search index has them:
 // what was typed and what ChatGPT answered (the branch the conversation ended on), without system messages, custom
-// instructions, reasoning, code it ran and tool output.
+// instructions, reasoning, code it ran and tool output. Each version of the custom instructions is a record of its
+// own, on the day it was first in use (the export keeps them only in the conversations that ran under them), with
+// a line saying which half changed.
 
 const fs = require('fs');
 const path = require('path');
@@ -44,13 +46,19 @@ module.exports = {
   folder: 'llm-chats/OpenAI/extracted',
   detect: (ctx) => fs.existsSync(dir(ctx)),
   dedupe: 'line',
-  dump: { message: 'thread' },
+  dump: { message: 'thread', instructions: 'posts' },
 
   *read(ctx) {
-    const titles = new Set();
+    const titles = new Set(), versions = new Map();   // custom instructions: each version, when first seen
     for (const f of fs.readdirSync(dir(ctx)).filter((f) => f.startsWith('conversations-')).sort()) {
       for (const c of JSON.parse(fs.readFileSync(path.join(dir(ctx), f), 'utf8'))) {
         if (!c.create_time) continue;
+        for (const n of Object.values(c.mapping || {})) {
+          const u = n.message?.metadata?.user_context_message_data;
+          if (!u || !(u.about_user_message || u.about_model_message)) continue;
+          const k = `${u.about_user_message || ''}\u0000${u.about_model_message || ''}`, t = (n.message.create_time || c.create_time) * 1000;
+          if (!versions.has(k) || versions.get(k).t > t) versions.set(k, { t, u, file: f });
+        }
         const id = c.id || `${f}:${c.create_time}`, title = (c.title || 'Untitled').replace(/\n/g, ' ').trim();
         const ref = { file: `${ctx.rel(path.join(dir(ctx), f))}${c.id ? ` \`${c.id}\`` : ''}` };
         yield {
@@ -75,17 +83,28 @@ module.exports = {
         }
       }
     }
+    let prev = { about_user_message: '', about_model_message: '' };
+    for (const { t, u, file } of [...versions.values()].sort((a, b) => a.t - b.t)) {
+      const changed = [u.about_user_message !== prev.about_user_message && 'about him', u.about_model_message !== prev.about_model_message && 'how to respond'].filter(Boolean);
+      yield {
+        id: `instructions:${t}`, kind: 'instructions', time: t, author: ctx.config.owner.name,
+        text: `ChatGPT custom instructions (in use from here; changed: ${changed.join(' and ')})\n\nWhat ChatGPT should know about me:\n${u.about_user_message || '(empty)'}\n\nHow ChatGPT should respond:\n${u.about_model_message || '(empty)'}`,
+        data: { changed }, ref: { file: ctx.rel(path.join(dir(ctx), file)) },
+      };
+      prev = u;
+    }
   },
 
   // one line per conversation; its messages are for readers
   lines(records) {
-    return records.filter((r) => r.kind === 'conversation').map((r) => {
+    const set = records.filter((r) => r.kind === 'instructions').map((r) => ({ label: 'ChatGPT custom instructions', text: `changed ${r.data.changed.join(' and ')} (first seen in use; the dump has the text)`, ref: r.ref }));
+    return set.concat(records.filter((r) => r.kind === 'conversation').map((r) => {
       const imgs = r.data.images;
       return {
         label: 'ChatGPT', after: r.data.model ? ` [${r.data.model}]` : '',
         text: `"${r.text}"${imgs.length ? ` — generated ${imgs.length} image(s): "${imgs.slice(0, 2).map((p) => truncate(p)).join('", "')}"` : ''}`,
         ref: r.ref, seenAs: r.data.convo ? [r.data.convo] : [],
       };
-    });
+    }));
   },
 };
