@@ -1,6 +1,6 @@
 // TikTok (Settings → Account → Download your data, JSON), unzipped into _raw/tiktok/extracted/user_data_tiktok.json.
 // Records: posts, comments, DMs, likes, watch history (TikTok exports about five months), searches, follows and
-// reposts. Handles resolve through meta/aliases.json (platform "TikTok"). Timeline lines (no bold label, as they've
+// reposts, shares, favorite videos, followers and LIVEs watched. Handles resolve through meta/aliases.json (platform "TikTok"). Timeline lines (no bold label, as they've
 // always been): a line per post and comment, a line per DM thread per day, and daily counts for the rest.
 
 const fs = require('fs');
@@ -41,6 +41,15 @@ module.exports = {
       if (f.UserName) { const c = who(f.UserName); out.push(rec('follow', f.Date, i, { text: c !== f.UserName ? c : `@${f.UserName}` })); }
     }
     for (const [i, r] of (data['Your Activity']?.Reposts?.RepostList || []).entries()) out.push(rec('repost', r.Date, i, {}));
+    for (const [i, s] of (data['Your Activity']?.['Share History']?.ShareHistoryList || []).entries()) out.push(rec('share', s.Date, i, { links: s.Link ? [s.Link] : [], data: { how: s.Method || '' } }));
+    for (const [i, f] of (data['Likes and Favorites']?.['Favorite Videos']?.FavoriteVideoList || []).entries()) out.push(rec('favorite', f.Date, i, { links: f.Link ? [f.Link] : [] }));
+    for (const [i, f] of (data['Profile And Settings']?.Follower?.FansList || []).entries()) {
+      if (f.UserName) { const c = who(f.UserName); out.push(rec('follower', f.Date, i, { text: c !== f.UserName ? c : `@${f.UserName}` })); }
+    }
+    for (const [id, l] of Object.entries(data['TikTok Live']?.['Watch Live History']?.WatchLiveMap || {})) {
+      const t = l.WatchTime || l.Comments?.[0]?.CommentTime;
+      if (t) out.push(rec('live', t, id, {}));
+    }
     yield* out.filter(Boolean);
   },
 
@@ -61,6 +70,12 @@ module.exports = {
     const users = of('follow').map((r) => r.text);
     if (users.length) out.push({ text: `Followed on TikTok: ${users.slice(0, 8).join(', ')}${users.length > 8 ? ` +${users.length - 8} more` : ''}`, ref });
     count('repost', 'Reposted');
+    count('share', 'Shared');
+    count('favorite', 'Saved to favorites');
+    const fans = of('follower').map((r) => r.text);
+    if (fans.length) out.push({ text: `New TikTok followers: ${fans.slice(0, 8).join(', ')}${fans.length > 8 ? ` +${fans.length - 8} more` : ''}`, ref });
+    const lives = of('live').length;
+    if (lives) out.push({ text: `Watched ${lives} TikTok LIVE${lives > 1 ? 's' : ''}`, ref });
     return out;
   },
 };
