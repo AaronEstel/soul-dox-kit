@@ -4,6 +4,7 @@
 // them. One line a day, and one for a server joined:
 //   **Discord activity**: opened on the phone and PC; looked at Game Night and Book Club; DMs with Sam; 3 reactions (😂, ❤️)
 //   **Discord**: joined Game Night
+// Purchases (Nitro, shop items) come from Account/user_data_exports/discord_billing/payments.json, a line each.
 // Server and channel names come from the package's Servers/ and Messages/ indexes; a DM's name resolves through
 // meta/aliases.json (platform Discord), and is the handle when it doesn't.
 
@@ -64,6 +65,17 @@ module.exports = {
       joined.add(g);
       yield { id: `join:${g}`, kind: 'join', time: ms, text: '', data: { name }, ref };
     }
+    // purchases: Nitro and shop items (Account/user_data_exports/discord_billing/payments.json)
+    const pf = path.join(ctx.RAW, 'discord', 'extracted', 'Account', 'user_data_exports', 'discord_billing', 'payments.json');
+    if (fs.existsSync(pf)) {
+      let p = []; try { p = JSON.parse(fs.readFileSync(pf, 'utf8')); } catch { /* unreadable */ }
+      for (const x of Array.isArray(p) ? p : Object.values(p).find(Array.isArray) || []) {
+        const t = Date.parse(x.created_at || '');
+        if (!Number.isFinite(t) || !x.description) continue;
+        const refunded = x.amount_refunded && x.amount_refunded >= x.amount;
+        yield { id: `payment:${x.id}`, kind: 'payment', time: t, text: x.description, data: { usd: (x.amount || 0) / 100, refunded, failed: x.status !== 1 }, ref: { file: ctx.rel(pf) } };
+      }
+    }
   },
 
   lines(records) {
@@ -80,6 +92,7 @@ module.exports = {
     if (parts.length) out.push({ label: 'Discord activity', text: parts.join('; '), ref: records[0].ref });
     const joins = of('join');
     if (joins.length) out.push({ label: 'Discord', text: `joined ${list(joins.map((r) => r.data.name))}`, ref: joins[0].ref });
+    for (const r of of('payment')) out.push({ label: 'Discord purchase', text: `${r.text} ($${r.data.usd.toFixed(2)})${r.data.refunded ? ', refunded' : r.data.failed ? ', not completed' : ''}`, ref: r.ref });
     return out;
   },
 };
