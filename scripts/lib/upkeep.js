@@ -55,7 +55,7 @@ const EXPORTS = [
 
   // ---- ask the service ----
   { id: 'google-takeout', name: 'Google Takeout', by: 'request', every: 90, arrives: 2, url: 'https://takeout.google.com/',
-    plugins: ['gmail', 'google-activity', 'google-calendar', 'google-chat', 'google-drive', 'google-fit', 'google-games', 'google-keep', 'google-maps', 'google-play', 'google-voice', 'youtube', 'chrome', 'chrome-bookmarks'],
+    plugins: ['gmail', 'google-activity', 'google-calendar', 'google-chat', 'google-drive', 'google-fit', 'google-games', 'google-keep', 'google-maps', 'google-play', 'google-voice', 'youtube', 'chrome', 'chrome-bookmarks', 'google-tasks'],
     watch: ['google/extracted/Takeout'], keys: ['google/Mail'], after: [node('parse-gmail.js')],
     how: 'Select everything, My Activity as HTML. Takeout can also schedule an export every 2 months for a year. Unzip into _raw/google/extracted/.' },
   { id: 'facebook', name: 'Facebook and Messenger', by: 'request', every: 180, arrives: 2, url: 'https://accountscenter.facebook.com/info_and_permissions/dyi',

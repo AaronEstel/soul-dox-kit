@@ -1,7 +1,7 @@
 // Google Fit, from Google Takeout (_raw/google/extracted/Takeout/Fit/): Daily activity metrics/YYYY-MM-DD.csv
 // (steps, distance, calories, move minutes in 15-minute rows) and All Sessions/*.json (sleep and workouts).
 // Timeline: a line a day for activity (days with under 100 steps and 5 active minutes are left out), one for sleep,
-// and one per kind of workout.
+// one per kind of workout, and one for weight (All Data/raw_com.google.weight_*.json; the day's last reading).
 
 const fs = require('fs');
 const path = require('path');
@@ -36,6 +36,17 @@ module.exports = {
       // the file name starts with the session's (UTC) start, which is the day it's filed on
       yield { id: `session:${f}`, kind: s.fitnessActivity === 'sleep' ? 'sleep' : 'workout', day: f.slice(0, 10), data: { type: s.fitnessActivity, secs }, ref: { file: ctx.rel(path.join(sess, f)) } };
     }
+    // weight (All Data/raw_com.google.weight_*.json, in kg): each reading, from every app that wrote one
+    const all = path.join(dir(ctx), 'All Data'), seen = new Set();
+    for (const f of fs.existsSync(all) ? fs.readdirSync(all).filter((f) => /^raw_com\.google\.weight_/.test(f)).sort() : []) {
+      let j; try { j = JSON.parse(fs.readFileSync(path.join(all, f), 'utf8')); } catch { continue; }
+      for (const p of j['Data Points'] || []) {
+        const kg = p.fitValue?.[0]?.value?.fpVal, time = Math.round(Number(p.startTimeNanos) / 1e6);
+        if (!kg || !Number.isFinite(time) || seen.has(time)) continue;
+        seen.add(time);
+        yield { id: `weight:${time}`, kind: 'weight', time, data: { kg }, ref: { file: ctx.rel(path.join(all, f)) } };
+      }
+    }
   },
 
   lines(records, ctx) {
@@ -60,6 +71,8 @@ module.exports = {
       const name = type.charAt(0).toUpperCase() + type.slice(1);
       out.push({ label: 'Google Fit (workout)', text: n > 1 ? `${n}× ${name.toLowerCase()} (${fmt(secs)} total)` : `${name} (${fmt(secs)})`, ref: { file: `${ctx.rel(path.join(dir(ctx), 'All Sessions'))}/` } });
     }
+    const weight = records.filter((r) => r.kind === 'weight').at(-1);
+    if (weight) out.push({ label: 'Google Fit (weight)', text: `${(weight.data.kg * 2.20462).toFixed(1)} lb (${weight.data.kg.toFixed(1)} kg)`, ref: weight.ref });
     return out;
   },
 };
