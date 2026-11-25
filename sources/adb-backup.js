@@ -7,12 +7,15 @@
 //   Stock browser (browser2.db): history keeps each page's LAST visit, so a day lists pages last visited then;
 //     bookmarks go by the day they were made (synced through Google, so some predate the phone).
 //   Reddit is fun (browserhistory.db): links opened from the app.
+//   TagTime (timepiedata): the pings answered, each with its time and tags, as a line a day.
 // Texts aren't in an adb backup (the telephony provider refuses); see scripts/convert-gosms-backup.js.
 
 const fs = require('fs');
 const path = require('path');
 const { aliasResolver, norm, CALL_TYPES } = require('../scripts/lib/android-sms');
 
+// TagTime tags as typed, spelled out where the meaning is plain; the rest stay as they were
+const TAGS = { wrk: 'work', drvng: 'driving', lnch: 'lunch', shwr: 'shower', wrt: 'writing', jrnl: 'journaling', tlkng: 'talking', mov: 'movie', nofic: 'nonfiction', cmx: 'comics', fb: 'Facebook', game: 'gaming', eat: 'eating' };
 const toMs = (v) => { let n = Number(v); if (!n) return 0; if (n < 1e11) n *= 1000; else if (n > 1e14) n = Math.floor(n / 1000); return n; };
 const JUNK = /^(google\.com: (search|url)|Webpage not available|Redirecting\.*|Categories|Contact|Search settings - Search Help|Message From Your SMS Contact)$/;
 const tally = (items) => { const n = {}; for (const x of items.filter((x) => x && !JUNK.test(x))) n[x] = (n[x] || 0) + 1; return Object.entries(n).map(([k, c]) => (c > 1 ? `${k} (${c})` : k)); };
@@ -89,6 +92,23 @@ module.exports = {
     const rdb = open(R);
     for (const [i, r] of rows(rdb, 'SELECT uri, accessed FROM uri_history WHERE accessed > 0').entries()) yield { id: `reddit:${i}`, kind: 'reddit', time: toMs(r.accessed), text: redditLink(String(r.uri)), ref: ref(R) };
     rdb.close();
+
+    // TagTime (random pings asking "what are you doing?"): the answered ones, with their tags; "OFF" is what the
+    // app records for a ping that went unanswered. The backup left a journal beside the database, so it's read
+    // from a copy (opening it in place would need to write).
+    const T = 'bsoule.tagtime/db/timepiedata';
+    if (fs.existsSync(path.join(apps, T))) {
+      const tmp = path.join(require('os').tmpdir(), `souldox-tagtime-${process.pid}.db`);
+      fs.copyFileSync(path.join(apps, T), tmp);
+      const tdb = new DatabaseSync(tmp);
+      for (const r of rows(tdb, `SELECT p._id id, p.ping ping, p.notes notes, group_concat(t.tag, ' ') tags FROM pings p
+          LEFT JOIN tag_ping tp ON tp.ping_id = p._id LEFT JOIN tags t ON t._id = tp.tag_id GROUP BY p._id`)) {
+        const tags = String(r.tags || '').split(' ').filter((t) => t && t !== 'OFF'), notes = String(r.notes || '').trim();
+        if (tags.length || notes) yield { id: `tagtime:${r.id}`, kind: 'tagtime', time: toMs(r.ping), text: [tags.map((t) => TAGS[t] || t).join(', '), notes].filter(Boolean).join(' — '), ref: ref(T) };
+      }
+      tdb.close();
+      fs.rmSync(tmp, { force: true });
+    }
   },
 
   lines(records, ctx) {
@@ -114,6 +134,14 @@ module.exports = {
     const rd = of('reddit');
     // the old line had no space after its colon; kept so it still matches
     if (rd.length) out.push({ time: rd[0].time, label: `Reddit is fun (${SHORT})`, aside: `${rd.length} link${rd.length > 1 ? 's' : ''} opened`, after: `:${capList(tally(rd.map((x) => x.text)), 12)}`, ref: rd[0].ref });
+    const tt = of('tagtime');
+    if (tt.length) {
+      const { localStamp } = require('../scripts/lib/local-time');
+      const runs = [];   // pings in a row with the same answer: "00:03–06:34 bed (17)"
+      for (const x of tt) { const last = runs.at(-1); if (last && last.text === x.text) { last.to = x.time; last.n++; } else runs.push({ text: x.text, from: x.time, to: x.time, n: 1 }); }
+      const hm = (ms) => localStamp(ms).time;
+      out.push({ label: `TagTime (${SHORT})`, aside: `${tt.length} ping${tt.length > 1 ? 's' : ''} answered`, text: runs.map((r) => (r.n > 1 ? `${hm(r.from)}–${hm(r.to)} ${r.text} (${r.n})` : `${hm(r.from)} ${r.text}`)).join('; '), ref: tt[0].ref });
+    }
     return out;
   },
 };
