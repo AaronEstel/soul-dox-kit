@@ -6,7 +6,8 @@
 // keep citing the archive they first came from. What a tweet replied to or quoted comes from
 // fetch-twitter-context.js (_raw/twitter-context/).
 // Timeline: one line per tweet (not retweets), one per DM conversation per day, one per group DM per day, and one
-// per day for the likes (dated by the liked tweet; see likedTweets in lib/twitter-context.js).
+// per day for the likes (dated by the liked tweet; see likedTweets in lib/twitter-context.js); and one each for a
+// screen-name change, a deleted tweet the archive kept, and a tweet posted to a community.
 
 const fs = require('fs');
 const path = require('path');
@@ -97,6 +98,20 @@ module.exports = {
       const names = twitterNames(data);
       const seen = had.get(acct.accountId) || had.set(acct.accountId, new Set()).get(acct.accountId);
       const first = (key) => !seen.has(key) && seen.add(key);
+
+      // screen-name changes, deleted tweets and tweets posted to a community (their own files)
+      const opt = (f) => (fs.existsSync(path.join(data, f)) ? loadJS(path.join(data, f)) : []);
+      for (const { screenNameChange: { screenNameChange: c } = {} } of opt('screen-name-change.js')) {
+        if (c?.changedAt && first(`rename:${c.changedAt}`)) yield { id: `${acct.accountId}:rename:${c.changedAt}`, kind: 'extra', time: Date.parse(c.changedAt), text: `@${c.changedFrom} → @${c.changedTo}`, data: { label: 'Twitter screen name changed' }, ref: { file } };
+      }
+      for (const [f, label] of [['deleted-tweets.js', `Twitter @${handle} (deleted tweet)`], ['community-tweet.js', `Twitter @${handle} (in a community)`]]) {
+        for (const { tweet: t } of opt(f)) {
+          if (!t?.created_at || !first(`${f}:${t.id_str}`)) continue;
+          const text = cleanText(expandTco(t.full_text || '', t));
+          yield { id: `${acct.accountId}:${f}:${t.id_str}`, kind: 'extra', time: Date.parse(t.created_at), text, links: (t.entities?.urls || []).map((u) => u.expanded_url).filter(Boolean),
+            data: { label: `${label}${t.in_reply_to_screen_name ? ` (reply to @${t.in_reply_to_screen_name})` : ''}` }, ref: { file } };
+        }
+      }
 
       if (fs.existsSync(path.join(data, 'tweets.js'))) {
         const media = mediaById(path.join(data, 'tweets_media'));
@@ -200,6 +215,8 @@ module.exports = {
     for (const r of records) {
       if (r.kind === 'like') {
         (likes.get(r.data.handle) || likes.set(r.data.handle, []).get(r.data.handle)).push(r);
+      } else if (r.kind === 'extra') {
+        out.push({ label: r.data.label, text: r.text, ref: { file: r.ref.file } });
       } else if (r.kind === 'post') {
         if (r.data.full.startsWith('RT @')) continue;
         const text = cleanText(r.data.full);
