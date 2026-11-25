@@ -59,7 +59,7 @@ const EXPORTS = [
     watch: ['google/extracted/Takeout'], keys: ['google/Mail'], after: [node('parse-gmail.js')],
     how: 'Select everything, My Activity as HTML. Takeout can also schedule an export every 2 months for a year. Unzip into _raw/google/extracted/.' },
   { id: 'facebook', name: 'Facebook and Messenger', by: 'request', every: 180, arrives: 2, url: 'https://accountscenter.facebook.com/info_and_permissions/dyi',
-    plugins: ['facebook-activity', 'facebook-comments', 'facebook-posts', 'messenger'], watch: ['facebook/extracted'],
+    plugins: ['facebook-activity', 'facebook-comments', 'facebook-posts', 'facebook-dating', 'messenger'], watch: ['facebook/extracted'],
     how: 'Download your information: JSON, all time, high quality. Unzip into _raw/facebook/extracted/.' },
   { id: 'messenger-e2ee', name: 'Messenger encrypted chats', by: 'request', every: 180, arrives: 1, plugins: ['messenger-e2ee'], watch: ['facebook-e2ee/extracted'],
     how: 'Messenger → Privacy & safety → End-to-end encrypted chats → Message storage → Download secure storage data. Unzip into _raw/facebook-e2ee/extracted/.' },
