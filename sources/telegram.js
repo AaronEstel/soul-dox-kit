@@ -2,7 +2,9 @@
 // _raw/telegram/ (result.json beside the chats/ folder of media). One record per message; the timeline gets one
 // line per chat per day ("Telegram: Sam: 7 messages"), and source-dump.js prints the conversations. Calls are
 // service messages (action phone_call, with duration_seconds when it connected and a discard_reason): each is a
-// record in its chat, and the timeline gets a "Telegram call: Sam" line per chat per day.
+// record in its chat, and the timeline gets a "Telegram call: Sam" line per chat per day. Reactions are records in
+// their chat too, on the day reacted ("[reacted 👍 to Sam: "…"]"), counted on the chat's line; a contact joining
+// Telegram gets a line of its own.
 
 const fs = require('fs');
 const path = require('path');
@@ -74,6 +76,18 @@ module.exports = {
           ref: { file: ctx.rel(file(ctx)), locator: `chat ${c.id}, message ${m.id}` },
         };
       }
+      // reactions: who reacted to what, when (the export keeps the latest few reactors of each emoji)
+      for (const m of msgs) for (const r of m.reactions || []) for (const [k, who] of (r.recent || []).entries()) {
+        const t = Date.parse(who.date || '');
+        if (!Number.isFinite(t)) continue;
+        const said = words(m, byId).replace(/\s+/g, ' ');
+        yield { id: `${c.id}:${m.id}:reaction:${r.emoji || r.document_id || 'custom'}:${who.from_id || k}`, kind: 'reaction', time: t, thread, author: who.from || 'deleted account',
+          text: `[reacted ${r.emoji || '(custom emoji)'} to ${m.from === who.from ? 'their own message' : `${m.from || 'a message'}`}: "${said.slice(0, 80)}${said.length > 80 ? '…' : ''}"]`,
+          ref: { file: ctx.rel(file(ctx)), locator: `chat ${c.id}, message ${m.id}` } };
+      }
+      for (const m of (c.messages || []).filter((m) => m.type === 'service' && m.action === 'joined_telegram' && m.date_unixtime)) {
+        yield { id: `${c.id}:${m.id}`, kind: 'joined', time: Number(m.date_unixtime) * 1000, thread, author: m.actor || c.name || 'someone', text: '[joined Telegram]', ref: { file: ctx.rel(file(ctx)), locator: `chat ${c.id}, message ${m.id}` } };
+      }
       for (const m of calls) {
         const seconds = m.duration_seconds || 0;
         const how = seconds ? span(seconds) : m.discard_reason === 'busy' ? 'declined' : m.discard_reason === 'missed' ? 'missed' : 'no answer';
@@ -94,8 +108,15 @@ module.exports = {
   lines(records) {
     const byThread = new Map();
     const calls = new Map();
-    for (const r of records) ((r.kind === 'call' ? calls : byThread).get(r.thread) || (r.kind === 'call' ? calls : byThread).set(r.thread, []).get(r.thread)).push(r);
-    const out = [...byThread].map(([thread, rs]) => ({ label: thread, text: `${rs.length} ${rs.length === 1 ? 'message' : 'messages'}`, ref: { file: rs[0].ref.file } }));
+    const out = [];
+    for (const r of records.filter((r) => r.kind === 'joined')) out.push({ label: `Telegram: ${r.author}`, text: 'joined Telegram', ref: { file: r.ref.file } });
+    for (const r of records.filter((r) => r.kind === 'message' || r.kind === 'call' || r.kind === 'reaction')) ((r.kind === 'call' ? calls : byThread).get(r.thread) || (r.kind === 'call' ? calls : byThread).set(r.thread, []).get(r.thread)).push(r);
+    for (const [thread, rs] of byThread) {
+      const n = rs.filter((r) => r.kind === 'message').length, re = rs.length - n;
+      // a day with messages keeps its old wording; reactions are added after
+      const parts = [...(n ? [`${n} ${n === 1 ? 'message' : 'messages'}`] : []), ...(re ? [`${re} ${re === 1 ? 'reaction' : 'reactions'}`] : [])];
+      out.push({ label: thread, text: parts.join(', '), ref: { file: rs[0].ref.file } });
+    }
     for (const [thread, rs] of calls) {
       const on = rs.filter((r) => r.data?.seconds), off = rs.length - on.length;
       const bits = [...(on.length ? [`${on.length} ${on.length === 1 ? 'call' : 'calls'} (${span(on.reduce((n, r) => n + r.data.seconds, 0))})`] : []), ...(off ? [`${off} unanswered`] : [])];

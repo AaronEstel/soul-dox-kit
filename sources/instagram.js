@@ -78,8 +78,10 @@ module.exports = {
     }
 
     // DMs: one thread per inbox folder; the timeline names it by each file's title, as Instagram does
-    const inbox = path.join(B, 'your_instagram_activity', 'messages', 'inbox');
+    // message_requests/ (messages from people the owner didn't follow, never accepted) are read the same way
     const self = ctx.config.owner.displayNames || [];
+    for (const [box, kindOf] of [['inbox', 'Instagram DM'], ['message_requests', 'Instagram message request']]) {
+    const inbox = path.join(B, 'your_instagram_activity', 'messages', box);
     for (const t of fs.existsSync(inbox) ? fs.readdirSync(inbox) : []) {
       const dir = path.join(inbox, t);
       if (!fs.statSync(dir).isDirectory()) continue;
@@ -87,7 +89,7 @@ module.exports = {
       const shown = files.filter(({ f }) => /^message_\d+\.json$/.test(f)).map(({ j }) => fix(j.title)).filter(Boolean).at(-1) || t;
       for (const { f, j } of files) {
         const others = (j.participants || []).map((p) => fix(p.name || '')).filter((n) => n && !self.includes(n));
-        const label = `Instagram DM: ${fix(j.title || '') || others[0] || t}`;
+        const label = `${kindOf}: ${fix(j.title || '') || others[0] || t}`;
         for (const [i, m] of (j.messages || []).entries()) {
           if (!m.timestamp_ms) continue;
           // a reel or post sent in the chat: whose it was and its caption, which is all the export says of it
@@ -95,8 +97,8 @@ module.exports = {
           const shared = caption || owner ? `[shared${owner ? ` a post by ${owner}` : ''}${caption ? `: "${caption.length > 300 ? `${caption.slice(0, 300).replace(/\s+\S*$/, '')}…` : caption}"` : ''}]` : '';
           const reacts = (m.reactions || []).map((r) => `${fix(r.reaction)} ${fix(r.actor || '').split(' ')[0]}`.trim());
           yield {
-            id: `dm:${t}/${f}:${i}`, kind: 'message', time: m.timestamp_ms,
-            thread: `Instagram DM: ${shown} (${t})`, author: fix(m.sender_name), text: [fix(m.content || ''), shared, reacts.length ? `(${reacts.join(', ')})` : ''].filter(Boolean).join(' '),
+            id: `${box === 'inbox' ? 'dm' : 'request'}:${t}/${f}:${i}`, kind: 'message', time: m.timestamp_ms,
+            thread: `${kindOf}: ${shown} (${t})`, author: fix(m.sender_name), text: [fix(m.content || ''), shared, reacts.length ? `(${reacts.join(', ')})` : ''].filter(Boolean).join(' '),
             attachments: [...mediaOf(ctx, m.photos), ...mediaOf(ctx, m.videos).map((a) => ({ ...a, type: 'video' })), ...mediaOf(ctx, m.audio_files).map((a) => ({ ...a, type: 'voice' }))],
             links: m.share?.link ? [m.share.link] : [],
             data: { label, dm: true },
@@ -104,6 +106,7 @@ module.exports = {
           };
         }
       }
+    }
     }
   },
 
