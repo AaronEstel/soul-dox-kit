@@ -8,6 +8,8 @@
 //     bookmarks go by the day they were made (synced through Google, so some predate the phone).
 //   Reddit is fun (browserhistory.db): links opened from the app.
 //   TagTime (timepiedata): the pings answered, each with its time and tags, as a line a day.
+//   Google Maps (da_destination_history, search_history.db): directions asked for and searches, a line a day each.
+//   Pandora (pandora.db): stations made.
 // Texts aren't in an adb backup (the telephony provider refuses); see scripts/convert-gosms-backup.js.
 
 const fs = require('fs');
@@ -96,19 +98,46 @@ module.exports = {
     // TagTime (random pings asking "what are you doing?"): the answered ones, with their tags; "OFF" is what the
     // app records for a ping that went unanswered. The backup left a journal beside the database, so it's read
     // from a copy (opening it in place would need to write).
+    // Databases the backup left a journal beside are read from a copy (opening one in place would need to write)
+    const copied = function* (rel, each) {
+      if (!fs.existsSync(path.join(apps, rel))) return;
+      const tmp = path.join(require('os').tmpdir(), `souldox-${path.basename(rel)}-${process.pid}.db`);
+      fs.copyFileSync(path.join(apps, rel), tmp);
+      const cdb = new DatabaseSync(tmp);
+      try { yield* each(cdb); } finally { cdb.close(); fs.rmSync(tmp, { force: true }); }
+    };
     const T = 'bsoule.tagtime/db/timepiedata';
-    if (fs.existsSync(path.join(apps, T))) {
-      const tmp = path.join(require('os').tmpdir(), `souldox-tagtime-${process.pid}.db`);
-      fs.copyFileSync(path.join(apps, T), tmp);
-      const tdb = new DatabaseSync(tmp);
+    yield* copied(T, function* (tdb) {
       for (const r of rows(tdb, `SELECT p._id id, p.ping ping, p.notes notes, group_concat(t.tag, ' ') tags FROM pings p
           LEFT JOIN tag_ping tp ON tp.ping_id = p._id LEFT JOIN tags t ON t._id = tp.tag_id GROUP BY p._id`)) {
         const tags = String(r.tags || '').split(' ').filter((t) => t && t !== 'OFF'), notes = String(r.notes || '').trim();
         if (tags.length || notes) yield { id: `tagtime:${r.id}`, kind: 'tagtime', time: toMs(r.ping), text: [tags.map((t) => TAGS[t] || t).join(', '), notes].filter(Boolean).join(' — '), ref: ref(T) };
       }
-      tdb.close();
-      fs.rmSync(tmp, { force: true });
-    }
+    });
+
+    // Google Maps: directions asked for (the place, or its street and town; house numbers left out) and searches
+    const MD = 'com.google.android.apps.maps/db/da_destination_history', MS = 'com.google.android.apps.maps/db/search_history.db';
+    const place = (title, address) => { const a = String(address || '').replace(/^\d+[A-Z]?\s+/, '').replace(/\s+\d{5}(-\d{4})?$/, '').replace(/,\s*[A-Z]{2}$/, ''); return title ? `${title}${a ? ` (${a})` : ''}` : a; };
+    yield* copied(MD, function* (mdb) {
+      for (const r of rows(mdb, 'SELECT time, dest_title, dest_address FROM destination_history')) {
+        const p = place(r.dest_title, r.dest_address);
+        if (p) yield { id: `maps-to:${r.time}`, kind: 'directions', time: toMs(r.time), text: p, ref: ref(MD) };
+      }
+    });
+    yield* copied(MS, function* (sdb) {
+      for (const r of rows(sdb, 'SELECT _id, data1, displayQuery, timestamp FROM suggestions WHERE timestamp > 0')) {
+        const q = String(r.displayQuery || r.data1 || '').replace(/^\d+\s+/, '').replace(/[,\s]*\b\d{5}(-\d{4})?\b/g, '').trim();
+        if (q) yield { id: `maps-search:${r._id}`, kind: 'mapsearch', time: toMs(r.timestamp), text: q, ref: ref(MS) };
+      }
+    });
+
+    // Pandora: the stations made, on the day each was
+    const PS = 'com.pandora.android/db/pandora.db';
+    yield* copied(PS, function* (pdb) {
+      for (const r of rows(pdb, 'SELECT stationId, stationName, dateCreated FROM stations WHERE dateCreated > 0')) {
+        yield { id: `pandora:${r.stationId}`, kind: 'station', time: toMs(r.dateCreated), text: String(r.stationName || '').trim(), ref: ref(PS) };
+      }
+    });
   },
 
   lines(records, ctx) {
@@ -142,6 +171,12 @@ module.exports = {
       const hm = (ms) => localStamp(ms).time;
       out.push({ label: `TagTime (${SHORT})`, aside: `${tt.length} ping${tt.length > 1 ? 's' : ''} answered`, text: runs.map((r) => (r.n > 1 ? `${hm(r.from)}–${hm(r.to)} ${r.text} (${r.n})` : `${hm(r.from)} ${r.text}`)).join('; '), ref: tt[0].ref });
     }
+    const dirs = of('directions');
+    if (dirs.length) out.push({ time: dirs[0].time, label: `Google Maps (${SHORT})`, aside: 'directions', text: [...new Set(dirs.map((r) => r.text))].join('; '), ref: dirs[0].ref });
+    const ms = of('mapsearch');
+    if (ms.length) out.push({ time: ms[0].time, label: `Google Maps (${SHORT})`, aside: 'searched', text: [...new Set(ms.map((r) => `"${r.text}"`))].join(', '), ref: ms[0].ref });
+    const st = of('station');
+    if (st.length) out.push({ label: `Pandora (${SHORT})`, aside: 'station made', text: [...new Set(st.map((r) => r.text))].join(', '), ref: st[0].ref });
     return out;
   },
 };
