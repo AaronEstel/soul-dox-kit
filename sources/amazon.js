@@ -3,6 +3,8 @@
 // Activity/Viewing History.csv and Your Prime Video Library & Purchases/Purchases and Rentals.csv. Order numbers
 // only group an order's items; they're never written. Timeline: a line a day for each kind (orders, Prime Video,
 // digital purchases, subscription payments, borrows, rentals and purchases); a child profile's viewing is counted.
+// From Additional Data/ and Your Returns & Refunds/: reviews (their last version), returns (named by the order's
+// items), subscriptions started and cancelled, and devices or apps signed in to the account, a line each.
 
 const fs = require('fs');
 const path = require('path');
@@ -66,6 +68,40 @@ module.exports = {
       const day = (r['Origin Time'] || '').slice(0, 10), title = (r.Title || '').replace(/^"|"$/g, '');
       if (day && title) yield { id: `pvp:${i}`, kind: r['Offer Type'] === 'RENTAL' ? 'rental' : 'pvpurchase', day, text: title, ref: ref(PVP) };
     }
+
+    const NA = /^(Not (Available|Applicable)|)$/;
+    // reviews: the last version of each
+    const REV = 'Additional Data/Retail.CustomerReviews/datasets/Retail.CustomerReviews.ReviewsVersions1/Retail.CustomerReviews.ReviewsVersions1.csv';
+    const reviews = new Map();
+    for (const r of read(REV)) if (r.ASIN && r.SubmissionTime && (!reviews.has(r.ASIN) || +r.VersionID > +reviews.get(r.ASIN).VersionID)) reviews.set(r.ASIN, r);
+    for (const r of reviews.values()) {
+      const words = [r.Title, r.Text].filter((x) => x && !NA.test(x)).join(': ');
+      yield { id: `review:${r.ASIN}`, kind: 'review', time: Date.parse(r.SubmissionTime), text: r.ProductName || '', data: { stars: r.StarRating, words }, ref: ref(REV) };
+    }
+    // returns, named by the order's items
+    const items = new Map();
+    for (const r of read(ORDERS)) if (r['Order ID'] && r['Product Name']) (items.get(r['Order ID']) || items.set(r['Order ID'], []).get(r['Order ID'])).push(r['Product Name']);
+    const RET = 'Your Returns & Refunds/Returns Status.csv';
+    for (const [i, r] of read(RET).entries()) {
+      const when = Date.parse(r['Date of Return'] || r['Return Creation Date'] || '');
+      if (!Number.isFinite(when)) continue;
+      const what = items.get(r['Order ID']) || [];
+      yield { id: `return:${i}`, kind: 'return', time: when, text: what.length > 1 ? `something from an order of ${titles(what, 2)}` : what.length ? titles(what, 2) : 'an order', data: { reason: NA.test(r['Return Reason'] || '') || /unknown/i.test(r['Return Reason']) ? '' : r['Return Reason'], amount: /^\d/.test(r['Return Amount'] || '') ? r['Return Amount'] : '' }, ref: ref(RET) };
+    }
+    // subscriptions started and ended (Audible, Kindle Unlimited, Alexa+ and the like)
+    const SUBS = 'Additional Data/Digital.Subscriptions.1/Subscriptions.csv', HIST = 'Additional Data/Digital.Subscriptions.1/Subscription Status History.csv';
+    const plans = new Map(read(SUBS).map((s) => [s.SubscriptionId, `${s.ServiceProvider && !NA.test(s.ServiceProvider) ? s.ServiceProvider : 'a subscription'}${s.ContractTimeInterval && !NA.test(s.ContractTimeInterval) ? ` (${s.ContractTimeInterval})` : ''}`]));
+    for (const [i, h] of read(HIST).entries()) {
+      const t = Date.parse(h.SubscriptionStatusStartDate || ''), how = (h.StatusTransitionReason || '').replace(/^Subscription /, '').toLowerCase();
+      if (Number.isFinite(t) && how && !NA.test(how)) yield { id: `subscription-status:${i}`, kind: 'substatus', time: t, text: plans.get(h.SubscriptionId) || 'a subscription', data: { how }, ref: ref(HIST) };
+    }
+    // devices and apps signed in to the account
+    const REG = 'Additional Data/registration/registration.csv';
+    for (const [i, r] of read(REG).entries()) {
+      const t = Date.parse(r.FirstTimeRegistered || '');
+      const name = [r['Amazon Device Model Name'], r.DeviceModel].find((x) => x && !NA.test(x) && x !== '0') || r.AccountName || '';
+      if (Number.isFinite(t) && name) yield { id: `device:${i}`, kind: 'device', time: t, text: name.replace(/\s+/g, ' ').trim(), ref: ref(REG) };
+    }
   },
 
   lines(records) {
@@ -93,6 +129,10 @@ module.exports = {
     if (of('borrow').length) out.push({ label: 'Kindle Unlimited borrow', text: titles(of('borrow').map((r) => r.text), 3), ref: of('borrow')[0].ref });
     if (of('rental').length) out.push({ label: 'Prime Video rental', text: titles(of('rental').map((r) => r.text)), ref: of('rental')[0].ref });
     if (of('pvpurchase').length) out.push({ label: 'Prime Video purchase', text: titles(of('pvpurchase').map((r) => r.text)), ref: of('pvpurchase')[0].ref });
+    for (const r of of('review')) out.push({ label: 'Amazon review', text: `${'★'.repeat(+r.data.stars || 0)} ${truncate(r.text, 70)}${r.data.words ? ` — "${truncate(r.data.words, 200)}"` : ''}`, ref: r.ref });
+    for (const r of of('return')) out.push({ label: 'Amazon return', text: `${r.text}${r.data.reason ? ` — ${r.data.reason.toLowerCase()}` : ''}${r.data.amount ? ` ($${r.data.amount} back)` : ''}`, ref: r.ref });
+    for (const r of of('substatus')) out.push({ label: 'Amazon subscription', text: `${r.text} ${r.data.how}`, ref: r.ref });
+    if (of('device').length) out.push({ label: 'Amazon account: device signed in', text: [...new Set(of('device').map((r) => r.text))].join(', '), ref: of('device')[0].ref });
     return out;
   },
 };
