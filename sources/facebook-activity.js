@@ -86,6 +86,25 @@ module.exports = {
     for (const [i, p] of arr(json(PK)).entries()) {
       if (p.timestamp) yield rec(PK, i, p.timestamp, 'Facebook Poke', names.includes(fix(p.poker)) ? `poked ${fix(p.pokee)}` : `poked by ${fix(p.poker)}`);
     }
+    const PL = "your_facebook_activity/pages/pages_you've_liked.json";
+    for (const [i, p] of arr(json(PL)).entries()) if (p.timestamp && p.name) yield rec(PL, i, p.timestamp, 'Facebook Page Liked', fix(p.name));
+    const TP = 'your_facebook_activity/posts/places_you_have_been_tagged_in.json';
+    for (const [i, p] of arr(json(TP)).entries()) {
+      const v = Object.fromEntries((p.label_values || []).map((l) => [l.label, l.value ?? l.timestamp_value]));
+      if (v['Visit time'] && v['Place name']) yield rec(TP, i, v['Visit time'], 'Facebook: tagged at a place', fix(v['Place name']));
+    }
+    // unfollowed (people, pages and groups) and tagged in photos: a line a day each
+    const UF = 'preferences/feed/feed.json', UP = "your_facebook_activity/pages/pages_and_profiles_you've_unfollowed.json";
+    for (const s of arr(json(UF))) for (const [i, e] of (s.entries || []).entries()) {
+      if (e.timestamp && e.data?.name) yield { id: `${UF}:${i}`, kind: 'visit', time: e.timestamp * 1000, data: { what: 'unfollow', name: fix(e.data.name) }, ref: { file: ctx.rel(path.join(root(ctx), UF)) } };
+    }
+    for (const [i, e] of arr(json(UP)).entries()) {
+      if (e.timestamp && e.title) yield { id: `${UP}:${i}`, kind: 'visit', time: e.timestamp * 1000, data: { what: 'unfollow', name: fix(e.title) }, ref: { file: ctx.rel(path.join(root(ctx), UP)) } };
+    }
+    const PT = "your_facebook_activity/activity_you're_tagged_in/photos_and_videos_you're_tagged_in.json";
+    for (const [i, e] of arr(json(PT)).entries()) {
+      if (e.timestamp) yield { id: `${PT}:${i}`, kind: 'tagged', time: e.timestamp * 1000, data: {}, ref: { file: ctx.rel(path.join(root(ctx), PT)) } };
+    }
     // searches and marketplace listings looked at: a line a day each, like the visits below
     const S = 'logged_information/search/your_search_history.json';
     for (const [i, s] of arr(json(S)).entries()) {
@@ -109,8 +128,10 @@ module.exports = {
   },
 
   lines(records) {
-    const out = records.filter((r) => r.kind !== 'visit').map((r) => ({ ...r.data, ref: r.ref }));
-    for (const [what, label] of [['event', 'Facebook events looked at'], ['group', 'Facebook groups visited'], ['search', 'Facebook searches'], ['listing', 'Facebook Marketplace listings looked at']]) {
+    const out = records.filter((r) => r.kind === 'activity').map((r) => ({ ...r.data, ref: r.ref }));
+    const tagged = records.filter((r) => r.kind === 'tagged');
+    if (tagged.length) out.push({ label: 'Facebook: tagged in photos', aside: `${tagged.length}`, ref: tagged[0].ref });
+    for (const [what, label] of [['event', 'Facebook events looked at'], ['group', 'Facebook groups visited'], ['search', 'Facebook searches'], ['listing', 'Facebook Marketplace listings looked at'], ['unfollow', 'Facebook unfollowed']]) {
       const seen = records.filter((r) => r.kind === 'visit' && r.data.what === what).sort((a, b) => a.time - b.time);
       if (!seen.length) continue;
       const names = [...new Set(seen.map((r) => r.data.name))];
