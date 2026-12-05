@@ -2,6 +2,8 @@
 // (steps, distance, calories, move minutes in 15-minute rows) and All Sessions/*.json (sleep and workouts).
 // Timeline: a line a day for activity (days with under 100 steps and 5 active minutes are left out), one for sleep,
 // one per kind of workout, and one for weight (All Data/raw_com.google.weight_*.json; the day's last reading).
+// Walks with GPS (Activities/*.tcx) get a line each saying where they went, once scripts/fetch-fit-places.js has
+// named the places (_raw/google/fit-places.json).
 
 const fs = require('fs');
 const path = require('path');
@@ -35,6 +37,17 @@ module.exports = {
       if (secs < 60) continue;
       // the file name starts with the session's (UTC) start, which is the day it's filed on
       yield { id: `session:${f}`, kind: s.fitnessActivity === 'sleep' ? 'sleep' : 'workout', day: f.slice(0, 10), data: { type: s.fitnessActivity, secs }, ref: { file: ctx.rel(path.join(sess, f)) } };
+    }
+    // where GPS-tracked walks went (scripts/fetch-fit-places.js names Fit/Activities/*.tcx into _raw/google/fit-places.json)
+    const placesFile = path.join(ctx.RAW, 'google', 'fit-places.json');
+    if (fs.existsSync(placesFile)) {
+      for (const [f, p] of Object.entries(JSON.parse(fs.readFileSync(placesFile, 'utf8')))) {
+        const m = f.match(/^(\d{4}-\d{2}-\d{2})T(\d{2})_(\d{2})_(\d{2})(?:\.\d+)?([-+]\d{2})_(\d{2})_PT(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?_([^.]+)\.tcx$/);
+        if (!m || !p.start) continue;
+        const time = Date.parse(`${m[1]}T${m[2]}:${m[3]}:${m[4]}${m[5]}:${m[6]}`);
+        const secs = (+(m[7] || 0)) * 3600 + (+(m[8] || 0)) * 60 + Math.round(+(m[9] || 0));
+        if (Number.isFinite(time)) yield { id: `walk:${f}`, kind: 'walk', time, data: { start: p.start, far: p.far || null, km: p.km, secs, sport: m[10].replace(/[,_].*$/, '').toLowerCase() }, ref: { file: ctx.rel(path.join(dir(ctx), 'Activities', f)) } };
+      }
     }
     // weight (All Data/raw_com.google.weight_*.json, in kg): each reading, from every app that wrote one
     const all = path.join(dir(ctx), 'All Data'), seen = new Set();
@@ -70,6 +83,15 @@ module.exports = {
     for (const [type, { n, secs }] of byType) {
       const name = type.charAt(0).toUpperCase() + type.slice(1);
       out.push({ label: 'Google Fit (workout)', text: n > 1 ? `${n}× ${name.toLowerCase()} (${fmt(secs)} total)` : `${name} (${fmt(secs)})`, ref: { file: `${ctx.rel(path.join(dir(ctx), 'All Sessions'))}/` } });
+    }
+    // a place: its name, else its road; with the area, and the town unless `town` says it's the same one
+    const where = (p, town) => [p.name || p.road, p.area !== (p.name || p.road) ? p.area : '', p.town !== town ? p.town : ''].filter(Boolean).join(', ');
+    for (const r of records.filter((r) => r.kind === 'walk').sort((a, b) => a.time - b.time)) {
+      const { start, far, km, secs, sport } = r.data;
+      const from = where(start, null);
+      const to = far && where(far, start.town);
+      const text = to && to !== from ? `from ${from} out to ${to} (${km} km out, ${fmt(secs)})` : `around ${from} (${fmt(secs)})`;
+      out.push({ time: r.time, label: `Google Fit (${sport})`, text, ref: r.ref });
     }
     const weight = records.filter((r) => r.kind === 'weight').at(-1);
     if (weight) out.push({ label: 'Google Fit (weight)', text: `${(weight.data.kg * 2.20462).toFixed(1)} lb (${weight.data.kg.toFixed(1)} kg)`, ref: weight.ref });
