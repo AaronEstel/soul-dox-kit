@@ -122,7 +122,13 @@ function maskPII(text) {
     .replace(/\b(Apt|Apartment)\.?\s*#?\s*\d{1,5}[A-Za-z]?\b/g, '$1 [unit]')
     .replace(/\b(dial\s+)#?\d{2,6}\b/gi, '$1[code]')
     // bank details texted to family: "Routing number: 123456789", "account # 1234567890"
-    .replace(/(\b(?:routing|account|acct)\s*(?:number|num|no\.?|#)?\s*:?\s*)\d{4,17}\b/gi, '$1[number]')
+    .replace(/(\b(?:routing|transit|account|acct)\s*(?:transit\s*)?(?:number|num|no\.?|#)?\s*:?\s*)\d{4,17}\b/gi, '$1[number]')
+    // a social security number as forms print it, with or without a label
+    .replace(/\b\d{3}-\d{2}-\d{4}\b/g, '[SSN]')
+    // a phone number written as bare digits where the words say what it is: "changed his phone number to 5745550123"
+    .replace(/(\b(?:phone|cell|mobile)(?:\s+(?:number|no\.?|#))?(?:\s+(?:to|is|was))?\s*:?\s*)\+?\d{10,11}\b/gi, '$1[phone]')
+    // a calendar entry whose whole title is a long number (a confirmation or tracking number saved as an event)
+    .replace(/(\*\*Google Calendar\*\*[^\n]*?: \*\*)\d{9,}(\*\*)/g, '$1[number]$2')
     .replace(/(\border\s*\[?#?)[A-Za-z]?\d{6,}\b/gi, '$1[order]')
     .replace(/(?<=\border\b[^"·]{0,40})#\d{6,}\b/gi, '#[order]')
     .replace(/(\[order\])(?:[ -]\d{3,})+\b/g, '$1')

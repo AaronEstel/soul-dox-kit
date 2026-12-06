@@ -304,7 +304,10 @@ function dumpRecords(inRange, want = () => true, { all = false, ids = false, fro
       const ms = msOf(r);
       if (!inRange(ms)) continue;
       const t = r.thread || p.name || p.id;
-      const mask = p.maskDump ? scrub : (s) => s;   // maskDump: the source is full of identifiers (phone texts)
+      // What a rollup reads is masked like everything else (identifiers, former names): the words stay, and
+      // nothing that mustn't be copied into the archive is in front of the reader. maskDump: false leaves a
+      // plugin's text as the export has it.
+      const mask = p.maskDump === false ? (s) => s : scrub;
       const show = ids && r.ref && r.ref.locator ? (s) => `${mask(s)} [${r.ref.locator}]` : mask;
       if (mode === 'posts') {
         const body = recordText(r), head = `${t}${r.author ? ` (${r.author})` : ''}`;

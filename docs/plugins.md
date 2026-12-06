@@ -43,7 +43,8 @@ module.exports = {
                                        // 'content' when ids are positions in the export (see "Kept records")
   keep: true,                          // false: records a later read lacks are let go, not kept (a photo library)
   family: 'example',                   // optional: another --only name that includes it (messenger-e2ee: 'messenger')
-  maskDump: false,                     // true: mask identifiers in what source-dump.js prints too (phone texts)
+  maskDump: true,                      // false: leave this plugin's text unmasked in what source-dump.js prints
+                                       // (by default the dump masks identifiers and former names, like day lines)
 
   // Optional: anything the source keeps besides day lines, after a real run (Keep saves long notes to memory/)
   finish(records, ctx) { return 'a one-line report, or null'; },
