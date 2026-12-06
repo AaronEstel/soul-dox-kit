@@ -114,6 +114,10 @@ function maskPII(text) {
     // "SMS passcodes: 1111111 2222222 ...", "654321 is your security code"
     .replace(/\b((?:code|passcode|pin|otp)s?(?: for [\w.' -]{1,30}?)? is\s*|(?:passcode|pin|otp)s?:\s*|purchase code\s+)\d{4,8}\b/gi, '$1[code]')
     .replace(/\b\d{4,8}(?= is your (?:[\w-]+ )?(?:code|passcode|pin)\b)/gi, '[code]')
+    // "PIN 1234", "pin number 1234", "pin # 1234" (a library card's, a voicemail's)
+    .replace(/(\bpin(?:\s+(?:number|no\.?))?\s*[#=-]?\s*)\d{4,8}\b/gi, '$1[code]')
+    // a phone number inside a link: <tel:1%20(800)%20555-0123>
+    .replace(/<?\btel:[+\d%().-]{7,}>?/gi, '[phone]')
     .replace(/(\[code\])(?:\s+\d{4,8}\b)+/g, '$1')
     .replace(/(\[code\])(?:[ -][A-Z0-9]{3,6})+\b/g, '$1')
     .replace(/(\btracking (?:number|no\.?|#)\s*:?\s*)[A-Z0-9]{8,30}\b/gi, '$1[tracking number]')
