@@ -63,4 +63,10 @@ function localMidnight(day) {
   return guess - offset;
 }
 
-module.exports = { zoneAt, homeZoneAt, localStamp, localMidnight, useUtc };
+// "1:15 AM" on the owner's clock at that moment, for lines that say when something began
+function clock12(ms) {
+  const { time } = localStamp(ms), h = +time.slice(0, 2);
+  return `${((h + 11) % 12) + 1}:${time.slice(3)} ${h < 12 ? 'AM' : 'PM'}`;
+}
+
+module.exports = { zoneAt, homeZoneAt, localStamp, localMidnight, clock12, useUtc };

@@ -6,6 +6,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { clock12 } = require('../scripts/lib/local-time');
 
 const file = (ctx) => path.join(ctx.RAW, 'xbox', 'xbox-profile.json');
 const list = (arr, max = 6) => {
@@ -46,7 +47,8 @@ module.exports = {
   },
 
   lines(records, ctx) {
-    const clock = new Intl.DateTimeFormat('en-US', { timeZone: ctx.config.timezone, hour: 'numeric', minute: '2-digit' });
+    // on the owner's clock where they lived then, not the zone they live in now
+    const clock = { format: (d) => clock12(d.getTime()) };
     const out = [];
     const games = new Map();
     for (const r of records.filter((r) => r.kind === 'achievement')) {

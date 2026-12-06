@@ -9,6 +9,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { clock12 } = require('../scripts/lib/local-time');
 
 const MONTHS = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
 const EXPORT_YEAR = 2026;   // Steam's account pages leave the current year off ("Jan 4 @ 7:48pm")
@@ -53,7 +54,8 @@ module.exports = {
 
   *read(ctx) {
     const dir = path.join(ctx.RAW, 'steam');
-    const { clock, local } = clockFor(ctx.config.timezone);
+    // the export writes times in the zone it was made in; lines show them on the owner's clock where they lived then
+    const { local } = clockFor(ctx.config.timezone), clock = clock12;
     const short = ctx.config.steam.shortNames || {};
     const who = (name) => { const slug = ctx.aliases.slug('Steam', name); return slug ? short[slug] || ctx.aliases.name('Steam', name) : 'a Steam friend'; };
     let n = 0;

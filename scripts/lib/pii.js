@@ -76,7 +76,7 @@ function maskPII(text) {
     .replace(/\b[A-Za-z0-9._%+-]+@\s?(?:gmail|yahoo|hotmail|outlook|aol|icloud)\b(?:\s?\.\s?com\b)?/gi, a => maskEmail(a.replace(/\s/g, '').replace(/@(\w+)$/, '@$1.com')))
     .replace(/\b(order)\s*#?\s?[0-9D]\d{2}-\d{7}-\d{7}\b/gi, '$1')
     .replace(/#?\s?\b[0-9D]\d{2}-\d{7}-\d{7}\b/g, '[order]')
-    .replace(/(?<![\d-])(?:\+?1[ .-]?)?\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}(?![\d-])/g, '[phone]')
+    .replace(/(?<![\d-])(?:\+?1[ .-]?)?\(?\d{3}\)?(?:[ .-]| [.-] )\d{3}(?:[ .-]| [.-] )\d{4}(?![\d-])/g, '[phone]')
     .replace(/(?<![\w/=])\+\d{10,14}\b/g, '[phone]')
     .replace(/(Etsy Purchase from [^()]{1,60}\()\d{8,12}\)/g, '$1[order])')
     // ten digits run together and standing alone, as texted or searched ("his number is 5555550123",
