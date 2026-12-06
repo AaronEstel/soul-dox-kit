@@ -66,6 +66,9 @@ const STREET_NAMES = config.pii.streetNames.join('|');
 
 function maskPII(text) {
   if (typeof text !== 'string') return text;
+  // a message that is nothing but a number is an answer to "what's your social?" or "remind me your pin?"
+  // (a year stays: "2015")
+  if (/^\s*\d{4,12}\s*$/.test(text) && !/^\s*(?:19|20)\d{2}\s*$/.test(text)) return text.replace(/\d+/, '[number]');
   return text
     .replace(/(\*\*Google Calendar\*\* )\[([^\]\s]+@[^\]\s]+)\]/g, (m, p, addr) => `${p}[${calendarName(addr)}]`)
     .replace(/([A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})\.ics\b/g, (m, addr) => `${calendarName(addr)}.ics`)
