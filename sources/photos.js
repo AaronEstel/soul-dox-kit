@@ -6,7 +6,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { localStamp } = require('../scripts/lib/local-time');
+const { localStamp, localMidnight } = require('../scripts/lib/local-time');
 
 const file = (ctx) => path.join(ctx.RAW, 'immich', 'photos.jsonl');
 const PER_DAY = 12;
@@ -51,6 +51,35 @@ const gist = (c) => {
   return s.length > 320 ? `${s.slice(0, 317).replace(/\s+\S*$/, '')}…` : s;
 };
 
+// When a picture was taken. A camera writes the time on its own clock, and many (older phones, every plain camera)
+// don't say which zone that clock is in. Immich then reads the clock time as if it were UTC, so a photo taken at
+// 6:36 PM in Indiana comes out as 2:36 PM, and one taken at 2 AM lands on the day before. Such a picture shows
+// here as a clock time equal to its UTC time; when it came from a camera (it names its make, or its file name
+// carries the same clock time), the clock time is taken as the owner's wall clock where they were living.
+// A file with no camera time of its own (a screenshot, a saved image) is dated by the file, which is a true moment,
+// and is left alone; so are Pixel "PXL_" names, which are written in UTC.
+// config.photos.clocks then corrects cameras whose clock was simply wrong:
+//   [{ device: 'Canon EOS DIGITAL REBEL', hours: -12, from: '2006-01-01', to: '2006-12-31' }]
+const NAME_TIME = /(?:^|\D)((?:19|20)\d{2})[-_.]?(\d{2})[-_.]?(\d{2})[-_ T.]?(\d{2})[-_.:]?(\d{2})[-_.:]?(\d{2})(?:\D|$)/;
+function taken(a, clocks) {
+  let ms = a.time;
+  const wall = a.local ? Date.parse(`${a.local}:00Z`) : NaN;
+  if (Number.isFinite(wall) && Math.abs(wall - a.time) < 120e3 && a.zone == null && !/^PXL_/.test(a.name || '')) {
+    const n = (a.name || '').match(NAME_TIME);
+    const named = n && Math.abs(Date.UTC(+n[1], +n[2] - 1, +n[3], +n[4], +n[5]) - wall) < 120e3;
+    if (a.device || named) {
+      // the wall-clock minute on the owner's clock that day, keeping the seconds
+      const [h, m] = a.local.slice(11).split(':').map(Number);
+      ms = localMidnight(a.local.slice(0, 10)) + h * 3600e3 + m * 60e3 + (a.time % 60e3);
+    }
+  }
+  for (const c of clocks) {
+    const day = new Date(ms).toISOString().slice(0, 10);
+    if (c.device && (a.device || '').includes(c.device) && (!c.from || day >= c.from) && (!c.to || day <= c.to)) ms += (c.hours || 0) * 3600e3;
+  }
+  return ms;
+}
+
 module.exports = {
   id: 'photos',
   name: 'Photos',
@@ -70,6 +99,7 @@ module.exports = {
     const spans = (ctx.config.photos && ctx.config.photos.albumSpans) || {};   // album -> [first day, last day]
     const savedAlbum = (x) => saved.some((re) => re.test(x.replace(/^google-photos\//, '')));
     const all = fs.readFileSync(file(ctx), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((a) => Number.isFinite(a.time));
+    for (const a of all) a.time = taken(a, (ctx.config.photos && ctx.config.photos.clocks) || []);
     // the same shot uploaded twice (from Google Photos and again from the phone or card) has the same time to the
     // second: keep one, with what both copies know
     const seen = new Map();

@@ -125,12 +125,16 @@ const unS = (s) => s.replace(/(\w)(?:es|s)\b/g, '$1');
 // just before such an addition, after its last bracket, is tried as well.
 function correctedEntries(existing) {
   const out = [];
-  for (const e of existing.split(/\n(?=- (?:\[[^\]\n]*\] )?\*\*)/).filter((x) => /\[[^\]\n]*\]/.test(x))) {
-    const body = e.split(' — *Source:')[0];
+  for (const e of existing.split(/\n(?=- (?:\[[^\]\n]*\] )?\*\*)/)) {
+    // a line's own [HH:MM] is not a correction: taken as one, "- [18:25] **Blog post (x)**: …" would stand for
+    // every other blog post of the day
+    const time = (e.match(/^- \[\d{1,2}:\d{2}\] /) || [''])[0];
+    const body = e.slice(time.length).split(' — *Source:')[0];
+    if (!/\[[^\]\n]*\]/.test(body)) continue;
     const last = body.lastIndexOf(']');
     const cuts = [body];
     for (const m of body.slice(last).matchAll(/ \(| — /g)) cuts.push(body.slice(0, last + m.index));
-    for (const c of cuts) out.push(new RegExp(`^${c.split(/\[[^\]\n]*\]/).map((p) => esc(unS(p))).join('[^\\n]{0,40}?')}`));
+    for (const c of cuts) out.push(new RegExp(`^${esc(unS(time))}${c.split(/\[[^\]\n]*\]/).map((p) => esc(unS(p))).join('[^\\n]{0,40}?')}`));
   }
   return out;
 }

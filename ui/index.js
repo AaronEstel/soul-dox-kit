@@ -148,6 +148,18 @@ function cleanName(name) {
   return name.replace(/\s*\([^)]*\)/g, '').replace(/\s*"[^"]*"/g, '').replace(/\s+/g, ' ').trim();
 }
 
+// First names that, in this line, belong to somebody else: the line gives the name with a surname no dossier has
+// ("Brian Null", a character in a story, where the only Brian with a dossier is someone else). The bare first
+// name isn't taken for the dossier's person anywhere in such a line. (public/app.js does the same when it links.)
+const NOT_SURNAMES = /^(?:I|Jr|Sr|II|III|Mon|Tue|Wed|Thu|Fri|Sat|Sun|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|January|February|March|April|May|June|July|August|September|October|November|December|The|And|But|Then|Also|He|She|They|We|It|His|Her|Their|Facebook|Messenger|Discord|Twitter|Google)$/;
+function namesakes(line, patternMap) {
+  const out = new Set();
+  for (const m of line.matchAll(/(?<![\w@/])([A-Z][a-z]+) ([A-Z][a-z'’-]+)(?![\w])/g)) {
+    if (patternMap.has(m[1]) && !patternMap.has(`${m[1]} ${m[2]}`) && !NOT_SURNAMES.test(m[2]) && !patternMap.has(m[2])) out.add(m[1]);
+  }
+  return out;
+}
+
 function buildPeople(root) {
   const dir = path.join(root, 'people');
   let aliases = {};
@@ -344,9 +356,12 @@ function build(root, { sync = true, log = () => {} } = {}) {
     if (day.namesKey !== namesKey) {
       day.people = {};
       day.namesKey = namesKey;
-      if (regex) for (const m of day.text.matchAll(regex)) {
-        const slug = patternMap.get(m[0]);
-        if (slug) day.people[slug] = (day.people[slug] || 0) + 1;
+      if (regex) for (const line of day.text.split('\n')) {
+        const others = namesakes(line, patternMap);
+        for (const m of line.matchAll(regex)) {
+          const slug = patternMap.get(m[0]);
+          if (slug && !others.has(m[0])) day.people[slug] = (day.people[slug] || 0) + 1;
+        }
       }
     }
     for (const [slug, n] of Object.entries(day.people)) bySlug.get(slug).mentions.set(day.date, n);

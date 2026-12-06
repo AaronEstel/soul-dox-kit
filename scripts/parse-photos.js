@@ -73,6 +73,7 @@ async function main() {
     const e = a.exifInfo || {};
     kept.push({
       id: a.id, type: a.type === 'VIDEO' ? 'video' : 'photo', time: Date.parse(a.fileCreatedAt), local: (a.localDateTime || '').slice(0, 16),
+      ...(e.timeZone ? { zone: e.timeZone } : {}),   // the zone the camera gave, when it gave one (sources/photos.js)
       name: a.originalFileName, screenshot: /screenshot|screen_?shot|scrnli/i.test(a.originalFileName || ''),
       // taken with a camera, by the EXIF make or a camera app's file name; the rest were saved or received
       camera: Boolean(e.make) || CAMERA_NAME.test(a.originalFileName || ''),

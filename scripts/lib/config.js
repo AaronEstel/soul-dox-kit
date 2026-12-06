@@ -79,7 +79,8 @@ const DEFAULTS = {
   // aiPaths and libraryPaths: where Immich external libraries of generated pictures and of other collections are
   // mounted (path prefixes), so the viewer can tell them from camera photos; deviantart: show "Post to DA" in the
   // viewer (needs immich_deviantart.py running beside Immich)
-  photos: { savedAlbums: [], albumSpans: {}, aiPaths: [], libraryPaths: [], deviantart: false },
+  // clocks: cameras whose clock was wrong, [{ device: 'part of the make and model', hours: -12, from?, to? }]
+  photos: { savedAlbums: [], albumSpans: {}, clocks: [], aiPaths: [], libraryPaths: [], deviantart: false },
   captionHost: 'localhost',
 };
 

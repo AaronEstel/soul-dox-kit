@@ -301,6 +301,7 @@ async function decorateLinks(root) {
 }
 
 // Walk text nodes, wrapping dates (that exist) and dossier names in links.
+const NOT_SURNAMES = /^(?:I|Jr|Sr|II|III|Mon|Tue|Wed|Thu|Fri|Sat|Sun|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|January|February|March|April|May|June|July|August|September|October|November|December|The|And|But|Then|Also|He|She|They|We|It|His|Her|Their|Facebook|Messenger|Discord|Twitter|Google)$/;
 function linkify(root, { dates, people }) {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode: (n) => (n.parentElement.closest('a, code, pre, .src') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
@@ -313,8 +314,15 @@ function linkify(root, { dates, people }) {
     let last = 0;
     const matches = [];
     if (dates) for (const m of text.matchAll(DATE_RE)) if (state.dateSet.has(m[1])) matches.push({ i: m.index, len: m[0].length, href: `#/d/${m[1]}`, cls: 'date' });
-    if (people && state.peopleRe) for (const m of text.matchAll(state.peopleRe)) {
-      const slug = state.peopleMap.get(m[0]); if (slug) matches.push({ i: m.index, len: m[0].length, href: `#/p/${slug}`, cls: 'person' });
+    if (people && state.peopleRe) {
+      // a first name this text gives with a surname no dossier has ("Brian Null") is somebody else here
+      const others = new Set();
+      for (const m of text.matchAll(/(?<![\w@/])([A-Z][a-z]+) ([A-Z][a-z'’-]+)(?![\w])/g)) {
+        if (state.peopleMap.has(m[1]) && !state.peopleMap.has(`${m[1]} ${m[2]}`) && !NOT_SURNAMES.test(m[2]) && !state.peopleMap.has(m[2])) others.add(m[1]);
+      }
+      for (const m of text.matchAll(state.peopleRe)) {
+        const slug = state.peopleMap.get(m[0]); if (slug && !others.has(m[0])) matches.push({ i: m.index, len: m[0].length, href: `#/p/${slug}`, cls: 'person' });
+      }
     }
     if (!matches.length) continue;
     matches.sort((a, b) => a.i - b.i);

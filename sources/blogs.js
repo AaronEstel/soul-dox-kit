@@ -31,7 +31,8 @@ module.exports = {
       for (const [i, p] of blog.posts.entries()) {
         const ref = { file: p.textFrom || `_raw/${blog.dir}/ (title and date from an archive page)` };
         yield {
-          id: `${blog.dir}:${i}`, kind: 'post', day: p.date.slice(0, 10), time: Date.parse(p.date),
+          // a post with a time is filed on the owner's local day at that moment; one known only by its date, on that date
+          id: `${blog.dir}:${i}`, kind: 'post', ...(p.untimed ? { day: p.date.slice(0, 10) } : { time: Date.parse(p.date) }),
           thread: `Blog post (${blog.name}) "${p.title}"${p.untimed ? ' (date only)' : ''}`, text: `\n${p.text || '(text not archived)'}`,
           data: { label: `Blog post (${blog.name})`, untimed: p.untimed, line: `"${p.title}" ${p.text ? `(${words(p.text)} words) — ${excerpt(p.text)}` : "— title and date only; the text wasn't archived"}` },
           ref,
@@ -39,7 +40,7 @@ module.exports = {
         for (const [j, c] of p.comments.entries()) {
           if (!c.date) continue;
           yield {
-            id: `${blog.dir}:${i}:${j}`, kind: 'comment', day: c.date.slice(0, 10), time: Date.parse(c.date),
+            id: `${blog.dir}:${i}:${j}`, kind: 'comment', time: Date.parse(c.date),
             thread: `Blog comment (${blog.name}) by ${c.author} on "${p.title}"`, text: c.text,
             data: { label: `Blog comment (${blog.name})`, line: `${c.author === owner ? `${owner} replied` : `${c.author} commented`} on "${p.title}" — ${excerpt(c.text, 200)}` },
             ref: { file: p.textFrom || `_raw/${blog.dir}/` },
