@@ -119,6 +119,14 @@ function maskPII(text) {
     .replace(/\b\d{4,8}(?= is your (?:[\w-]+ )?(?:code|passcode|pin)\b)/gi, '[code]')
     // "PIN 1234", "pin number 1234", "pin # 1234" (a library card's, a voicemail's)
     .replace(/(\bpin(?:\s+(?:number|no\.?))?\s*[#=-]?\s*)\d{4,8}\b/gi, '$1[code]')
+    // a product or licence key: three or more hyphenated groups of capitals and digits, with a letter among them
+    .replace(/\b(?=[A-Z0-9-]*[A-Z])(?=[A-Z0-9-]*\d)[A-Z0-9]{4,5}(?:-[A-Z0-9]{4,5}){2,5}\b/g, '[key]')
+    // a reference, invoice, case or statement number said as one
+    .replace(/(\b(?:reference|ref|confirmation|case|ticket|invoice|statement|claim)\s*(?:number|num|no\.?|id)?\s*:?\s*#?\s*)\d{6,}\b/gi, '$1[number]')
+    // a bare run of twelve or more digits that isn't part of a link or a file path (an invoice or account number)
+    .replace(/(?<![\w/=.%-])\d{12,}(?![\w/])/g, '[number]')
+    // a unit number after a street: "1500 Treat Blvd #214"
+    .replace(/(\b(?:Blvd|St|Ave|Rd|Dr|Ln|Ct|Pl|Way|Street|Avenue|Road|Drive|Lane|Court|Place|Boulevard)\.?,?\s+)#\s?\d{1,5}[A-Za-z]?\b/g, '$1[unit]')
     // a phone number inside a link: <tel:1%20(800)%20555-0123>
     .replace(/<?\btel:[+\d%().-]{7,}>?/gi, '[phone]')
     .replace(/(\[code\])(?:\s+\d{4,8}\b)+/g, '$1')
