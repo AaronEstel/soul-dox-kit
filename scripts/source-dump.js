@@ -244,7 +244,8 @@ if (!has('--days-only')) {
   threads.sort((a, b) => a.msgs[0].ms - b.msgs[0].ms || (a.title < b.title ? -1 : a.title > b.title ? 1 : 0));
   if (threads.length && !flat) print('\n(In conversations, "^" is the same sender as the line above.)');
   for (const t of threads) {
-    print(`\n### ${t.title} — ${t.msgs.length} messages`);
+    // (a heading can carry an identifier too: a mail thread named for an address)
+    print(`\n### ${flat ? t.title : P.scrub(t.title)} — ${t.msgs.length} messages`);
     let day = null, last = null, run = 0;
     for (const m of t.msgs) {
       const s = localStamp(m.ms);
