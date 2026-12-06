@@ -132,6 +132,8 @@ function maskPII(text) {
     .replace(/(\b(?:routing|transit|account|acct)\s*(?:transit\s*)?(?:number|num|no\.?|#)?\s*:?\s*)\d{4,17}\b/gi, '$1[number]')
     // a social security number as forms print it, with or without a label
     .replace(/\b\d{3}-\d{2}-\d{4}\b/g, '[SSN]')
+    // and as people text it: "my social is 123456789"
+    .replace(/(\b(?:social|ssn)\b[^\d\n]{0,30})\d{3}[- ]?\d{2}[- ]?\d{4}\b/gi, '$1[SSN]')
     // a phone number written as bare digits where the words say what it is: "changed his phone number to 5745550123"
     .replace(/(\b(?:phone|cell|mobile)(?:\s+(?:number|no\.?|#))?(?:\s+(?:to|is|was))?\s*:?\s*)\+?\d{10,11}\b/gi, '$1[phone]')
     // a calendar entry whose whole title is a long number (a confirmation or tracking number saved as an event)
