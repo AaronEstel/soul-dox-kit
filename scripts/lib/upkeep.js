@@ -50,6 +50,8 @@ const EXPORTS = [
     how: 'Exports again the side-chats of the voice channels in the servers listed in discord.voiceChatServers, new channels included (needs DiscordChatExporter).' },
   { id: 'discord-voice-log',name: 'Discord call log (bot)', by: 'script', every: 1, plugins: ['discord-voice-log'], watch: ['discord/voice-log'], run: [node('fetch-discord-voice-log.js')], needsConfig: 'discord.voiceLog',
     how: 'Copies the log of who was in voice channels that scripts/discord_voice_bot.py keeps for the servers its bot was invited to.' },
+  { id: 'context', name: 'Weather and news around each day', by: 'script', every: 7, plugins: [], watch: ['context/weather', 'context/news'], run: [node('fetch-context.js')], needsConfig: 'context.places', minutes: 30,
+    how: 'Fetches the weather where you lived (Open-Meteo, from the towns in context.places) and each day\'s news (Wikipedia\'s Current events portal) for the days not yet saved. They show above each day in the viewer and in what rollups read; they are not a source and make no day lines.' },
   { id: 'backup', name: 'Backup of the exports', by: 'script', every: 1, plugins: [], watch: ['upkeep/backup.json'], run: [node('backup-raw.js')], needsConfig: 'backup.remote', minutes: 200,
     how: 'Mirrors _raw/ to the rclone remote named in soul-dox.config.js (backup.remote), keeping changed and deleted files under _versions/. The exports are in no repository, so without this there is one copy of them.' },
 

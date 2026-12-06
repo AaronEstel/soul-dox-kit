@@ -270,6 +270,12 @@ async function api(req, res, url) {
   if ((m = p.match(/^\/api\/year\/(\d{4})$/))) return found(res, store.year(m[1], reads));
   if ((m = p.match(/^\/api\/month\/(\d{4}-\d{2})$/))) return found(res, store.month(m[1], reads));
   if ((m = p.match(/^\/api\/day\/(\d{4}-\d{2}-\d{2})$/))) return found(res, store.day(m[1], reads));
+  // what was around a day that no source wrote down: weather, holidays, sky, news, the wake window (lib/context.js)
+  if ((m = p.match(/^\/api\/context\/(\d{4}-\d{2}-\d{2})$/))) {
+    const X = require('../scripts/lib/context');
+    const c = X.dayContext(m[1]);
+    return send(res, 200, { ...c, astrology: X.astrology(c.sky) });
+  }
   if (p === '/api/people') return send(res, 200, store.people(reads));
   if ((m = p.match(/^\/api\/person\/([a-z0-9-]+)$/))) {
     const offset = Math.max(0, Number(q.get('offset')) || 0);

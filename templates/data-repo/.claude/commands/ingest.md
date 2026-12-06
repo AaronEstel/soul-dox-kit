@@ -94,25 +94,14 @@ Any fandom, game, book, TV show, or film that {{OWNER}} is actively engaging wit
 
 ### Quantified Self signals
 
-{{OWNER}} is interested in finding patterns in the data — not just recording events but synthesizing behavioral signals from the aggregate. When ingesting a month, look across all sources together and note the following in each day's `## Notes` section, in `timeline/daily/YYYY-MM-DD.md` (create the file with `# YYYY-MM-DD`, `## Events` and `## Notes` if the day has none), or in the monthly summary if doing a rollup. Use hedged language ("estimated", "suggests") — these are inferences, not facts.
+{{OWNER}} is interested in finding patterns in the data — not just recording events but synthesizing behavioral signals from the aggregate. When ingesting a month, look across all sources together and write them with the day's summary: one line of JSON per day (`{"day": "…", "summary": "…", "mood": "low", "why": "…", "notes": ["…"]}`), applied with `node {{KIT}}/scripts/day-summary.js --file <file>` (`/rollup` Step 1c has the whole of it). The mood goes into the day's `## Summary`, the notes under its `## Notes`. Use hedged language ("estimated", "suggests") — these are inferences, not facts.
 
 #### Sleep / wake time
-Synthesize a best-guess sleep window from available signals. Note it as a `## Notes` bullet like:
-> *Sleep estimate: ~1 AM – 9 AM (last Discord msg 12:48 AM, first Spotify play 9:12 AM)*
-
-Priority of signals (strongest to weakest):
-1. **Google Fit sleep sessions** — direct data when available
-2. **First/last timestamps of the day** across all sources — first YouTube watch, first chat message, first Spotify play = likely awake; last message = latest confirmed awake time
-3. **Late-night chat or browsing** — if Discord/Claude/ChatGPT activity runs past 2 AM, note it
-4. **Pattern gaps** — a long silence in an otherwise active day (e.g. 2 AM – 10 AM with no activity) is a plausible sleep window
-
-For months with Fit sleep data, use it directly. For months without, synthesize from activity timestamps where the pattern is clear enough to be meaningful. Don't force an estimate if the data is too sparse.
-
-**Late-night sessions**: If any conversation or activity timestamps fall between midnight and 5 AM, note it in that day's `## Notes`. Low signal on its own but useful for correlation.
+Worked out, not written: whenever a day is read, the kit's `lib/day-stats.js` finds the long quiet stretch of the night before in the clock times of what {{OWNER}} did (messages sent, pages opened, things played) and gives the first and last thing seen, with Google Fit's sleep when it recorded one. It shows on each day's `(around the day: …)` line in the dump and above the day in the viewer, and it changes as sources arrive. It is an estimate from absence (quiet means nothing recorded, not asleep), so read it against the day: where the day's own words say more ("didn't sleep", a nap, up with the baby at 3), put that in `notes`. Don't copy the estimate itself into a note.
 
 #### Mood
-When there's enough signal, add a brief mood note. Use only when you have 2+ corroborating signals — a single data point isn't enough. Example:
-> *Mood: low (venting in Discord, melancholic Spotify playlist, low step count)*
+When there's enough signal, give the day a mood: one of `rough`, `low`, `mixed`, `steady`, `good`, `great` (a fixed set, so moods can be counted and charted), with `why` naming what it rests on. Use only when you have 2+ corroborating signals — a single data point isn't enough. Example:
+> `"mood": "low", "why": "venting in Discord, melancholic Spotify playlist, low step count"`
 
 Signals to look for:
 - **Tone of conversations** — venting, distress, frustration vs. excited, playful, celebratory
@@ -186,5 +175,5 @@ Append to `meta/sources.md` notes column for the relevant source:
 - The Claude `memories.json` is already synthesized — don't re-extract facts that clearly came from there.
 - Prefer adding to existing sections over creating new ones unless there's a clear structural gap.
 - The days (`source-dump.js … --days`) are the aggregate view. When a line cites `Source: _raw/...`, that's where full content lives. Don't just read the stub — go read the source when the content matters.
-- QS signals (sleep, mood, etc.) belong in `## Notes` of the day's file, not in `## Events`. They're inferences, not recorded facts.
+- QS signals are inferences, not recorded facts: the mood goes in the day's `## Summary` and the rest in its `## Notes` (both through `day-summary.js`), never in `## Events`.
 - Before adding a fact to a dossier or memory file, `search_archive` (or `node {{KIT}}/scripts/search-archive.js "..."`) shows whether it's already recorded and where. When the ingest is done, refresh the index: `node {{KIT}}/scripts/build-index.js` (add `--quick` if no source was added or re-parsed).

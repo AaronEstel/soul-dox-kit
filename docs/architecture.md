@@ -126,6 +126,44 @@ the generated one; `--file` takes many at once. `slim-days.js` is for a timeline
 every line still exactly as generated out of the day files, checks that each day reads with the same lines as
 before, keeps in the file the few that are needed for that, and deletes files left with nothing but headings.
 
+## Around the day
+
+Some of what shaped a day is in no export: the weather, a holiday, the news, the moon. `lib/context.js` gives it
+for any date, and it is deliberately not a source: it makes no day lines, no day exists because of it, the search
+index doesn't hold it and no summary goes stale over it. `dayContext(day)` returns
+
+- **where** the owner was living (`config.context.places`: homes in order, and stays away, which have a `to`);
+- **the weather** there: high, low, rain or snow, wind, sunrise and sunset, from Open-Meteo's archive of the ERA5
+  reanalysis (every day since 1940). The sky is named from how much of the daylight had sun, and rain or snow
+  only when some was measured, since the archive's own daily code is the day's worst hour;
+- **holidays** (`lib/holidays.js`): United States ones by rule, the larger ones kept by the Hebrew, Islamic and
+  Chinese calendars (through `Intl`), meteor-shower peaks, the clocks changing, and `config.context.dates`;
+- **the sky** (`lib/sky.js`): the moon's phase and when it turned, solstices and equinoxes, eclipses, the sun's
+  and moon's signs, planets turning retrograde, and with `config.context.birth` the transits to the owner's birth
+  chart (returns, and the slow planets' exact aspects). Worked out from short formulas (Meeus for the sun and
+  moon, JPL's approximate elements for the planets): phases and seasons to within minutes, stations and exact
+  transits to within a day or so. Without a birth time the chart is cast for noon and the moon's degree left out;
+- **the news**: Wikipedia's Current events portal, a page a day since 2002, kept as its headings and items
+  without the links;
+- **the wake window** (`lib/day-stats.js`): the first and last thing the owner did by the clock, either side of
+  the night's longest quiet stretch (3.5 to 14 hours, ending between 3 AM and 3 PM), and Google Fit's sleep when
+  there is one. Only the owner's own acts count (messages they wrote, pages opened, plays, posts); mail received,
+  other people's messages, the calendar, a shared speaker and photos (whose clocks often lack a zone) don't, and
+  a text counts only inside an exchange. It is an estimate from absence, and says what each end rests on.
+
+`scripts/fetch-context.js` fetches the weather and the news into `_raw/context/` (only what's missing; `upkeep.js
+--run` calls it), sending a town's coordinates to two decimals and page titles, nothing else. Everything besides
+is computed when asked. `source-dump.js … --days` prints it as one line under each day's heading (`--news` adds
+headlines, `--no-context` leaves it off), and the viewer shows it above the day as a row that opens.
+
+## Day summaries
+
+`scripts/day-summary.js` writes what a rollup concludes about a day into its day file: a `## Summary` section
+above `## Events` (a sentence or three, and a `**Mood:**` line from a fixed set of words when two or more things
+in the day agree), and inferences as bullets under `## Notes`. `--file` takes a month's worth as JSON lines;
+`--status` counts the days that have one. The viewer shows the summary above the day's events. The wake window
+is never written into a file: it is recomputed as sources arrive.
+
 ## Staleness
 
 Every summary ends with a hidden stamp: `<!-- rollup: {"date":…,"days":…,"sources":{…}} -->`, the sources and

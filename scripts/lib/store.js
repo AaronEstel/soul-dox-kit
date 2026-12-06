@@ -192,7 +192,7 @@ function code(plugin) {
 // The settings records can depend on: the config without the parts applied after a record is read (masking and
 // former names are applied to lines and dumps, never stored with a record) or used only by other tools. Changing
 // a masking rule doesn't make every export be read again; it does make the day lines again (lib/days.js).
-const AFTER_RECORDS = ['pii', 'formerNames', 'upkeep', 'rollup', 'orbit', 'captionHost', 'FILE'];
+const AFTER_RECORDS = ['pii', 'formerNames', 'upkeep', 'rollup', 'orbit', 'captionHost', 'FILE', 'context'];
 const hashOf = (value) => sha(JSON.stringify(value, (k, v) => (v instanceof RegExp || typeof v === 'function' ? String(v) : v))).slice(0, 12);
 let settingsHash = null;
 function settings() {

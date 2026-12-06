@@ -47,9 +47,27 @@ Following `/ingest` Steps 3 and 5, write:
 - **Former names and pronouns**: generated lines already have former names replaced (the names are in `soul-dox.config.js` under `formerNames`; never write one yourself, even when quoting). After writing, run `node {{KIT}}/scripts/redact-deadname.js` over the day files. In lines you write, use the pronouns people use now. To correct the words of a generated line (a pronoun in a quoted post), `annotate.js YYYY-MM-DD "Label" --materialize` puts it into the day file as it is; then edit it there, bracketing the change (`[they are]`, `[them]`). Leave other people's pronouns alone.
 - **Day lines**: give stub lines a one-line content summary with `annotate.js`, which writes the line into the day file with your text after its bold label (e.g. `- **Messenger: Jane Doe**: plans the move-in — *Source…*`). Write the month's summaries into one file, a line each (`{"day": "2019-06-12", "label": "Messenger: Jane Doe", "text": "plans the move-in"}`, with `"match": "part of the line"` when the label comes more than once that day), and apply them in one call: `node {{KIT}}/scripts/annotate.js --file .claude/notes-YYYY-MM.jsonl`. It reports any it couldn't place. A line that already has a summary stands in the day file: edit it there (or `"replace": true`). Add events the sources missed, and notes, by editing the day file (create it with `# YYYY-MM-DD` and `## Events` if the day has none). Don't read a day file to see the day, and don't paste generated lines into one.
 
+- **Day summaries**: see Step 1c. Every day of the month gets one; they are part of the rollup, not an extra.
+
 Write these directly; git keeps them reviewable. Hold back only what's speculative or sensitive enough that {{OWNER}} should confirm it first.
 
 **Questions go in the viewer, not the chat.** Whenever something is uncertain (a caption or label that looks wrong from the surrounding context, a name you can't place, a guessed date, an inference to confirm, something you held back), ask it with `ask.js` on the page it's about, quoting the line, with `--batch "YYYY-MM rollup"`; see "Open questions" in `CLAUDE.md`. Write your best reading into the files meanwhile and say in the question what you assumed. At the end, report the corrections you made and how many questions you asked, with a link to `#/questions?batch=…`, rather than listing them.
+
+### Step 1c — Day summaries
+
+Having read the month, write each of its days up, one line of JSON per day in `.claude/days-YYYY-MM.jsonl`, and apply them in one call: `node {{KIT}}/scripts/day-summary.js --file .claude/days-YYYY-MM.jsonl`. It writes a `## Summary` section at the top of each day file (creating the file for a day that has none), which the viewer shows above the day and the dump prints first.
+
+```
+{"day": "2019-06-12", "summary": "…", "mood": "low", "why": "…", "notes": ["…"]}
+```
+
+- **`summary`**: one to three sentences on what the day was: what {{OWNER}} did, who with, what was on their mind, what changed. Written from the full sources, not from the stubs; plain and factual, the day's own words quoted where they carry it. Lead with what mattered, not with what was most recorded (a day of 300 page visits and one hard conversation is about the conversation). A day with only activity lines (plays, purchases, a calendar entry) gets one short sentence saying so; a day with nothing but a single trivial line can be skipped.
+- **`mood`** and **`why`**: one of `rough`, `low`, `mixed`, `steady`, `good`, `great`, only when two or more things in the day point the same way (see `/ingest`, "Mood"); `why` names them. Leave both out otherwise: most days get none.
+- **`notes`**: the other inferences `/ingest` lists under "Quantified Self signals" (an intimate evening, drinking or cannabis, a day spent with people or alone, something made, pain or illness, money stress), each a short hedged phrase. They go under the day's `## Notes`.
+
+Each day's heading in the dump is followed by `(around the day: …)`: holidays, the weather where {{OWNER}} was living, the moon and sky, and when they seem to have been up (first and last thing recorded, and the quiet stretch of the night before). Use it as background: mention the weather, a holiday or the news only when the day's own sources show it mattered (snowed in, a power cut, an election night spent refreshing results), and treat the wake window as the estimate it is. It is worked out whenever the day is read, so don't copy it into notes; write a sleep note only when the day's words say more than the clock does ("up all night with the baby", a nap). `source-dump.js YYYY-MM --days --news` adds each day's headlines, for a month where the world was in the room.
+
+When revising a stale month, summarize the days that have no summary yet (`day-summary.js --status YYYY-MM` counts them) and rewrite the ones the new material changes. A month whose days were never summarized needs the full dump for this, even when the monthly summary itself only needs revising.
 
 ### Step 2 — Synthesize
 
@@ -110,7 +128,7 @@ Then run `node {{KIT}}/scripts/redact-pii.js` over what you wrote, and refresh t
 
 ### Revising a stale summary
 
-When `rollup-status.js` lists a month as stale, a source arrived or grew after its summary was written, and the line ends with the command that prints just that: `source-dump.js YYYY-MM --days --cites=<the new sources> --only=<their plugins>` (`--days-only` when the new material is all in the day lines). `--cites` narrows the day lines to the ones those sources wrote. Read the existing summary and the new material; do the Step 1b updates for what the new material shows; and work it into the summary where it belongs: a new Notable Day, a changed theme, a person who now appears, the Sources line. Keep what's there unless the new material corrects it. Then stamp. Rewrite from the full dump only when the summary has no stamp, or the new material changes the month's story.
+When `rollup-status.js` lists a month as stale, a source arrived or grew after its summary was written, and the line ends with the command that prints just that: `source-dump.js YYYY-MM --days --cites=<the new sources> --only=<their plugins>` (`--days-only` when the new material is all in the day lines). `--cites` narrows the day lines to the ones those sources wrote. Read the existing summary and the new material; do the Step 1b updates for what the new material shows, and Step 1c for the days it touches (and for every day, from the full dump, if the month's days have no summaries yet); and work it into the summary where it belongs: a new Notable Day, a changed theme, a person who now appears, the Sources line. Keep what's there unless the new material corrects it. Then stamp. Rewrite from the full dump only when the summary has no stamp, or the new material changes the month's story.
 
 ---
 

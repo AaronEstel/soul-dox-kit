@@ -249,6 +249,27 @@ svg.chart .hit:hover + .bar { filter: brightness(1.12); }
 
 /* day view */
 .notable { display: flex; gap: 8px; align-items: flex-start; padding: 10px 14px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--grid); border-left: 3px solid var(--notable); margin-bottom: 12px; }
+.daysum { margin-bottom: 12px; }
+.daysum .md > :first-child { margin-top: 0; }
+.daysum .md > :last-child { margin-bottom: 0; }
+/* what was around the day: a row of chips that opens onto the weather, sky and news */
+.around { margin-bottom: 12px; border: 1px solid var(--grid); border-radius: var(--radius); background: var(--surface); }
+.around > summary { list-style: none; cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px 14px; font-size: 13.5px; color: var(--ink-2); }
+.around > summary::-webkit-details-marker { display: none; }
+.around > summary .caret { margin-left: auto; color: var(--muted); font-size: 12px; transition: transform .15s; }
+.around[open] > summary .caret { transform: rotate(90deg); }
+.around .ctx { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.around .ctx .ico { font-size: 15px; }
+.aroundbody { padding: 4px 14px 12px; border-top: 1px solid var(--grid); font-size: 13.5px; line-height: 1.5; }
+.aroundbody .kv { display: flex; gap: 10px; padding: 4px 0; }
+.aroundbody .kv .k { flex: 0 0 76px; color: var(--muted); }
+.aroundbody .news h4 { margin: 12px 0 2px; font-size: 13.5px; }
+.aroundbody .news h5 { margin: 10px 0 2px; font-size: 12.5px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .03em; }
+.aroundbody .news ul { margin: 0; padding-left: 18px; }
+.aroundbody .news li { margin: 2px 0; }
+.aroundbody .news li.d1 { font-weight: 600; }
+.aroundbody .news li.d2 { margin-left: 14px; list-style: circle; }
+.aroundbody .news li.d3 { margin-left: 28px; list-style: square; color: var(--ink-2); }
 .fam { margin-top: 12px; }
 .fam > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 6px 0; font-weight: 600; }
 .fam > summary::-webkit-details-marker { display: none; }

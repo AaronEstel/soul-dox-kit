@@ -28,7 +28,10 @@
 //
 // --days prints each day as it reads: the day file's lines (what someone wrote or changed) together with the
 // lines generated from the sources, which stand in no file (lib/days.js). It is the way to read a day; the files
-// in timeline/daily/ alone are not.
+// in timeline/daily/ alone are not. Under each day's heading comes a line "(around the day: …)" with what no source
+// wrote down (lib/context.js): holidays, the weather where the owner lived, the moon and sky, and an estimate of
+// when they were up, from the first and last things they did. --news adds the day's headlines; --no-context
+// leaves the line off.
 //
 // Records are read from the archive's store (lib/store.js; a few seconds instead of a minute), which is made
 // again whenever an export, the config or the kit's code changes.
@@ -53,7 +56,7 @@ const { localStamp, localMidnight } = require('./lib/local-time');
 const args = process.argv.slice(2);
 const period = args[0];
 if (!/^\d{4}(-\d{2}){0,2}$/.test(period || '')) {
-  console.error('Usage: node scripts/source-dump.js YYYY[-MM[-DD]] [--days|--days-only] [--cites=a,b] [--only=a,b] [--all] [--ids] [--flat] [--fresh] [--comments=all|--no-comments]');
+  console.error('Usage: node scripts/source-dump.js YYYY[-MM[-DD]] [--days|--days-only] [--cites=a,b] [--only=a,b] [--all] [--ids] [--flat] [--fresh] [--news] [--no-context] [--comments=all|--no-comments]');
   process.exit(1);
 }
 const has = (flag) => args.includes(flag);
@@ -185,6 +188,17 @@ if (WITH_DAYS) {
     }
     return { top, under };
   };
+  // What was around each day (lib/context.js), on a line under its heading: holidays, the weather where the owner
+  // lived, the moon and sky, and when they seem to have been up. Left off with --cites (a look at new material
+  // only) and --no-context; --news adds the day's headlines.
+  const X = CITES || has('--no-context') ? null : require('./lib/context');
+  const around = (day) => {
+    if (!X) return '';
+    let c;
+    try { c = X.dayContext(day, { withNews: has('--news') }); } catch (e) { return ''; }
+    const text = X.line(c);
+    return `${text ? `\n(around the day: ${text})` : ''}${c.news ? `\n(in the news: ${X.headlines(c.news).join('; ')})` : ''}`;
+  };
   print(`# Days: ${days.length} for ${period} (each day's file with its generated lines; "— *Source: …*" left off each line${CITES ? `; only lines from ${[...CITES].join(', ')}` : ''})`);
   // (a comment can be on a day that has nothing else any more)
   for (const day of notes.days.size && !CITES ? [...new Set([...days, ...notes.days.keys()])].sort() : days) {
@@ -203,7 +217,7 @@ if (WITH_DAYS) {
       if (under && under.has(bullet)) waiting = under.get(bullet);
     }
     if (waiting) lines.push(...waiting);
-    if (lines.length && (shown || !CITES)) print(`\n## ${day} ${dow(day)}\n${lines.join('\n')}`);
+    if (lines.length && (shown || !CITES)) print(`\n## ${day} ${dow(day)}${around(day)}\n${lines.join('\n')}`);
   }
   if (!has('--days-only')) print(`\n# Full sources for ${period} (local time)`);
 }

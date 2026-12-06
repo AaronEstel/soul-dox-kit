@@ -40,7 +40,7 @@ const ctxOf = () => (context ||= P.context());
 // and captions). A plugin's own code is already part of its records' stamp. The store and this file are left
 // out, with whatever only they load: which modules those have loaded by now depends on the script that is running,
 // and the stamp must come out the same from every script.
-const NOT_IN_LINES = ['upkeep', 'rollup', 'orbit', 'captionHost', 'FILE'];
+const NOT_IN_LINES = ['upkeep', 'rollup', 'orbit', 'captionHost', 'context', 'FILE'];
 let rendering = null;
 function renderStamp() {
   if (!rendering) {

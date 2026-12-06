@@ -14,6 +14,8 @@ The tools that build it live in a separate repo, soul-dox-kit, at `{{KIT}}`. Run
 
 **Search.** The `soul-dox` MCP server (`.mcp.json`) gives `search_archive` (meaning + keyword search over the timeline, summaries, dossiers and memory docs, with date and kind filters) and `read_archive`; from a shell, `node {{KIT}}/scripts/search-archive.js "question"`. Use it to find earlier mentions of a person, place or topic before writing a summary or dossier. Build the index once with `node {{KIT}}/scripts/build-index.js --messages` (it downloads a small embedding model the first time; `--messages` adds the full text of conversations and posts). Refresh it after a rollup or dossier pass with `build-index.js --quick` (markdown only) and after adding a source with `build-index.js`; it only embeds what changed.
 
+**Around the day.** What no export wrote down is worked out or fetched for any date and shown beside it, without being a source (no day lines, nothing goes stale over it): the weather where {{OWNER}} was living, holidays, the moon and sky (with birth-chart transits when `context.birth` is set), the day's news from Wikipedia, and an estimate of when they were up, from the first and last things they did. `source-dump.js … --days` prints it under each day's heading as `(around the day: …)` (`--news` adds headlines), and the viewer shows it above the day. `node {{KIT}}/scripts/fetch-context.js` fetches the weather and news for days not yet saved, into `_raw/context/` (upkeep runs it); the places are in `soul-dox.config.js` under `context`. Use it as background in summaries, and say it only where the day's own sources show it mattered.
+
 **Links.** `node {{KIT}}/scripts/fetch-links.js` saves what each link in the archive pointed to into `links/` (title, description, the start of the page; the Wayback Machine's copy when it's gone). `source-dump.js` prints that after each link. Run it after adding a source, then rebuild the index. In summaries, say what a shared link was about rather than pasting the URL.
 
 ## Project Goals
@@ -43,12 +45,18 @@ what someone wrote or changed:
 ```
 # YYYY-MM-DD
 
+## Summary
+[what the day was, in a sentence or three, written by a rollup]
+
+**Mood:** [rough|low|mixed|steady|good|great] — [what it rests on; only when two or more things agree]
+
 ## Events
 - [time if known] Description — *Source: [source file]*
 
 ## Notes
-[anything that doesn't fit above]
+[inferences and anything that doesn't fit above]
 ```
+The summary, mood and notes are written with `node {{KIT}}/scripts/day-summary.js` (`/rollup` Step 1c), never by pasting; `day-summary.js --status` counts the days that have one.
 The day as it reads is the file plus every generated line the file doesn't already have (a line in the file with
 the same bold label stands for the generated one). Read days with `source-dump.js`, never from the file.
 

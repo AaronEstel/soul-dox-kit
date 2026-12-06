@@ -121,7 +121,22 @@ module.exports = {
     libraryPaths: ['/mnt/collections/'],         // …and of other collections that aren't the owner's photos
     deviantart: false,                           // true: the viewer offers "Post to DA" (immich_deviantart.py)
   },
-  rollup: { firstYear: 2004 },                   // rollup-status.js leaves out earlier years (stray or misdated day files)
+  // What is shown around each day besides your own records (lib/context.js): the weather where you lived, holidays,
+  // the moon and sky, the news. places: your homes in order (a town's coordinates, two decimals: the weather is a
+  // grid some kilometres across), and stays away, which have a `to`. birth: for birth-chart transits (leave it out
+  // for none; without a time the chart is cast for noon). units: 'us' or 'metric'. dates: yearly days of your own.
+  // Then `node scripts/fetch-context.js` fetches the weather (Open-Meteo) and news (Wikipedia).
+  context: {
+    units: 'metric',
+    places: [
+      { from: '1990-05-01', name: 'Springfield, Illinois', lat: 39.8, lon: -89.65 },
+      { from: '2012-08-20', name: 'Leeds, England', lat: 53.8, lon: -1.55 },
+      { from: '2019-07-04', to: '2019-07-18', name: 'Lisbon', lat: 38.72, lon: -9.14 },
+    ],
+    birth: { date: '1990-05-01', time: '14:30', utcOffset: -5 },
+    dates: [{ on: '09-26', name: 'Petrov Day', from: 2016 }],
+  },
+  rollup: { firstYear: 2004 },                  // rollup-status.js leaves out earlier years (stray or misdated day files)
   viewer: {
     notNames: ['Eve', 'Grace'],                  // first names that are also words or public figures' names
     user: 'jane',                                // your login in the viewer: your reading and comments there become day lines

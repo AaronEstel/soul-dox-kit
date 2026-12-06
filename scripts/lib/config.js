@@ -59,6 +59,11 @@ const DEFAULTS = {
   spotify: { musicCutoff: null },  // last day the extended streaming history covers
   calendar: { quietNames: [] },    // calendar names not shown in brackets on calendar lines
   orbit: { ignore: [] },           // contacts that aren't people (a bot, a gate intercom, a shop), left off the Orbit page
+  // What lib/context.js shows around a day (weather, holidays, sky, news): places are the owner's homes in order,
+  // [{ from: 'YYYY-MM-DD', name, lat, lon }], and stays away, the same with a `to`; birth: { date, time?, utcOffset }
+  // for birth-chart transits; units: 'us' or 'metric'; dates: [{ on: 'MM-DD', name, from?, to? }] yearly days of the
+  // owner's own; holidays: false leaves the built-in ones out
+  context: { places: [], birth: null, units: 'us', dates: [], holidays: true },
   rollup: { firstYear: null },     // rollup-status.js leaves out years before it (stray or misdated day files)
   // notNames: first names that are also common words or shared by public figures; user: the owner's login in the
   // viewer, whose reading and comments become day lines (sources/viewer.js; default: the one matching owner.name)

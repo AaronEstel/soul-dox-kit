@@ -692,6 +692,49 @@ async function viewMonth(ym) {
 
 // Day -----------------------------------------------------------------------------------------------
 
+// What was around a day that no source wrote down (the server's lib/context.js): a row of what stands out (a
+// holiday, the weather where the owner lived, the moon, when they seem to have been up), which opens onto the
+// rest: the sky as an astrologer would read it, sunrise and sunset, and the day's news from Wikipedia. It arrives
+// after the page, and a day with nothing to show keeps no empty row.
+function aroundDay(date) {
+  const box = h('details', { class: 'around', hidden: true });
+  api(`/api/context/${date}`).then((c) => {
+    const chip = (icon, text, title) => h('span', { class: 'ctx', title: title || null }, icon ? h('span', { class: 'ico', 'aria-hidden': 'true' }, icon) : null, text);
+    const row = [];
+    for (const name of c.holidays) row.push(chip('🎉', name));
+    for (const note of c.notes) row.push(chip('🕑', note));
+    const w = c.weather, m = c.sky.moon, s = c.stats;
+    if (w) row.push(chip(w.icon, [w.high && w.low ? `${w.high} / ${w.low}` : w.high || w.low, w.snow || w.rain || w.sky].filter(Boolean).join(' · '), `${c.place.name}: ${w.text}`));
+    else if (c.place && c.place.away) row.push(chip('🧳', c.place.name));
+    if (c.sky.season) row.push(chip('🌐', `${c.sky.season.name} ${c.sky.season.time}`));
+    if (m.at) row.push(chip(m.icon, `${m.phase} ${m.time}`, m.eclipse || null));
+    else row.push(chip(m.icon, `${Math.round(m.lit * 100)}%`, `${m.phase}, ${Math.round(m.lit * 100)}% lit`));
+    if (m.eclipse) row.push(chip('🌘', m.eclipse));
+    if (s && (s.up || s.down)) row.push(chip('⏰', [s.up ? `up ~${s.up}` : null, s.down ? `last seen ${s.down}` : null].filter(Boolean).join(' · '), `An estimate from the first and last things recorded: ${s.text}`));
+    else if (s && s.fitSleep) row.push(chip('😴', `slept ${s.fitSleep}`, 'Google Fit'));
+    const news = c.news ? c.news.sections.reduce((a, x) => a + x.items.filter((i) => i[0] === 1).length, 0) : 0;
+    if (news) row.push(chip('📰', `${news} in the news`));
+    if (!row.length) return;
+
+    const line = (label, text) => (text ? h('div', { class: 'kv' }, h('span', { class: 'k' }, label), h('span', null, text)) : null);
+    const panel = h('div', { class: 'aroundbody' },
+      line('Where', c.place ? `${c.place.name}${c.place.away ? ' (away from home)' : ''}` : null),
+      line('Weather', w ? `${w.text}${w.sunrise ? `; sunrise ${w.sunrise}, sunset ${w.sunset}` : ''}` : null),
+      line('Moon', `${m.phase}${m.time ? ` at ${m.time}` : ''}, ${Math.round(m.lit * 100)}% lit, in ${m.sign}${m.eclipse ? `. ${m.eclipse}` : ''}`),
+      line('Awake', s && s.text ? `${s.text}. An estimate: quiet means nothing was recorded, not sleep for certain.` : null),
+      line('Astrology', [`sun in ${c.sky.sun.sign}`, c.sky.retrograde.length ? `${c.sky.retrograde.join(', ')} retrograde` : null,
+        ...c.astrology.filter((x) => x !== 'Mercury retrograde'),
+        c.sky.chart ? `birth chart: sun in ${c.sky.chart.sun}${c.sky.chart.moon ? `, moon in ${c.sky.chart.moon}` : ''}` : null].filter(Boolean).join('; ')),
+      c.news ? h('div', { class: 'news' },
+        h('h4', null, 'In the news ', h('a', { class: 'muted small', href: c.news.url, target: '_blank', rel: 'noopener' }, c.news.source)),
+        c.news.sections.map((sec) => [sec.title ? h('h5', null, sec.title) : null,
+          h('ul', null, sec.items.map(([depth, text]) => h('li', { class: `d${Math.min(depth, 3)}` }, text)))])) : null);
+    replace(box, h('summary', null, row, h('span', { class: 'caret' }, '›')), panel);
+    box.hidden = false;
+  }).catch(() => {});
+  return box;
+}
+
 async function viewDay(date) {
   setNav('home');
   const d = await load(`/api/day/${date}`);
@@ -786,6 +829,8 @@ async function viewDay(date) {
     pnav(d.prev, d.next, longDate(date), `${plural(d.events.length, 'event')}${d.people.length ? ` · ${d.people.length} people` : ''}`),
     questionsSection(`d/${date}`),
     d.notable ? h('div', { class: 'notable' }, h('span', { class: 'star' }, '★'), h('div', null, h('span', { html: mdInline(d.notable) }), h('span', { class: 'muted small' }, ` — from the `, h('a', { href: `#/m/${ym}` }, 'monthly summary')))) : null,
+    d.summary ? quotable(pageId, h('div', { class: 'card daysum' }, renderMd(d.summary))) : null,
+    aroundDay(date),
     h('div', { class: 'cols' },
       h('div', null,
         photosSection(date),

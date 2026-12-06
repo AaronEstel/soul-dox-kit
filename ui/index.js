@@ -66,6 +66,7 @@ function familyOf(label) {
 function parseDay(date, md) {
   const events = [];
   const rest = [];
+  const summary = [];
   let section = null;
   let bullets = 0;   // lines starting "- " so far, in any section: how the store numbers a day's lines
   const lines = md.split('\n');
@@ -74,7 +75,9 @@ function parseDay(date, md) {
     const n = line.startsWith('- ') ? bullets++ : -1;
     if (/^#\s/.test(line)) continue;
     const h = line.match(/^##\s+(.+)/);
-    if (h) { section = h[1].trim().toLowerCase(); if (section !== 'events') rest.push(line); continue; }
+    if (h) { section = h[1].trim().toLowerCase(); if (section !== 'events' && section !== 'summary') rest.push(line); continue; }
+    // the day's summary (day-summary.js) is shown above the events, apart from the notes under them
+    if (section === 'summary') { summary.push(line); continue; }
     if (section !== 'events') { if (section) rest.push(line); continue; }
     const last = events[events.length - 1];
     // A bullet starts a new event when it has the bold platform prefix or its own source tag;
@@ -105,9 +108,11 @@ function parseDay(date, md) {
   });
   const notes = rest.join('\n').trim();
   if (notes) textParts.push(notes);
+  const summaryText = summary.join('\n').trim();
+  if (summaryText) textParts.push(summaryText);
   // at: where each event sits in the text (n: its first row's number among the "- " lines; rows: its lines)
   const at = events.map(({ n, rows }) => ({ n, rows }));
-  return { date, md, hash: hashOf(md), events: out, at, bullets, notes, families, sources, text: textParts.join('\n') };
+  return { date, md, hash: hashOf(md), events: out, at, bullets, notes, summary: summaryText, families, sources, text: textParts.join('\n') };
 }
 
 function sections(md) {
@@ -695,7 +700,7 @@ function dayData(S, date, reads) {
   const sameDay = S.dates.filter((d) => d !== date && d.slice(5) === mmdd);
   const month = S.months.get(date.slice(0, 7));
   return {
-    date, md: day.md, ...origins(S, day), notes: day.notes, families: day.families,
+    date, md: day.md, ...origins(S, day), notes: day.notes, summary: day.summary, families: day.families,
     read: readStatus(reads, `d/${date}`, day.hash), readAt: readAt(reads, `d/${date}`),
     people: peopleTop(S, day.people, 50),
     ...neighbors(S, `d/${date}`), sameDay,
