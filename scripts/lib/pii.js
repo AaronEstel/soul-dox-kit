@@ -127,6 +127,8 @@ function maskPII(text) {
     .replace(/(?<![\w/=.%-])\d{12,}(?![\w/])/g, '[number]')
     // a unit number after a street: "1500 Treat Blvd #214"
     .replace(/(\b(?:Blvd|St|Ave|Rd|Dr|Ln|Ct|Pl|Way|Street|Avenue|Road|Drive|Lane|Court|Place|Boulevard)\.?,?\s+)#\s?\d{1,5}[A-Za-z]?\b/g, '$1[unit]')
+    // a redemption key or token carried in a link: humblebundle.com/gift?key=…
+    .replace(/([?&](?:key|gift|token|giftkey|code)=)[A-Za-z0-9_-]{8,}/g, '$1[key]')
     // a phone number inside a link: <tel:1%20(800)%20555-0123>
     .replace(/<?\btel:[+\d%().-]{7,}>?/gi, '[phone]')
     .replace(/(\[code\])(?:\s+\d{4,8}\b)+/g, '$1')
