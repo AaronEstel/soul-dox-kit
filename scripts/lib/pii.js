@@ -124,7 +124,9 @@ function maskPII(text) {
     // a reference, invoice, case or statement number said as one
     .replace(/(\b(?:reference|ref|confirmation|case|ticket|invoice|statement|claim)\s*(?:number|num|no\.?|id)?\s*:?\s*#?\s*)\d{6,}\b/gi, '$1[number]')
     // a bare run of twelve or more digits that isn't part of a link or a file path (an invoice or account number)
-    .replace(/(?<![\w/=.%-])\d{12,}(?![\w/])/g, '[number]')
+    // (never inside a line's bold label, its citation or code: a thread known only by its number is labelled
+    // with it, and a day file's line stands for the generated one by that label and that citation)
+    .replace(/\*\*[^*\n]+\*\*|\*Source: [^*\n]*\*|`[^`\n]*`|(?<![\w/=.%-])\d{12,}(?![\w/])/g, (m) => (/^\d+$/.test(m) ? '[number]' : m))
     // a unit number after a street: "1500 Treat Blvd #214"
     .replace(/(\b(?:Blvd|St|Ave|Rd|Dr|Ln|Ct|Pl|Way|Street|Avenue|Road|Drive|Lane|Court|Place|Boulevard)\.?,?\s+)#\s?\d{1,5}[A-Za-z]?\b/g, '$1[unit]')
     // a redemption key or token carried in a link: humblebundle.com/gift?key=…
