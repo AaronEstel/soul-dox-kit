@@ -128,6 +128,8 @@ function maskPII(text) {
     // with it, and a day file's line stands for the generated one by that label and that citation)
     // (nor when the text is itself such a label, "Messenger: 1000…", masked apart from its line to make the line's key)
     .replace(/\*\*[^*\n]+\*\*|\*Source: [^*\n]*\*|`[^`\n]*`|(?<![\w/=.%-])\d{12,}(?![\w/])/g, (m) => (/^\d+$/.test(m) && !/^[^\n:]{1,60}: \d{12,}$/.test(text) ? '[number]' : m))
+    // a house number with a letter after it ("1234A Elm st.", a unit in a split lot): the number goes like any other
+    .replace(new RegExp(`\\b\\d{2,6}[A-Za-z] (?=(?:[A-Za-z]+ ){1,3}${STREET_SUFFIX}\\b)`, 'gi'), '')
     // a unit number after a street: "1500 Treat Blvd #214"
     .replace(/(\b(?:Blvd|St|Ave|Rd|Dr|Ln|Ct|Pl|Way|Street|Avenue|Road|Drive|Lane|Court|Place|Boulevard)\.?,?\s+)#\s?\d{1,5}[A-Za-z]?\b/g, '$1[unit]')
     // a redemption key or token carried in a link: humblebundle.com/gift?key=…
