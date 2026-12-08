@@ -68,7 +68,8 @@ function maskPII(text) {
   if (typeof text !== 'string') return text;
   // a message that is nothing but a number is an answer to "what's your social?" or "remind me your pin?"
   // (a year stays: "2015")
-  if (/^\s*\d{4,12}\s*$/.test(text) && !/^\s*(?:19|20)\d{2}\s*$/.test(text)) return text.replace(/\d+/, '[number]');
+  // (also with a word or two before it: "Or 1234", "it's 1234", "maybe 1234?")
+  if (/^\s*(?:(?:or|maybe|it'?s|its|is|try|and|pin|code)\s+){0,2}\d{4,12}\s*[.?!]?\s*$/i.test(text) && !/^\s*(?:\w+\s+){0,2}(?:19|20)\d{2}\s*[.?!]?\s*$/.test(text)) return text.replace(/\d{4,12}/, '[number]');
   return text
     .replace(/(\*\*Google Calendar\*\* )\[([^\]\s]+@[^\]\s]+)\]/g, (m, p, addr) => `${p}[${calendarName(addr)}]`)
     .replace(/([A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})\.ics\b/g, (m, addr) => `${calendarName(addr)}.ics`)
