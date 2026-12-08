@@ -126,7 +126,8 @@ function maskPII(text) {
     // a bare run of twelve or more digits that isn't part of a link or a file path (an invoice or account number)
     // (never inside a line's bold label, its citation or code: a thread known only by its number is labelled
     // with it, and a day file's line stands for the generated one by that label and that citation)
-    .replace(/\*\*[^*\n]+\*\*|\*Source: [^*\n]*\*|`[^`\n]*`|(?<![\w/=.%-])\d{12,}(?![\w/])/g, (m) => (/^\d+$/.test(m) ? '[number]' : m))
+    // (nor when the text is itself such a label, "Messenger: 1000…", masked apart from its line to make the line's key)
+    .replace(/\*\*[^*\n]+\*\*|\*Source: [^*\n]*\*|`[^`\n]*`|(?<![\w/=.%-])\d{12,}(?![\w/])/g, (m) => (/^\d+$/.test(m) && !/^[^\n:]{1,60}: \d{12,}$/.test(text) ? '[number]' : m))
     // a unit number after a street: "1500 Treat Blvd #214"
     .replace(/(\b(?:Blvd|St|Ave|Rd|Dr|Ln|Ct|Pl|Way|Street|Avenue|Road|Drive|Lane|Court|Place|Boulevard)\.?,?\s+)#\s?\d{1,5}[A-Za-z]?\b/g, '$1[unit]')
     // a redemption key or token carried in a link: humblebundle.com/gift?key=…
