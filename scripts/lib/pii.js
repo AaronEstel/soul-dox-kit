@@ -145,6 +145,8 @@ function maskPII(text) {
     .replace(/(\b(?:routing|transit|account|acct)\s*(?:transit\s*)?(?:number|num|no\.?|#)?\s*:?\s*)\d{4,17}\b/gi, '$1[number]')
     // a social security number as forms print it, with or without a label
     .replace(/\b\d{3}-\d{2}-\d{4}\b/g, '[SSN]')
+    // a driver's licence number as Indiana prints it (four, two and four digits)
+    .replace(/(?<![\d-])\d{4}-\d{2}-\d{4}(?![\d-])/g, '[number]')
     // and as people text it: "my social is 123456789"
     .replace(/(\b(?:social|ssn)\b[^\d\n]{0,30})\d{3}[- ]?\d{2}[- ]?\d{4}\b/gi, '$1[SSN]')
     // a phone number written as bare digits where the words say what it is: "changed his phone number to 5745550123"
