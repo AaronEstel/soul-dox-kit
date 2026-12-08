@@ -185,6 +185,8 @@ function maskPII(text) {
     .replace(/\bZoom_cm_[A-Za-z0-9_@.-]+/g, 'Zoom installer [meeting link]')
     .replace(/\b(?:1Z[0-9A-Z]{16}|9[2345]\d{20,24})\b/g, '[tracking number]')
     // ID numbers as captions read them off cards: "a driver's license number of 1234-56-7890", "member ID: A12345678"
+    // an insurance card's numbers: "Group #: AB1234", "Subscriber ID W12345678", "group number 12345"
+    .replace(/(\b(?:group|subscriber|insured|rx ?bin|rx ?pcn|rx ?grp)\s*(?:number|num|no\.?|#|id)\s*:?\s*#?\s*)(?=[A-Z0-9-]*\d)[A-Z0-9][A-Z0-9-]{3,}/gi, '$1[number]')
     .replace(/(\b(?:driver'?s'? licen[cs]e|licen[cs]e|ID|passport|permit|member(?:ship)?|policy|social security|SSN|student|employee|patient|card)\s*(?:number|no\.?|#|ID)\s*(?:of|is|reads|:)?\s*)(?=[A-Z0-9-]*\d)[A-Z0-9][A-Z0-9-]{4,}/gi, '$1[number]')
     .replace(/(\b(?:date of birth|DOB|birth ?date)\s*(?:of|is|:)?\s*)\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}/gi, '$1[date of birth]')
     // what a router sticker, a 2FA screen or a lock shows: "Wi-Fi password: abc123", "network name (SSID) XYZ-5G",
