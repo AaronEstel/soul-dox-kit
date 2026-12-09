@@ -176,6 +176,8 @@ function maskPII(text) {
     // a phone number written as bare digits where the words say what it is: "changed his phone number to 5745550123"
     // "My new cell, is 5745550123"
     .replace(/(\b(?:phone|cell|mobile|number)\b(?:\s+(?:changed|is new))?,?\s+(?:is|was|now|it'?s)\s*:?\s*)\+?1?\d{10}\b/gi, '$1[phone]')
+    // giving one's number in chat: "I'm 5745550123", "text me at 5745550123", "reach me 5745550123"
+    .replace(/(\b(?:I'?m|I am|(?:text|call|reach|contact) me(?: at| on)?)\s*:?\s*)\+?1?\d{10}\b/gi, '$1[phone]')
     // "a policy with number 123456789", "policy number is 123456789"
     .replace(/(\bpolic(?:y|ies)\b[^.\n]{0,20}?\b(?:number|no\.?|#)\s*(?:is|:)?\s*)\d{6,}\b/gi, '$1[number]')
     .replace(/(\b(?:phone|cell|mobile)(?:\s+(?:number|no\.?|#))?(?:\s+(?:to|is|was))?\s*:?\s*)\+?\d{10,11}\b/gi, '$1[phone]')
