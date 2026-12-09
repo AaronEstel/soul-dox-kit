@@ -174,6 +174,10 @@ function maskPII(text) {
     // and as people text it: "my social is 123456789"
     .replace(/(\b(?:social|ssn)\b[^\d\n]{0,30})\d{3}[- ]?\d{2}[- ]?\d{4}\b/gi, '$1[SSN]')
     // a phone number written as bare digits where the words say what it is: "changed his phone number to 5745550123"
+    // "My new cell, is 5745550123"
+    .replace(/(\b(?:phone|cell|mobile|number)\b,?\s+(?:is|was|now)\s*:?\s*)\+?1?\d{10}\b/gi, '$1[phone]')
+    // "a policy with number 123456789", "policy number is 123456789"
+    .replace(/(\bpolic(?:y|ies)\b[^.\n]{0,20}?\b(?:number|no\.?|#)\s*(?:is|:)?\s*)\d{6,}\b/gi, '$1[number]')
     .replace(/(\b(?:phone|cell|mobile)(?:\s+(?:number|no\.?|#))?(?:\s+(?:to|is|was))?\s*:?\s*)\+?\d{10,11}\b/gi, '$1[phone]')
     // a calendar entry whose whole title is a long number (a confirmation or tracking number saved as an event)
     .replace(/(\*\*Google Calendar\*\*[^\n]*?: \*\*)\d{9,}(\*\*)/g, '$1[number]$2')
