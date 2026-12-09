@@ -149,7 +149,9 @@ function maskPII(text) {
     .replace(/(\btracking (?:number|no\.?|#)\s*:?\s*)[A-Z0-9]{8,30}\b/gi, '$1[tracking number]')
     .replace(/([?&]user_id=)\d+/g, '$1[id]')
     // unit numbers and gate dial codes given out on their own: "Apt 12, at the complex", "Dial #123 at the gate"
-    .replace(/\b(Apt|Apartment)\.?\s*#?\s*\d{1,5}[A-Za-z]?\b/g, '$1 [unit]')
+    // (and as people text it: "123 Elm, apt 12": the house number goes too)
+    .replace(/\b\d{1,6} (?=(?:[NSEW]\.? )?[A-Z][a-z]+(?: [A-Z][a-z]+)?,? (?:apt|apartment|unit|#)\.?\s*#?\s*\d)/gi, '')
+    .replace(/\b(Apt|Apartment|apt|apartment|Unit|unit)\.?\s*#?\s*\d{1,5}[A-Za-z]?\b/g, '$1 [unit]')
     .replace(/\b(dial\s+)#?\d{2,6}\b/gi, '$1[code]')
     // bank details texted to family: "Routing number: 123456789", "account # 1234567890"
     .replace(/(\b(?:routing|transit|account|acct)\s*(?:transit\s*)?(?:number|num|no\.?|#)?\s*:?\s*)\d{4,17}\b/gi, '$1[number]')
