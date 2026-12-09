@@ -148,6 +148,7 @@ function maskPII(text) {
     .replace(/\bBBY01-\d{6,}\b/g, '[order]')
     // game friend and visit codes: a Switch friend code, an Animal Crossing Dodo code
     .replace(/\bSW[-: ]*\d{4}[- ]?\d{4}[- ]?\d{4}\b/gi, '[friend code]')
+    .replace(/\b(?:DA|MA|RA)-\d{4}-?\d{4}-?\d{4}\b/g, '[game code]')   // Animal Crossing dream, design and island codes
     .replace(/(\bdodo(?:\s*code)?s?\b[^\n\w]{0,4}(?:is\s+)?)[A-Z0-9]{5}\b/gi, '$1[code]')
     // credit-freeze PINs listed by bureau: "Equifax - 1234567890"
     .replace(/(\b(?:TransUnion|Trans Union|Equifax|Experian|Innovis|ChexSystems)\b\s*(?:PIN)?\s*[-–:=]\s*)\d{4,12}\b/gi, '$1[code]')
