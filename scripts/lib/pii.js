@@ -143,7 +143,7 @@ function maskPII(text) {
     // meeting joins: "Meeting ID: 123 4567 8901", "Passcode: 123456", one-tap dial strings "+16699009128,,1234567890#"
     .replace(/(\b(?:meeting|webinar|conference)\s*(?:ID|number|#)\s*:?\s*)\d{3}[ -]?\d{3,4}[ -]?\d{3,4}\b/gi, '$1[meeting]')
     .replace(/(\b(?:passcode|meeting password|access code|participant code|PIN)\s*:?\s*)(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{4,12}\b/gi, '$1[code]')
-    .replace(/(?:\+?\d{10,11}|\[phone\]),,\d{6,12}#(?:,,[*\d#]+)?/g, '[dial-in]')
+    .replace(/(?:\+?\d{10,11}|\[phone\]),,\d{6,12}#(?:,+[*\d#]+)*/g, '[dial-in]')
     // order numbers by their store prefix: "BBY01-123456789012"
     .replace(/\bBBY01-\d{6,}\b/g, '[order]')
     // game friend and visit codes: a Switch friend code, an Animal Crossing Dodo code
