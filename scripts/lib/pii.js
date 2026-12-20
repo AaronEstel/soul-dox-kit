@@ -71,6 +71,9 @@ function maskPII(text) {
   // (also with a word or two before it: "Or 1234", "it's 1234", "maybe 1234?")
   if (/^\s*(?:(?:or|maybe|it'?s|its|is|try|and|pin|code)\s+){0,2}\d{4,12}\s*[.?!]?\s*$/i.test(text) && !/^\s*(?:\w+\s+){0,2}(?:19|20)\d{2}\s*[.?!]?\s*$/.test(text)) return text.replace(/\d{4,12}/, '[number]');
   return text
+    // Two-factor setup links carry the shared secret (and the account's email): drop the whole URL, before the
+    // email in it is masked and the bracket breaks the link up
+    .replace(/otpauth:\/\/[^\s"'<>)\]]+/gi, '[2FA setup link]')
     // the same on a line of its own inside a longer message ("Thanks!\n\n1234")
     .replace(/^[ \t]*(?!(?:19|20)\d{2}[ \t]*$)\d{4,12}[ \t]*$/gm, '[number]')
     .replace(/(\*\*Google Calendar\*\* )\[([^\]\s]+@[^\]\s]+)\]/g, (m, p, addr) => `${p}[${calendarName(addr)}]`)
@@ -251,7 +254,8 @@ function maskPII(text) {
     // a card named by its brand and masked digits: "visa*1234", "Mastercard •••• 1234", "AMEX x1234"
     .replace(/\b((?:visa|mastercard|master card|amex|american express|discover|debit|credit card|card)\s*[*•·x.]+\s*)\d{4}\b/gi, '$1[last 4]')
     // Two-factor setup links carry the shared secret (and a %40-encoded email): drop the whole URL
-    .replace(/otpauth:\/\/[^\s"'<>)\]]+/gi, '[2FA setup link]')
+    // (done first too, before the email inside it is masked: see the top of the chain; this catches what's left)
+    .replace(/\[2FA setup link\](?:'s email\])?[^\s"<>]*/g, '[2FA setup link]')
     // A code pasted ahead of its label, e.g. a search for "123456 is your Twitter verification code"
     .replace(/\b\d{4,8}( is your [A-Za-z ]{0,30}?(?:code|PIN)\b)/gi, '[code]$1')
     // Codes in email subjects: "654321 - Your Spotify login code"
