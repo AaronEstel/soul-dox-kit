@@ -318,9 +318,19 @@ function dumpRecords(inRange, want = () => true, { all = false, ids = false, fro
         posts.push({ ms, text: show(body ? `${head}:${body.startsWith('\n') ? '' : ' '}${body}` : head) });
         continue;
       }
-      (byThread.get(t) || byThread.set(t, []).get(t)).push({ ms, author: r.author || '?', text: show(recordText(r)) });
+      (byThread.get(t) || byThread.set(t, []).get(t)).push({ ms, author: r.author || '?', text: show(recordText(r)), raw: recordText(r), show });
     }
-    for (const [title, msgs] of byThread) threads.push({ title, msgs });
+    for (const [title, msgs] of byThread) {
+      // the Wi-Fi password sent as a one-word answer to someone asking for it (masking sees one message at a time)
+      if (p.maskDump !== false) {
+        const inOrder = [...msgs].sort((a, b) => a.ms - b.ms);
+        for (let i = 1; i < inOrder.length; i++) {
+          if (/\bwi-?fi\b[^\n]{0,30}\b(?:password|pass|pw|code)\b/i.test(inOrder[i - 1].raw || '') && /^\s*\S{4,40}\s*$/.test(inOrder[i].raw || '')) inOrder[i].text = inOrder[i].show('[password]');
+        }
+      }
+      for (const m of msgs) { delete m.raw; delete m.show; }
+      threads.push({ title, msgs });
+    }
   }
   return { threads, posts };
 }

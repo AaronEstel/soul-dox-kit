@@ -177,6 +177,16 @@ function maskPII(text) {
     // Spotify invites carry a token (a Blend, a group session), and share links the sharer's ?si= tracker
     .replace(/(spotify\.com\/(?:blend\/(?:taste-match|invite)|socialsession)\/)[\w-]+(?:\?[^\s)"'\]>]*)?/gi, '$1[invite]')
     .replace(/(open\.spotify\.com\/[^\s?)"'\]>]+)\?si=[^\s)"'\]>]*/gi, '$1')
+    // meeting and invite links: Google Meet rooms, Discord server invites, Finch friend links
+    .replace(/(?:https?:\/\/)?meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}\b(?:\?[^\s)"'\]>]*)?/gi, '[Meet link]')
+    .replace(/(?:https?:\/\/)?(?:discord\.gg|discord(?:app)?\.com\/invite)\/[\w-]+/gi, '[Discord invite]')
+    .replace(/(befinch\.com\/share\/)[^\s)"'\]>]+/gi, '$1[invite]')
+    // a friend code of letters and digits run together: "add my friend code H7GK2ZQ9XB"
+    .replace(/(\bfriend code\s*(?:is|:)?\s*)(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{6,14}\b/gi, '$1[friend code]')
+    // a Discord tag's number: "name#1234" (the name stays)
+    .replace(/(\b[A-Za-z][\w.]{1,31})#\d{4}\b/g, '$1#[tag]')
+    // the Wi-Fi password given as a one-word reply to someone asking for it, in a conversation's "HH:MM Name: text" lines
+    .replace(/(\bwi-?fi password\b[^\n]*\n\d\d:\d\d [^:\n]{1,40}: )\S{4,40}[ \t]*$/gim, '$1[password]')
     // a TikTok share link's query carries the sharer's tokens: the video is the path
     .replace(/(tiktok\.com\/[^\s?"')\]>]*)\?[^\s"')\]>]+/gi, '$1')
     // unit numbers and gate dial codes given out on their own: "Apt 12, at the complex", "Dial #123 at the gate"
