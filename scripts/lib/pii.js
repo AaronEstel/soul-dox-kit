@@ -194,6 +194,13 @@ function maskPII(text) {
     // given with its keypad steps ("access code (Star, then 1234567)")
     .replace(/(\bconfirmation(?:\s+(?:code|number|no\.?|#))?\s*(?:is)?\s*[:#]?\s*)\d{1,4}(?:-\d{2,5}){2,5}\b/gi, '$1[code]')
     .replace(/(\b(?:access|gate|door|entry|keypad) code\b[^\d\n]{0,25})(?!(?:19|20)\d{2}\b)\d{4,10}\b/gi, '$1[code]')
+    // what photo captions read off a router card or a wall: 'the Wi-Fi Password as "…"', 'Network Name as "…"',
+    // "The address 12345 is displayed", "a phone number: 555-0123", "enter this 4 digit code to complete your order: 1234"
+    .replace(/(\b(?:wi-?fi\s+)?(?:password|passphrase|network key)\s*(?:as|is|of|:)\s*)["“][^"”\n]{1,64}["”]/gi, '$1"[password]"')
+    .replace(/(\b(?:wi-?fi\s+)?network name(?:\s*\(SSID\))?\s*(?:as|is|of|:)\s*)["“][^"”\n]{1,64}["”]/gi, '$1"[network]"')
+    .replace(/(\b(?:the\s+)?address\s+)\d{3,6}(?= is\b| on\b)/gi, '$1[number]')
+    .replace(/(\bphone(?:\s+number)?\s*(?:is|:)\s*)\d{3}[- .]\d{4}\b/gi, '$1[phone]')
+    .replace(/(\b(?:\d|four|five|six|seven|eight)[- ]digit code\b[^\n]{0,40}?:\s*)\d{4,8}\b/gi, '$1[code]')
     // a TikTok share link's query carries the sharer's tokens: the video is the path
     .replace(/(tiktok\.com\/[^\s?"')\]>]*)\?[^\s"')\]>]+/gi, '$1')
     // unit numbers and gate dial codes given out on their own: "Apt 12, at the complex", "Dial #123 at the gate"
