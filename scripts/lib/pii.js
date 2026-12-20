@@ -164,6 +164,9 @@ function maskPII(text) {
     .replace(/(\[code\])(?:[ -][A-Z0-9]{3,6})+\b/g, '$1')
     .replace(/(\btracking (?:number|no\.?|#)\s*:?\s*)[A-Z0-9]{8,30}\b/gi, '$1[tracking number]')
     .replace(/([?&]user_id=)\d+/g, '$1[id]')
+    // account and thread IDs carried in links: an Oculus profile share, a Marketplace conversation
+    .replace(/((?:%2F|\/)profile(?:%2F|\/))\d{6,}/gi, '$1[id]')
+    .replace(/([?&]thread_key=)\d+/g, '$1[id]')
     // a game friend code given as three groups of four digits on a line of its own (Pokémon GO's), or after "friend code"
     .replace(/^([ \t]*(?:\d\d:\d\d [^:\n]{1,40}: )?)\d{4} \d{4} \d{4}[ \t]*$/gm, '$1[friend code]')
     .replace(/(\bfriend ?code\b[^\d\n]{0,12})\d{4}[ -]?\d{4}[ -]?\d{4}\b/gi, '$1[friend code]')
