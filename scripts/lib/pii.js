@@ -133,7 +133,8 @@ function maskPII(text) {
     .replace(/\*\*[^*\n]+\*\*|\*Source: [^*\n]*\*|`[^`\n]*`|(?<![\w/=.%-])\d{12,}(?![\w/])/g, (m) => (/^\d+$/.test(m) && !/^[^\n:]{1,60}: \d{12,}$/.test(text) ? '[number]' : m))
     // an address given as one: "our address is 123 Red Pine 4567 Greenwood IN 46143" keeps the street and town
     .replace(/(\baddress(?:\s+is|:)\s*)\d{1,6}[A-Za-z]?\b\s*/gi, '$1')
-    .replace(/(?:#\s?)?(?<!\w)\d{1,6}(?=,? [A-Z][a-zA-Z]+(?: [A-Z][a-zA-Z]+)?,? (?:A[LKZR]|C[AOT]|D[EC]|FL|GA|HI|I[DLNA]|K[SY]|LA|M[EDAINSOT]|N[EVHJMYCD]|O[HKR]|PA|RI|S[CD]|T[NX]|UT|V[TA]|W[AVIY])\.?,? \d{5}\b)\s*/g, '')
+    // (a route number stays: "US-20, Porter, IN 46304")
+    .replace(/(?:#\s?)?(?<![\w-])\d{1,6}(?=,? [A-Z][a-zA-Z]+(?: [A-Z][a-zA-Z]+)?,? (?:A[LKZR]|C[AOT]|D[EC]|FL|GA|HI|I[DLNA]|K[SY]|LA|M[EDAINSOT]|N[EVHJMYCD]|O[HKR]|PA|RI|S[CD]|T[NX]|UT|V[TA]|W[AVIY])\.?,? \d{5}\b)\s*/g, '')
     // a house number with a letter after it ("1234A Elm st.", a unit in a split lot): the number goes like any other
     .replace(new RegExp(`\\b\\d{2,6}[A-Za-z] (?=(?:[A-Za-z]+ ){1,3}${STREET_SUFFIX}\\b)`, 'gi'), '')
     // a unit number after a street: "1500 Treat Blvd #214"
@@ -151,7 +152,8 @@ function maskPII(text) {
     // game friend and visit codes: a Switch friend code, an Animal Crossing Dodo code
     .replace(/\bSW[-: ]*\d{4}[- ]?\d{4}[- ]?\d{4}\b/gi, '[friend code]')
     .replace(/\b(?:DA|MA|RA)-\d{4}-?\d{4}-?\d{4}\b/g, '[game code]')   // Animal Crossing dream, design and island codes
-    .replace(/(\bdodo(?:\s*code)?s?\b[^\n\w]{0,4}(?:is\s+)?)[A-Z0-9]{5}\b/gi, '$1[code]')
+    // (the code itself is in capitals: "Dodo codes, Among Us codes" keeps its words)
+    .replace(/(\b[Dd](?:odo|ODO)(?:\s*[Cc](?:ode|ODE))?[sS]?\b[^\n\w]{0,4}(?:is\s+)?)[A-Z0-9]{5}\b/g, '$1[code]')
     // credit-freeze PINs listed by bureau: "Equifax - 1234567890"
     .replace(/(\b(?:TransUnion|Trans Union|Equifax|Experian|Innovis|ChexSystems)\b\s*(?:PIN)?\s*[-–:=]\s*)\d{4,12}\b/gi, '$1[code]')
     // a phone number inside a link: <tel:1%20(800)%20555-0123>
