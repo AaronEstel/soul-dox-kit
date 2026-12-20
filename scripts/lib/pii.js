@@ -201,6 +201,8 @@ function maskPII(text) {
     .replace(/(\b(?:the\s+)?address\s+)\d{3,6}(?= is\b| on\b)/gi, '$1[number]')
     .replace(/(\bphone(?:\s+number)?\s*(?:is|:)\s*)\d{3}[- .]\d{4}\b/gi, '$1[phone]')
     .replace(/(\b(?:\d|four|five|six|seven|eight)[- ]digit code\b[^\n]{0,40}?:\s*)\d{4,8}\b/gi, '$1[code]')
+    // a rural address on a county road: "12345 CR 12", "5678 N County Road 400 E" (the road keeps its number)
+    .replace(/\b\d{3,6}\s+(?=(?:[NSEW]\.?\s+)?(?:CR|C\.R\.|County Road|Co\.? Rd\.?)\s*\d)/gi, '')
     // a TikTok share link's query carries the sharer's tokens: the video is the path
     .replace(/(tiktok\.com\/[^\s?"')\]>]*)\?[^\s"')\]>]+/gi, '$1')
     // unit numbers and gate dial codes given out on their own: "Apt 12, at the complex", "Dial #123 at the gate"
