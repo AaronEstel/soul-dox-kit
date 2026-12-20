@@ -121,7 +121,7 @@ function maskPII(text) {
     // texted one-time codes: "Your Uber code is 1234", "purchase code 123456", "code for Earnin is 4321",
     // "SMS passcodes: 1111111 2222222 ...", "654321 is your security code"
     .replace(/\b((?:code|passcode|pin|otp)s?(?: for [\w.' -]{1,30}?)? is\s*|(?:passcode|pin|otp)s?:\s*|purchase code\s+)\d{4,8}\b/gi, '$1[code]')
-    .replace(/\b\d{4,8}(?= is your (?:[\w-]+ )?(?:code|passcode|pin)\b)/gi, '[code]')
+    .replace(/\b(?:\d{4,8}|\d{3}[- ]\d{3})(?= is your (?:[\w-]+ )?(?:code|passcode|pin)\b)/gi, '[code]')
     // "PIN 1234", "pin number 1234", "pin # 1234" (a library card's, a voicemail's)
     .replace(/(\bpin(?:\s+(?:number|no\.?))?\s*[#=-]?\s*)\d{4,8}\b/gi, '$1[code]')
     // a product or licence key: three or more hyphenated groups of capitals and digits, with a letter among them
