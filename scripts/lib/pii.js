@@ -83,6 +83,8 @@ function maskPII(text) {
     .replace(/\b(order)\s*#?\s?[0-9D]\d{2}-\d{7}-\d{7}\b/gi, '$1')
     .replace(/#?\s?\b[0-9D]\d{2}-\d{7}-\d{7}\b/g, '[order]')
     .replace(/(?<![\d-])(?:\+?1[ .-]?)?\(?\d{3}\)?(?:[ .-]| [.-] )\d{3}(?:[ .-]| [.-] )\d{4}(?![\d-])/g, '[phone]')
+    // with nothing after the bracketed area code: "(555)555-0123"
+    .replace(/(?<![\d-])(?:\+?1[ .-]?)?\(\d{3}\)\d{3}[ .-]?\d{4}(?![\d-])/g, '[phone]')
     .replace(/(?<![\w/=])\+\d{10,14}\b/g, '[phone]')
     .replace(/(Etsy Purchase from [^()]{1,60}\()\d{8,12}\)/g, '$1[order])')
     // ten digits run together and standing alone, as texted or searched ("his number is 5555550123",
@@ -125,7 +127,7 @@ function maskPII(text) {
     // a product or licence key: three or more hyphenated groups of capitals and digits, with a letter among them
     .replace(/\b(?=[A-Z0-9-]*[A-Z])(?=[A-Z0-9-]*\d)[A-Z0-9]{4,5}(?:-[A-Z0-9]{4,5}){2,5}\b/g, '[key]')
     // a reference, invoice, case or statement number said as one
-    .replace(/(\b(?:reference|ref|confirmation|case|ticket|invoice|statement|claim)\s*(?:number|num|no\.?|id)?\s*:?\s*#?\s*)\d{6,}\b/gi, '$1[number]')
+    .replace(/(\b(?:reference|ref|confirmation|case|ticket|invoice|statement|claim)\s*(?:number|num|no\.?|id)?\s*(?:of|is)?\s*:?\s*#?\s*)\d{6,}\b/gi, '$1[number]')
     // a bare run of twelve or more digits that isn't part of a link or a file path (an invoice or account number)
     // (never inside a line's bold label, its citation or code: a thread known only by its number is labelled
     // with it, and a day file's line stands for the generated one by that label and that citation)
@@ -162,6 +164,16 @@ function maskPII(text) {
     .replace(/(\[code\])(?:[ -][A-Z0-9]{3,6})+\b/g, '$1')
     .replace(/(\btracking (?:number|no\.?|#)\s*:?\s*)[A-Z0-9]{8,30}\b/gi, '$1[tracking number]')
     .replace(/([?&]user_id=)\d+/g, '$1[id]')
+    // a game friend code given as three groups of four digits on a line of its own (Pokémon GO's), or after "friend code"
+    .replace(/^([ \t]*(?:\d\d:\d\d [^:\n]{1,40}: )?)\d{4} \d{4} \d{4}[ \t]*$/gm, '$1[friend code]')
+    .replace(/(\bfriend ?code\b[^\d\n]{0,12})\d{4}[ -]?\d{4}[ -]?\d{4}\b/gi, '$1[friend code]')
+    // ID.me verification links carry a token in the path
+    .replace(/(id\.me\/[^\s"'<>]*?\/)[0-9a-f]{20,}/gi, '$1[token]')
+    // a listing's address in its link: zillow.com/homedetails/1234-E-Elm-Ct-Town-ID-…, redfin.com/ID/Town/1234-…,
+    // realtor.com/realestateandhomes-detail/1234-Elm-St_…: the house number goes
+    .replace(/((?:zillow\.com\/homedetails|realestateandhomes-detail|redfin\.com\/[A-Z]{2}\/[^\s/]+)\/)\d{1,6}-/g, '$1')
+    // a TikTok share link's query carries the sharer's tokens: the video is the path
+    .replace(/(tiktok\.com\/[^\s?"')\]>]*)\?[^\s"')\]>]+/gi, '$1')
     // unit numbers and gate dial codes given out on their own: "Apt 12, at the complex", "Dial #123 at the gate"
     // (and as people text it: "123 Elm, apt 12": the house number goes too)
     .replace(/\b\d{1,6} (?=(?:[NSEW]\.? )?[A-Z][a-z]+(?: [A-Z][a-z]+)?,? (?:apt|apartment|#)\.?\s*#?\s*\d)/gi, '')
@@ -197,6 +209,8 @@ function maskPII(text) {
     .replace(/(\baccount ending\s*:?\s*)[\d-]{4,}\b/gi, '$1[last digits]')
     // Chase alert subjects: "account ending in (...1234)"
     .replace(/\b((?:ending|ends) (?:in|with) )\(\.\.\.\d{3,4}\)/gi, '$1[last 4]')
+    // a card named by its brand and masked digits: "visa*1234", "Mastercard •••• 1234", "AMEX x1234"
+    .replace(/\b((?:visa|mastercard|master card|amex|american express|discover|debit|credit card|card)\s*[*•·x.]+\s*)\d{4}\b/gi, '$1[last 4]')
     // Two-factor setup links carry the shared secret (and a %40-encoded email): drop the whole URL
     .replace(/otpauth:\/\/[^\s"'<>)\]]+/gi, '[2FA setup link]')
     // A code pasted ahead of its label, e.g. a search for "123456 is your Twitter verification code"
@@ -217,7 +231,7 @@ function maskPII(text) {
     // an insurance card's numbers: "Group #: AB1234", "Subscriber ID W12345678", "group number 12345"
     .replace(/(\b(?:group|subscriber|insured|rx ?bin|rx ?pcn|rx ?grp)(?:\s*(?:number|num|no\.?|#|id)\s*:?|\s*:)\s*#?\s*)(?=[A-Z0-9-]*\d)[A-Z0-9][A-Z0-9-]{3,}/gi, '$1[number]')
     .replace(/(\b(?:driver'?s'? licen[cs]e|licen[cs]e|ID|passport|permit|member(?:ship)?|policy|social security|SSN|student|employee|patient|card)\s*(?:number|no\.?|#|ID)\s*(?:of|is|reads|:)?\s*)(?=[A-Z0-9-]*\d)[A-Z0-9][A-Z0-9-]{4,}/gi, '$1[number]')
-    .replace(/(\b(?:date of birth|DOB|birth ?date)\s*(?:of|is|:)?\s*)\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}/gi, '$1[date of birth]')
+    .replace(/(\b(?:date of birth|DOB|birth ?date)\s*(?:of|is|as|was|:)?\s*)\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}/gi, '$1[date of birth]')
     // what a router sticker, a 2FA screen or a lock shows: "Wi-Fi password: abc123", "network name (SSID) XYZ-5G",
     // "Steam Guard code 4KX9P", "the combination 12-34-56", "police report number 2021-12345"
     // (the value only after a colon, in quotes, or when it has a digit, so "his password again" stays)
