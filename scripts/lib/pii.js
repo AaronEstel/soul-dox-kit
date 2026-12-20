@@ -201,6 +201,10 @@ function maskPII(text) {
     .replace(/(\b(?:the\s+)?address\s+)\d{3,6}(?= is\b| on\b)/gi, '$1[number]')
     .replace(/(\bphone(?:\s+number)?\s*(?:is|:)\s*)\d{3}[- .]\d{4}\b/gi, '$1[phone]')
     .replace(/(\b(?:\d|four|five|six|seven|eight)[- ]digit code\b[^\n]{0,40}?:\s*)\d{4,8}\b/gi, '$1[code]')
+    // a password given after a colon, typed however ("Pass: autumn2022!", "Passed : …"): a value with letters and a digit
+    .replace(/(\bpass(?:ed|word|wd|code|phrase)?\s*:\s*)(?=\S*[A-Za-z])(?=\S*\d)(?!\[)\S{5,40}/gi, '$1[password]')
+    // a seven-digit phone number where the words say so: "Kelsey's is the 555-0123", "call 555-0123"
+    .replace(/(\b(?:number|phone|cell|call|text|reach|is the|at)\b[^\d\n]{0,20})[2-9]\d{2}-\d{4}(?![\d-])/gi, '$1[phone]')
     // a rural address on a county road: "12345 CR 12", "5678 N County Road 400 E" (the road keeps its number)
     .replace(/\b\d{3,6}\s+(?=(?:[NSEW]\.?\s+)?(?:CR|C\.R\.|County Road|Co\.? Rd\.?)\s*\d)/gi, '')
     // a TikTok share link's query carries the sharer's tokens: the video is the path
