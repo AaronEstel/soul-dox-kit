@@ -172,6 +172,11 @@ function maskPII(text) {
     // a listing's address in its link: zillow.com/homedetails/1234-E-Elm-Ct-Town-ID-…, redfin.com/ID/Town/1234-…,
     // realtor.com/realestateandhomes-detail/1234-Elm-St_…: the house number goes
     .replace(/((?:zillow\.com\/homedetails|realestateandhomes-detail|redfin\.com\/[A-Z]{2}\/[^\s/]+)\/)\d{1,6}-/g, '$1')
+    // a Calendly link that cancels or reschedules a booking (it works for whoever holds it)
+    .replace(/https?:\/\/calendly\.com\/(?:cancellations|reschedulings|[^\s/]+\/[^\s/]*[0-9a-f]{8}-[0-9a-f]{4})[^\s)"'\]>…]*…?/gi, '[Calendly link]')
+    // Spotify invites carry a token (a Blend, a group session), and share links the sharer's ?si= tracker
+    .replace(/(spotify\.com\/(?:blend\/(?:taste-match|invite)|socialsession)\/)[\w-]+(?:\?[^\s)"'\]>]*)?/gi, '$1[invite]')
+    .replace(/(open\.spotify\.com\/[^\s?)"'\]>]+)\?si=[^\s)"'\]>]*/gi, '$1')
     // a TikTok share link's query carries the sharer's tokens: the video is the path
     .replace(/(tiktok\.com\/[^\s?"')\]>]*)\?[^\s"')\]>]+/gi, '$1')
     // unit numbers and gate dial codes given out on their own: "Apt 12, at the complex", "Dial #123 at the gate"
