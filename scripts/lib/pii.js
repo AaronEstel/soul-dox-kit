@@ -187,6 +187,10 @@ function maskPII(text) {
     .replace(/(\b[A-Za-z][\w.]{1,31})#\d{4}\b/g, '$1#[tag]')
     // the Wi-Fi password given as a one-word reply to someone asking for it, in a conversation's "HH:MM Name: text" lines
     .replace(/(\bwi-?fi password\b[^\n]*\n\d\d:\d\d [^:\n]{1,40}: )\S{4,40}[ \t]*$/gim, '$1[password]')
+    // a confirmation number in hyphenated digit groups ("confirmation number: 1-234-567-890"), and an access code
+    // given with its keypad steps ("access code (Star, then 1234567)")
+    .replace(/(\bconfirmation(?:\s+(?:code|number|no\.?|#))?\s*(?:is)?\s*[:#]?\s*)\d{1,4}(?:-\d{2,5}){2,5}\b/gi, '$1[code]')
+    .replace(/(\b(?:access|gate|door|entry|keypad) code\b[^\d\n]{0,25})(?!(?:19|20)\d{2}\b)\d{4,10}\b/gi, '$1[code]')
     // a TikTok share link's query carries the sharer's tokens: the video is the path
     .replace(/(tiktok\.com\/[^\s?"')\]>]*)\?[^\s"')\]>]+/gi, '$1')
     // unit numbers and gate dial codes given out on their own: "Apt 12, at the complex", "Dial #123 at the gate"
@@ -246,7 +250,7 @@ function maskPII(text) {
     // an insurance card's numbers: "Group #: AB1234", "Subscriber ID W12345678", "group number 12345"
     .replace(/(\b(?:group|subscriber|insured|rx ?bin|rx ?pcn|rx ?grp)(?:\s*(?:number|num|no\.?|#|id)\s*:?|\s*:)\s*#?\s*)(?=[A-Z0-9-]*\d)[A-Z0-9][A-Z0-9-]{3,}/gi, '$1[number]')
     .replace(/(\b(?:driver'?s'? licen[cs]e|licen[cs]e|ID|passport|permit|member(?:ship)?|policy|social security|SSN|student|employee|patient|card)\s*(?:number|no\.?|#|ID)\s*(?:of|is|reads|:)?\s*)(?=[A-Z0-9-]*\d)[A-Z0-9][A-Z0-9-]{4,}/gi, '$1[number]')
-    .replace(/(\b(?:date of birth|DOB|birth ?date)\s*(?:of|is|as|was|:)?\s*)\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}/gi, '$1[date of birth]')
+    .replace(/(\b(?:date of birth|DOB|birth ?date)\s*(?:of|is|as|was|:)?\s*\(?)\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}/gi, '$1[date of birth]')
     // what a router sticker, a 2FA screen or a lock shows: "Wi-Fi password: abc123", "network name (SSID) XYZ-5G",
     // "Steam Guard code 4KX9P", "the combination 12-34-56", "police report number 2021-12345"
     // (the value only after a colon, in quotes, or when it has a digit, so "his password again" stays)
