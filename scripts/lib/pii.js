@@ -222,6 +222,9 @@ function maskPII(text) {
     .replace(/\bdid:plc:[a-z0-9]{10,}\b/gi, '[DID]')
     // a Cash App pool's link (anyone holding it can pay in)
     .replace(/(cash\.app\/f\/)[A-Za-z0-9_-]{4,}/gi, '$1[token]')
+    // a device's MAC address (not the broadcast one), a public IPv6 address (it names the household's connection)
+    .replace(/(?<![\w:-])(?!(?:ff[:-]){5}ff\b)(?!(?:00[:-]){5}00\b)[0-9a-f]{2}([:-])(?:[0-9a-f]{2}\1){4}[0-9a-f]{2}(?![\w:-])/gi, '[MAC]')
+    .replace(/(?<![\w:.])[23][0-9a-f]{3}:(?:[0-9a-f]{1,4}:){1,6}(?::|[0-9a-f]{1,4})(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4})*)?(?:\/\d{1,3})?(?![\w:])/gi, '[IPv6]')
     // a Partiful co-host invite carries its acceptance token
     .replace(/([?&]accept-cohost=)[^\s&)"'\]>]+/gi, '$1[token]')
     // a one-time code given first: "Use 123456 as Microsoft account security code"
