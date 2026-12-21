@@ -196,6 +196,8 @@ function maskPII(text) {
     // meeting and invite links: Google Meet rooms, Discord server invites, Finch friend links
     .replace(/(?:https?:\/\/)?meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}\b(?:\?[^\s)"'\]>]*)?/gi, '[Meet link]')
     .replace(/(?:https?:\/\/)?(?:discord\.gg|discord(?:app)?\.com\/invite)\/[\w-]+/gi, '[Discord invite]')
+    // a Trello workspace or board invite carries the workspace's ID and a token
+    .replace(/(?:https?:\/\/)?trello\.com\/invite\/[^\s"'<>)]+/gi, '[Trello invite]')
     .replace(/(befinch\.com\/share\/)[^\s)"'\]>]+/gi, '$1[invite]')
     // game room codes carried in a link (Gartic Phone's ?c=…)
     .replace(/(garticphone\.com\/[^\s?]*\?c=)[^\s&)"'\]>]+/gi, '$1[code]')
