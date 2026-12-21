@@ -92,7 +92,7 @@ function maskPII(text) {
     .replace(/(Etsy Purchase from [^()]{1,60}\()\d{8,12}\)/g, '$1[order])')
     // ten digits run together and standing alone, as texted or searched ("his number is 5555550123",
     // "Keep: 5555550124 —"); IDs inside page titles and links ("zillow.com: 5555550125 zpid") are left alone
-    .replace(/(^|["“(]|: |\bis |\bnumber:? |\bcall |\btext |\bat |\bcraigslist |— )1?[2-9]\d{2}[2-9]\d{6}(?=$|["”)]| —|[.,;!?](?:\s|$))/gm, '$1[phone]')
+    .replace(/(^|["“(]|: |\bis |\bnumber:? |\bcall,? |\btext,? |\bat |\bcraigslist |— )1?[2-9]\d{2}[2-9]\d{6}(?=$|["”)]| —|[.,;!?](?:\s|$))/gm, '$1[phone]')
     .replace(/\b(Skype(?: ID| name)?:\s*)[\w.-]+/gi, '$1[username]')
     // the data repo's own literal fixes (config.pii.replacements), e.g. a landlord that mails as its street address
     .replace(/^[\s\S]*$/, all => config.pii.replacements.reduce((t, [re, to]) => t.replace(re, to), all))
