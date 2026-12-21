@@ -220,6 +220,8 @@ function maskPII(text) {
     .replace(/(expedia\.com\/trips\/)\d{6,}/gi, '$1[trip]')
     .replace(/((?:https?:\/\/)?[\w.-]*cashstar\.com\/gift-card\/view\/)[^\s)"'\]>]+/gi, '$1[token]')
     .replace(/\bdid:plc:[a-z0-9]{10,}\b/gi, '[DID]')
+    // a Cash App pool's link (anyone holding it can pay in)
+    .replace(/(cash\.app\/f\/)[A-Za-z0-9_-]{4,}/gi, '$1[token]')
     // a Partiful co-host invite carries its acceptance token
     .replace(/([?&]accept-cohost=)[^\s&)"'\]>]+/gi, '$1[token]')
     // a one-time code given first: "Use 123456 as Microsoft account security code"
