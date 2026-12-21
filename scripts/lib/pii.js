@@ -196,6 +196,10 @@ function maskPII(text) {
     // meeting and invite links: Google Meet rooms, Discord server invites, Finch friend links
     .replace(/(?:https?:\/\/)?meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}\b(?:\?[^\s)"'\]>]*)?/gi, '[Meet link]')
     .replace(/(?:https?:\/\/)?(?:discord\.gg|discord(?:app)?\.com\/invite)\/[\w-]+/gi, '[Discord invite]')
+    // a Partiful co-host invite carries its acceptance token
+    .replace(/([?&]accept-cohost=)[^\s&)"'\]>]+/gi, '$1[token]')
+    // a one-time code given first: "Use 123456 as Microsoft account security code"
+    .replace(/(\buse\s+)\d{4,8}(\s+as\s+[^\n]{0,40}?\bcode\b)/gi, '$1[code]$2')
     // a Trello workspace or board invite carries the workspace's ID and a token
     .replace(/(?:https?:\/\/)?trello\.com\/invite\/[^\s"'<>)]+/gi, '[Trello invite]')
     .replace(/(befinch\.com\/share\/)[^\s)"'\]>]+/gi, '$1[invite]')
