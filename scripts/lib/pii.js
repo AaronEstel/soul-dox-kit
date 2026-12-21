@@ -211,7 +211,8 @@ function maskPII(text) {
     // a seven-digit phone number where the words say so: "Kelsey's is the 555-0123", "call 555-0123"
     .replace(/(\b(?:number|phone|cell|call|text|reach|is the|at)\b[^\d\n]{0,20})[2-9]\d{2}-\d{4}(?![\d-])/gi, '$1[phone]')
     // a code a caption quotes: 'a backup code for an account, with the code "ABCDEFGHJKLM" displayed'
-    .replace(/(\b(?:backup|recovery|verification|security|login|one-time|2FA|the) code\b[^"“\n]{0,60}?["“])(?=[A-Za-z0-9 -]*[A-Za-z0-9]{4})[A-Za-z0-9 -]{4,24}(["”])/gi, '$1[code]$2')
+    // (one token of six or more, so a quoted word a few words on, 'a verification code, an Orangevale "owner"', stays)
+    .replace(/(\b(?:backup|recovery|the) code\b[^"“\n]{0,60}?["“])[A-Za-z0-9-]{6,24}(["”])/gi, '$1[code]$2')
     // a code a screenshot caption reads out: "the code R7K2P is displayed in large blue text"
     .replace(/(\bcode\s+)[A-Z0-9]{4,10}\b(?=\s+(?:is|was|are)\s+(?:displayed|shown|visible|written|listed|printed))/g, '$1[code]')
     // a rural address on a county road: "12345 CR 12", "5678 N County Road 400 E" (the road keeps its number)
