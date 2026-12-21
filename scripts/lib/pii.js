@@ -204,6 +204,12 @@ function maskPII(text) {
     // an order or tracking ID in a link's query (track.rxo.com/?orderid=…), and a phone number in a WhatsApp link
     .replace(/([?&](?:order_?id|orderno|order_?number|tracking_?(?:id|number|no)|trackingnumber|tracknum)=)[^\s&)"'\]>]+/gi, '$1[order]')
     .replace(/((?:https?:\/\/)?wa\.me\/)\+?\d{7,15}/gi, '$1[phone]')
+    // a card's last four between dashes in a bank's subject: "Delivery status of credit card - 1234 - …" (not a year)
+    .replace(/(\b(?:credit|debit)\s+card\s*-\s*)(?!(?:19|20)\d\d\b)\d{4}(?=\s*-)/gi, '$1[last 4]')
+    // a trip's number in an Expedia link, a gift card's link, a Bluesky account's DID
+    .replace(/(expedia\.com\/trips\/)\d{6,}/gi, '$1[trip]')
+    .replace(/((?:https?:\/\/)?[\w.-]*cashstar\.com\/gift-card\/view\/)[^\s)"'\]>]+/gi, '$1[token]')
+    .replace(/\bdid:plc:[a-z0-9]{10,}\b/gi, '[DID]')
     // a Partiful co-host invite carries its acceptance token
     .replace(/([?&]accept-cohost=)[^\s&)"'\]>]+/gi, '$1[token]')
     // a one-time code given first: "Use 123456 as Microsoft account security code"
