@@ -201,6 +201,9 @@ function maskPII(text) {
     // a vehicle's plate, as a caption reads it: 'the license plate 12AB34', 'a plate that reads "ABC 123"'
     .replace(/(\b(?:license|licence|registration)\s+plate\b[^\n"“]{0,25}?(?:reads|reading|says)\s*)["“][^"”\n]{2,24}["”]/gi, '$1"[plate]"')
     .replace(/(\b(?:license|licence|registration)\s+plate\s*(?:number\s*)?(?:that\s+reads\s*|reading\s*|of\s*|:\s*)?["“]?)(?=[A-Z0-9 .-]*\d)[A-Z0-9][A-Z0-9 .-]{2,9}[A-Z0-9]\b/g, '$1[plate]')
+    // an order or tracking ID in a link's query (track.rxo.com/?orderid=…), and a phone number in a WhatsApp link
+    .replace(/([?&](?:order_?id|orderno|order_?number|tracking_?(?:id|number|no)|trackingnumber|tracknum)=)[^\s&)"'\]>]+/gi, '$1[order]')
+    .replace(/((?:https?:\/\/)?wa\.me\/)\+?\d{7,15}/gi, '$1[phone]')
     // a Partiful co-host invite carries its acceptance token
     .replace(/([?&]accept-cohost=)[^\s&)"'\]>]+/gi, '$1[token]')
     // a one-time code given first: "Use 123456 as Microsoft account security code"
