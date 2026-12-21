@@ -196,6 +196,11 @@ function maskPII(text) {
     // meeting and invite links: Google Meet rooms, Discord server invites, Finch friend links
     .replace(/(?:https?:\/\/)?meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}\b(?:\?[^\s)"'\]>]*)?/gi, '[Meet link]')
     .replace(/(?:https?:\/\/)?(?:discord\.gg|discord(?:app)?\.com\/invite)\/[\w-]+/gi, '[Discord invite]')
+    // a Social Security number's last four, said in a chat: "your ssn is 1234?"
+    .replace(/(\b(?:ssn|social security(?:\s+(?:number|no\.?|#))?)\b[^\n\d]{0,25})\d{4}\b/gi, '$1[last 4]')
+    // a vehicle's plate, as a caption reads it: 'the license plate 12AB34', 'a plate that reads "ABC 123"'
+    .replace(/(\b(?:license|licence|registration)\s+plate\b[^\n"“]{0,25}?(?:reads|reading|says)\s*)["“][^"”\n]{2,24}["”]/gi, '$1"[plate]"')
+    .replace(/(\b(?:license|licence|registration)\s+plate\s*(?:number\s*)?(?:that\s+reads\s*|reading\s*|of\s*|:\s*)?["“]?)(?=[A-Z0-9 .-]*\d)[A-Z0-9][A-Z0-9 .-]{2,9}[A-Z0-9]\b/g, '$1[plate]')
     // a Partiful co-host invite carries its acceptance token
     .replace(/([?&]accept-cohost=)[^\s&)"'\]>]+/gi, '$1[token]')
     // a one-time code given first: "Use 123456 as Microsoft account security code"
