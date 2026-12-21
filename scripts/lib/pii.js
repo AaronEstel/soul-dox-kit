@@ -263,6 +263,9 @@ function maskPII(text) {
     .replace(/(\border\s+(?:number|no\.?|id)\s*:?\s*#?\s*)(?=[A-Z0-9-]*\d)[A-Z0-9-]{6,24}\b/gi, '$1[order]')
     // a customer, member or account ID said as one: "the customer ID (12-34567-89012)"
     .replace(/(\b(?:customer|member|membership|account|client|patient|subscriber)\s+(?:id|number|no\.?|#)\s*(?:is|was|of)?\s*:?\s*\(?#?\s*)(?=[A-Z0-9-]*\d)[A-Z0-9][A-Z0-9-]{4,24}\b/gi, '$1[id]')
+    // a computer's service tag or asset tag, as a caption reads it off: 'service tag 5ABC123', 'with the ID "AB1234"'
+    .replace(/(\b(?:service|asset)\s+tag\s*(?:number|no\.?|#)?\s*:?\s*["“]?)[A-Z0-9]{5,10}\b/gi, '$1[tag]')
+    .replace(/(\bwith the ID\s*["“]?)[A-Z]{1,4}\d{3,8}\b/g, '$1[tag]')
     // someone's ID read out in a chat: "maybe it's your ID? 12345678"
     .replace(/(\b(?:your|my|the|his|her|their|our)\s+ID\b[?:.,]?\s*(?:is\s+)?#?\s*)\d{5,12}\b/gi, '$1[id]')
     // a shorter one said as one: "The order number is #12345", "Order No. 4321"
