@@ -259,6 +259,8 @@ function maskPII(text) {
     .replace(/(\border\s*\[?#?\s*)[A-Za-z]?\d{6,}\b/gi, '$1[order]')
     // "Order Number 123456789ABC" (letters and digits, said with the word)
     .replace(/(\border\s+(?:number|no\.?|id)\s*:?\s*#?\s*)(?=[A-Z0-9-]*\d)[A-Z0-9-]{6,24}\b/gi, '$1[order]')
+    // a customer, member or account ID said as one: "the customer ID (12-34567-89012)"
+    .replace(/(\b(?:customer|member|membership|account|client|patient|subscriber)\s+(?:id|number|no\.?|#)\s*(?:is|was|of)?\s*:?\s*\(?#?\s*)(?=[A-Z0-9-]*\d)[A-Z0-9][A-Z0-9-]{4,24}\b/gi, '$1[id]')
     // a shorter one said as one: "The order number is #12345", "Order No. 4321"
     .replace(/(\border\s+(?:number|no\.?|id)\s*(?:is|was|of)?\s*:?\s*#?\s*)\d{4,5}\b/gi, '$1[order]')
     // Bluesky invite codes, passed around in DMs in 2023
