@@ -58,7 +58,7 @@ module.exports = {
       if (new Date(c.created_at) >= cutoff) {
         const first = (c.chat_messages || []).find((m) => m.sender === 'human');
         yield {
-          id: c.uuid, kind: 'conversation', day: c.created_at.slice(0, 10), text: name,
+          id: c.uuid, kind: 'conversation', time: Date.parse(c.created_at), text: name,   // on the owner's clock, not UTC's
           data: { snippet: c.summary ? firstSentence(c.summary) : first && first.text ? firstSentence(first.text) : '' }, ref,
         };
       }
