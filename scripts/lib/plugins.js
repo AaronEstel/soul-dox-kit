@@ -115,7 +115,10 @@ const savedRecords = (plugin, ctx, range = {}) => cachedRecords(plugin, ctx, () 
 
 const hhmm = (ms) => localStamp(ms).time;
 // a line with no label is just its text (TikTok's lines were written that way)
-const format = (l) => (!l.label ? `- ${l.text} — *Source: ${l.ref.file}*` : `- ${Number.isFinite(l.time) ? `[${hhmm(l.time)}] ` : ''}**${l.label}**${l.aside ? ` (${l.aside})` : ''}${l.after || ''}${l.text ? `: ${l.text}` : ''} — *Source: ${l.ref.file}*`);
+// A file named for a phone number (Google Voice's "+15551234567 - Placed - ….html") is cited with the middle
+// digits masked, as the day files have them; the viewer finds the real file from the masked name.
+const citeFile = (file) => String(file).replace(/(^|\/)(\+\d{4})(\d{3,9})(\d{2})(?= - )/g, (m, sep, head, mid, tail) => `${sep}${head}${'•'.repeat(mid.length)}${tail}`);
+const format = (l) => (!l.label ? `- ${l.text} — *Source: ${citeFile(l.ref.file)}*` : `- ${Number.isFinite(l.time) ? `[${hhmm(l.time)}] ` : ''}**${l.label}**${l.aside ? ` (${l.aside})` : ''}${l.after || ''}${l.text ? `: ${l.text}` : ''} — *Source: ${citeFile(l.ref.file)}*`);
 
 // A line rollups have corrected still counts as there: a pronoun put in brackets ("[they get]") stands for any
 // short run of text, and a verb beside it may have lost its -s, so word-final s is dropped on both sides.
@@ -161,7 +164,7 @@ function render(plugin, records, ctx = context()) {
       const also = (l.seenAs || []).map(scrub);   // other text that, already in the day file, means this line is too
       // replaces(old): the day's line under this label is swapped for this one when it says so (a later snapshot saw more)
       if (l.replaces) return { line, key: `**${scrub(l.label)}**`, replaces: l.replaces, also };
-      if (plugin.dedupe === 'file') return { line, key: line.replace(/ — \*Source:.*$/, ''), cites: scrub(`*Source: ${l.ref.file}*`), also };
+      if (plugin.dedupe === 'file') return { line, key: line.replace(/ — \*Source:.*$/, ''), cites: scrub(`*Source: ${citeFile(l.ref.file)}*`), also };
       return plugin.dedupe === 'line' || seen.get(l.label) > 1 ? { line, key: line.replace(/ — \*Source:.*$/, ''), whole: true, also } : { line, key: `**${scrub(l.label)}**`, also };
     }
   }
