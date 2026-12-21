@@ -92,7 +92,7 @@ function maskPII(text) {
     .replace(/(Etsy Purchase from [^()]{1,60}\()\d{8,12}\)/g, '$1[order])')
     // ten digits run together and standing alone, as texted or searched ("his number is 5555550123",
     // "Keep: 5555550124 —"); IDs inside page titles and links ("zillow.com: 5555550125 zpid") are left alone
-    .replace(/(^|["“(]|: |\bis |\bnumber:? |\bcall |\btext |\bcraigslist |— )1?[2-9]\d{2}[2-9]\d{6}(?=$|["”)]| —|[.,;!?](?:\s|$))/gm, '$1[phone]')
+    .replace(/(^|["“(]|: |\bis |\bnumber:? |\bcall |\btext |\bat |\bcraigslist |— )1?[2-9]\d{2}[2-9]\d{6}(?=$|["”)]| —|[.,;!?](?:\s|$))/gm, '$1[phone]')
     .replace(/\b(Skype(?: ID| name)?:\s*)[\w.-]+/gi, '$1[username]')
     // the data repo's own literal fixes (config.pii.replacements), e.g. a landlord that mails as its street address
     .replace(/^[\s\S]*$/, all => config.pii.replacements.reduce((t, [re, to]) => t.replace(re, to), all))
@@ -177,7 +177,7 @@ function maskPII(text) {
     .replace(/(id\.me\/[^\s"'<>]*?\/)[0-9a-f]{20,}/gi, '$1[token]')
     // a listing's address in its link: zillow.com/homedetails/1234-E-Elm-Ct-Town-ID-…, redfin.com/ID/Town/1234-…,
     // realtor.com/realestateandhomes-detail/1234-Elm-St_…: the house number goes
-    .replace(/((?:zillow\.com\/homedetails|realestateandhomes-detail|redfin\.com\/[A-Z]{2}\/[^\s/]+)\/)\d{1,6}-/g, '$1')
+    .replace(/((?:zillow\.com\/homedetails|realestateandhomes-detail|redfin\.com\/[A-Z]{2}\/[^\s/]+|remax\.com\/[a-z]{2}\/[^\s/]+\/home-details)\/)\d{1,6}-/g, '$1')
     // a Calendly link that cancels or reschedules a booking (it works for whoever holds it)
     .replace(/https?:\/\/calendly\.com\/(?:cancellations|reschedulings|[^\s/]+\/[^\s/]*[0-9a-f]{8}-[0-9a-f]{4})[^\s)"'\]>…]*…?/gi, '[Calendly link]')
     // Spotify invites carry a token (a Blend, a group session), and share links the sharer's ?si= tracker
@@ -219,7 +219,7 @@ function maskPII(text) {
     // unit numbers and gate dial codes given out on their own: "Apt 12, at the complex", "Dial #123 at the gate"
     // (and as people text it: "123 Elm, apt 12": the house number goes too)
     .replace(/\b\d{1,6} (?=(?:[NSEW]\.? )?[A-Z][a-z]+(?: [A-Z][a-z]+)?,? (?:apt|apartment|#)\.?\s*#?\s*\d)/gi, '')
-    .replace(/\b(Apt|Apartment|apt|apartment|Unit)\.?\s*#?\s*\d{1,5}[A-Za-z]?\b/g, '$1 [unit]')
+    .replace(/\b(Apt|Apartment|apt|apartment|Unit|APT|APARTMENT|UNIT)\.?\s*#?\s*\d{1,5}[A-Za-z]?\b/g, '$1 [unit]')
     .replace(/\b(dial\s+)#?\d{2,6}\b/gi, '$1[code]')
     // bank details texted to family: "Routing number: 123456789", "account # 1234567890"
     .replace(/(\b(?:routing|transit|account|acct)\s*(?:transit\s*)?(?:number|num|no\.?|#)?\s*:?\s*)\d{4,17}\b/gi, '$1[number]')
@@ -239,7 +239,9 @@ function maskPII(text) {
     .replace(/(\b(?:phone|cell|mobile)(?:\s+(?:number|no\.?|#))?(?:\s+(?:to|is|was))?\s*:?\s*)\+?\d{10,11}\b/gi, '$1[phone]')
     // a calendar entry whose whole title is a long number (a confirmation or tracking number saved as an event)
     .replace(/(\*\*Google Calendar\*\*[^\n]*?: \*\*)\d{9,}(\*\*)/g, '$1[number]$2')
-    .replace(/(\border\s*\[?#?)[A-Za-z]?\d{6,}\b/gi, '$1[order]')
+    .replace(/(\border\s*\[?#?\s*)[A-Za-z]?\d{6,}\b/gi, '$1[order]')
+    // Bluesky invite codes, passed around in DMs in 2023
+    .replace(/\bbsky-social-[a-z0-9]{5}(?:-[a-z0-9]{5})?\b/gi, '[invite code]')
     .replace(/(?<=\border\b[^"·]{0,40})#\d{6,}\b/gi, '#[order]')
     .replace(/(\[order\])(?:[ -]\d{3,})+\b/g, '$1')
     // Stripe-style receipt numbers: "Your receipt from Acme #1234-5678", "receipt [#1234-5678-9012]"
