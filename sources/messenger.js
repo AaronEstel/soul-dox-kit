@@ -52,11 +52,13 @@ module.exports = {
         if (!files.length) continue;
         const parsed = files.map((f) => ({ f, j: JSON.parse(fs.readFileSync(path.join(tdir, f), 'utf8')) }));
         // the dump names a thread by its last file's title, the timeline by its first's (they agree in practice)
-        let name = fixFb(parsed.at(-1).j.title) || t;
+        // a deactivated account leaves the thread titled by its number: meta/aliases.json can name it (platform "Messenger")
+        const titled = (title) => { const x = fixFb(title) || t; return (/^\d{6,}$/.test(x) && ctx.aliases.name('Messenger', x)) || x; };
+        let name = titled(parsed.at(-1).j.title);
         const n = (taken.get(name) || 0) + 1;
         taken.set(name, n);
         if (n > 1) name = `${name} #${n}`;
-        const label = `Messenger: ${fixFb(parsed[0].j.title) || t}`;
+        const label = `Messenger: ${titled(parsed[0].j.title)}`;
         for (const { f, j } of parsed) {
           for (const [i, m] of (j.messages || []).entries()) {
             if (!m.timestamp_ms) continue;
