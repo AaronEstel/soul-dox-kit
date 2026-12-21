@@ -300,6 +300,8 @@ function maskPII(text) {
     .replace(/(\b(?:your|my|the|his|her|their|our)\s+ID\b[?:.,]?\s*(?:is\s+)?#?\s*)\d{5,12}\b/gi, '$1[id]')
     // a shorter one said as one: "The order number is #12345", "Order No. 4321"
     .replace(/(\border\s+(?:number|no\.?|id)\s*(?:is|was|of)?\s*:?\s*#?\s*)\d{4,5}\b/gi, '$1[order]')
+    // "Order 12345" (a shop's confirmation page), "the order, numbered 12345"
+    .replace(/(\bOrder\s+#?|\border,?\s+numbered\s+#?)(?!(?:19|20)\d\d\b)\d{4,6}\b/g, '$1[order]')
     // Bluesky invite codes, passed around in DMs in 2023
     .replace(/\bbsky-social-[a-z0-9]{5}(?:-[a-z0-9]{5})?\b/gi, '[invite code]')
     .replace(/(?<=\border\b[^"·]{0,40})#\d{6,}\b/gi, '#[order]')
