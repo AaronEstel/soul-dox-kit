@@ -206,6 +206,8 @@ function maskPII(text) {
     .replace(/((?:https?:\/\/)?wa\.me\/)\+?\d{7,15}/gi, '$1[phone]')
     // a card's last four between dashes in a bank's subject: "Delivery status of credit card - 1234 - …" (not a year)
     .replace(/(\b(?:credit|debit)\s+card\s*-\s*)(?!(?:19|20)\d\d\b)\d{4}(?=\s*-)/gi, '$1[last 4]')
+    // a house number a caption reads off a mailbox or a house: "a mailbox with the number 1234", "house number 56"
+    .replace(/(\b(?:mailbox|house|address)\s+(?:with\s+(?:the\s+)?)?(?:number|numbers|no\.?)\s*(?:reads\s*|of\s*|:\s*)?["“]?)\d{1,6}\b/gi, '$1[number]')
     // an appliance's or device's serial number, and a vehicle's VIN, given with the word
     .replace(/(\bserial\s*(?:number|no\.?|#)?\s*[:#]?\s*)(?=[A-Z0-9-]*\d)[A-Z0-9][A-Z0-9-]{5,24}\b/gi, '$1[serial]')
     .replace(/(\bVIN\s*(?:number|no\.?|#)?\s*(?:is\s*)?[:#]?\s*)[A-HJ-NPR-Z0-9]{17}\b/gi, '$1[VIN]')
