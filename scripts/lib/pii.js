@@ -131,6 +131,10 @@ function maskPII(text) {
     .replace(/\b(?=[A-Z0-9-]*[A-Z])(?=[A-Z0-9-]*\d)[A-Z0-9]{4,5}(?:-[A-Z0-9]{4,5}){2,5}\b/g, '[key]')
     // a reference, invoice, case or statement number said as one
     .replace(/(\b(?:reference|ref|confirmation|case|ticket|invoice|statement|claim)\s*(?:number|num|no\.?|id)?\s*(?:of|is)?\s*:?\s*#?\s*\(?)\d{6,}\b/gi, '$1[number]')
+    // a shorter one when "#" marks it as a number: "[ref # 12345]", "ticket #4321"
+    .replace(/(\b(?:reference|ref|confirmation|case|ticket|claim)\s*#\s*)\d{4,5}\b/gi, '$1[number]')
+    // a help desk's tag on its emails: "[ref 1 234567]"
+    .replace(/\[ref:?\s*\d[\d ]{4,}\]/gi, '[ref [number]]')
     // a bare run of twelve or more digits that isn't part of a link or a file path (an invoice or account number)
     // (never inside a line's bold label, its citation or code: a thread known only by its number is labelled
     // with it, and a day file's line stands for the generated one by that label and that citation)
