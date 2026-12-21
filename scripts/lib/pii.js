@@ -178,6 +178,8 @@ function maskPII(text) {
     // a listing's address in its link: zillow.com/homedetails/1234-E-Elm-Ct-Town-ID-…, redfin.com/ID/Town/1234-…,
     // realtor.com/realestateandhomes-detail/1234-Elm-St_…: the house number goes
     .replace(/((?:zillow\.com\/homedetails|realestateandhomes-detail|redfin\.com\/[A-Z]{2}\/[^\s/]+|remax\.com\/[a-z]{2}\/[^\s/]+\/home-details|homes\.com\/property)\/)\d{1,6}-/g, '$1')
+    // an address in a lookup link's query (…Results.aspx?Address=1234%20Elm%20St&City=…): the house number goes
+    .replace(/([?&](?:street_?)?addr(?:ess)?(?:1|_?line_?1)?=)\d{1,6}(?=%20|\+|-|\s)/gi, '$1[number]')
     // a Plex server invite carries its acceptance token
     .replace(/(?:https?:\/\/)?(?:app\.)?plex\.tv\/servers\/[^\s/]+\/accept\?[^\s)"'\]>]*/gi, '[Plex invite]')
     // a Calendly link that cancels or reschedules a booking (it works for whoever holds it)
