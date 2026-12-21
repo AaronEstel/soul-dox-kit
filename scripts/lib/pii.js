@@ -130,7 +130,7 @@ function maskPII(text) {
     // a product or licence key: three or more hyphenated groups of capitals and digits, with a letter among them
     .replace(/\b(?=[A-Z0-9-]*[A-Z])(?=[A-Z0-9-]*\d)[A-Z0-9]{4,5}(?:-[A-Z0-9]{4,5}){2,5}\b/g, '[key]')
     // a reference, invoice, case or statement number said as one
-    .replace(/(\b(?:reference|ref|confirmation|case|ticket|invoice|statement|claim)\s*(?:number|num|no\.?|id)?\s*(?:of|is)?\s*:?\s*#?\s*)\d{6,}\b/gi, '$1[number]')
+    .replace(/(\b(?:reference|ref|confirmation|case|ticket|invoice|statement|claim)\s*(?:number|num|no\.?|id)?\s*(?:of|is)?\s*:?\s*#?\s*\(?)\d{6,}\b/gi, '$1[number]')
     // a bare run of twelve or more digits that isn't part of a link or a file path (an invoice or account number)
     // (never inside a line's bold label, its citation or code: a thread known only by its number is labelled
     // with it, and a day file's line stands for the generated one by that label and that citation)
@@ -177,7 +177,9 @@ function maskPII(text) {
     .replace(/(id\.me\/[^\s"'<>]*?\/)[0-9a-f]{20,}/gi, '$1[token]')
     // a listing's address in its link: zillow.com/homedetails/1234-E-Elm-Ct-Town-ID-…, redfin.com/ID/Town/1234-…,
     // realtor.com/realestateandhomes-detail/1234-Elm-St_…: the house number goes
-    .replace(/((?:zillow\.com\/homedetails|realestateandhomes-detail|redfin\.com\/[A-Z]{2}\/[^\s/]+|remax\.com\/[a-z]{2}\/[^\s/]+\/home-details)\/)\d{1,6}-/g, '$1')
+    .replace(/((?:zillow\.com\/homedetails|realestateandhomes-detail|redfin\.com\/[A-Z]{2}\/[^\s/]+|remax\.com\/[a-z]{2}\/[^\s/]+\/home-details|homes\.com\/property)\/)\d{1,6}-/g, '$1')
+    // a Plex server invite carries its acceptance token
+    .replace(/(?:https?:\/\/)?(?:app\.)?plex\.tv\/servers\/[^\s/]+\/accept\?[^\s)"'\]>]*/gi, '[Plex invite]')
     // a Calendly link that cancels or reschedules a booking (it works for whoever holds it)
     .replace(/https?:\/\/calendly\.com\/(?:cancellations|reschedulings|[^\s/]+\/[^\s/]*[0-9a-f]{8}-[0-9a-f]{4})[^\s)"'\]>…]*…?/gi, '[Calendly link]')
     // Spotify invites carry a token (a Blend, a group session), and share links the sharer's ?si= tracker
@@ -243,6 +245,8 @@ function maskPII(text) {
     // a calendar entry whose whole title is a long number (a confirmation or tracking number saved as an event)
     .replace(/(\*\*Google Calendar\*\*[^\n]*?: \*\*)\d{9,}(\*\*)/g, '$1[number]$2')
     .replace(/(\border\s*\[?#?\s*)[A-Za-z]?\d{6,}\b/gi, '$1[order]')
+    // "Order Number 123456789ABC" (letters and digits, said with the word)
+    .replace(/(\border\s+(?:number|no\.?|id)\s*:?\s*#?\s*)(?=[A-Z0-9-]*\d)[A-Z0-9-]{6,24}\b/gi, '$1[order]')
     // Bluesky invite codes, passed around in DMs in 2023
     .replace(/\bbsky-social-[a-z0-9]{5}(?:-[a-z0-9]{5})?\b/gi, '[invite code]')
     .replace(/(?<=\border\b[^"·]{0,40})#\d{6,}\b/gi, '#[order]')
@@ -262,7 +266,7 @@ function maskPII(text) {
     // (done first too, before the email inside it is masked: see the top of the chain; this catches what's left)
     .replace(/\[2FA setup link\](?:'s email\])?[^\s"<>]*/g, '[2FA setup link]')
     // A code pasted ahead of its label, e.g. a search for "123456 is your Twitter verification code"
-    .replace(/\b\d{4,8}( is your [A-Za-z ]{0,30}?(?:code|PIN)\b)/gi, '[code]$1')
+    .replace(/\b\d{4,8}( is your [A-Za-z .-]{0,30}?(?:code|PIN)\b)/gi, '[code]$1')
     // Codes in email subjects: "654321 - Your Spotify login code"
     .replace(/\b\d{4,8}( - Your [A-Za-z ]{0,30}?(?:code|PIN)\b)/gi, '[code]$1')
     // Travel itinerary numbers: "(Itinerary # 12345678901234)"
