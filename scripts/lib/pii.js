@@ -212,6 +212,10 @@ function maskPII(text) {
     .replace(/(\bserial\s*(?:number|no\.?|#)?\s*[:#]?\s*)(?=[A-Z0-9-]*\d)[A-Z0-9][A-Z0-9-]{5,24}\b/gi, '$1[serial]')
     .replace(/(\bVIN\s*(?:number|no\.?|#)?\s*(?:is\s*)?[:#]?\s*)[A-HJ-NPR-Z0-9]{17}\b/gi, '$1[VIN]')
     .replace(/\b(?=[A-HJ-NPR-Z0-9]{17}\b)(?=[A-Z0-9]{0,16}[A-Z])(?=[A-Z0-9]{11,12}\d{5,6}\b)[1-5JKLSTUVWYZ][A-HJ-NPR-Z0-9]{16}\b/g, '[VIN]')
+    // an order number with a store's letter prefix: "order #UP-12345", "mistake in order UP-12345"
+    .replace(/(\border\s*#?\s*)[A-Z]{1,4}-\d{4,10}\b/gi, '$1[order]')
+    // a Spotify account's numeric user ID in its profile link
+    .replace(/(open\.spotify\.com\/user\/)\d{6,}/gi, '$1[id]')
     // a trip's number in an Expedia link, a gift card's link, a Bluesky account's DID
     .replace(/(expedia\.com\/trips\/)\d{6,}/gi, '$1[trip]')
     .replace(/((?:https?:\/\/)?[\w.-]*cashstar\.com\/gift-card\/view\/)[^\s)"'\]>]+/gi, '$1[token]')
