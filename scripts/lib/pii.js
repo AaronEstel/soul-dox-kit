@@ -206,6 +206,10 @@ function maskPII(text) {
     .replace(/((?:https?:\/\/)?wa\.me\/)\+?\d{7,15}/gi, '$1[phone]')
     // a card's last four between dashes in a bank's subject: "Delivery status of credit card - 1234 - …" (not a year)
     .replace(/(\b(?:credit|debit)\s+card\s*-\s*)(?!(?:19|20)\d\d\b)\d{4}(?=\s*-)/gi, '$1[last 4]')
+    // an appliance's or device's serial number, and a vehicle's VIN, given with the word
+    .replace(/(\bserial\s*(?:number|no\.?|#)?\s*[:#]?\s*)(?=[A-Z0-9-]*\d)[A-Z0-9][A-Z0-9-]{5,24}\b/gi, '$1[serial]')
+    .replace(/(\bVIN\s*(?:number|no\.?|#)?\s*(?:is\s*)?[:#]?\s*)[A-HJ-NPR-Z0-9]{17}\b/gi, '$1[VIN]')
+    .replace(/\b(?=[A-HJ-NPR-Z0-9]{17}\b)(?=[A-Z0-9]{0,16}[A-Z])(?=[A-Z0-9]{11,12}\d{5,6}\b)[1-5JKLSTUVWYZ][A-HJ-NPR-Z0-9]{16}\b/g, '[VIN]')
     // a trip's number in an Expedia link, a gift card's link, a Bluesky account's DID
     .replace(/(expedia\.com\/trips\/)\d{6,}/gi, '$1[trip]')
     .replace(/((?:https?:\/\/)?[\w.-]*cashstar\.com\/gift-card\/view\/)[^\s)"'\]>]+/gi, '$1[token]')
