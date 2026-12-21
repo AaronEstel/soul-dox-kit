@@ -193,6 +193,9 @@ function maskPII(text) {
     // Spotify invites carry a token (a Blend, a group session), and share links the sharer's ?si= tracker
     .replace(/(spotify\.com\/(?:blend\/(?:taste-match|invite)|socialsession)\/)[\w-]+(?:\?[^\s)"'\]>]*)?/gi, '$1[invite]')
     .replace(/(open\.spotify\.com\/[^\s?)"'\]>]+)\?si=[^\s)"'\]>]*/gi, '$1')
+    // Instagram's and Facebook's share trackers name who shared the link: igsh, igshid, stkn, mibextid, rdid, share_url
+    .replace(/((?:instagram|facebook|fb)\.(?:com|watch|me)\/[^\s)"'\]>]*?)[?&](?:igsh|igshid|stkn|mibextid|rdid|share_url)=[^\s&)"'\]>]*/gi, (m, head) => head)
+    .replace(/((?:instagram|facebook|fb)\.(?:com|watch|me)\/[^\s)"'\]>]*?)[?&](?:igsh|igshid|stkn|mibextid|rdid|share_url)=[^\s&)"'\]>]*/gi, (m, head) => head)
     // meeting and invite links: Google Meet rooms, Discord server invites, Finch friend links
     .replace(/(?:https?:\/\/)?meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}\b(?:\?[^\s)"'\]>]*)?/gi, '[Meet link]')
     .replace(/(?:https?:\/\/)?(?:discord\.gg|discord(?:app)?\.com\/invite)\/[\w-]+/gi, '[Discord invite]')
