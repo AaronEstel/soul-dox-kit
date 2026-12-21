@@ -47,11 +47,11 @@ function maskEmail(addr) {
 }
 
 const STREET_SUFFIX = '(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Blvd|Boulevard|Ln|Lane|Way|Ct|Court|Trl|Trail|Pl|Place|Plaza|Pkwy|Parkway|Cir|Circle|Hwy|Highway|Ter|Terrace|Pike)';
-const STREET = new RegExp(`\\b\\d{2,6}(?:-\\d{2,6})? ((?:[NSEW]\\.? )?(?:[A-Z][A-Za-z]+|\\d{1,3}(?:st|nd|rd|th))(?: [A-Z][A-Za-z]+| \\d{1,3}(?= [A-Z]))* ${STREET_SUFFIX}\\b\\.?)(?:,? (?:#\\s?|(?:[Aa]pt|[Uu]nit|[Ss]uite|[Ss]te)\\.? ?#?)[A-Z0-9]{1,5}\\b)?`, 'g');
+const STREET = new RegExp(`\\b\\d{2,6}(?:-\\d{2,6})? ((?:(?:[NS][EW]|[NSEW])\\.? )?(?:[A-Z][A-Za-z]+|\\d{1,3}(?:st|nd|rd|th))(?: [A-Z][A-Za-z]+| \\d{1,3}(?= [A-Z]))* ${STREET_SUFFIX}\\b\\.?)(?:,? (?:#\\s?|(?:[Aa]pt|[Uu]nit|[Ss]uite|[Ss]te)\\.? ?#?)[A-Z0-9]{1,5}\\b)?`, 'g');
 // The same in lowercase or all caps ("4821 MAPLE HWY", "1207 cedar trl", "310 east hill road"). Words that
 // make "500 in court" or "300 mile trail" read as a quantity rather than an address stop the match.
 const NOT_STREET_WORD = '(?:in|on|the|a|an|to|of|for|per|at|by|from|my|our|your|his|her|their|its|this|that|and|or|is|was|are|were|more|other|each|every|new|old|big|mile|miles|km|feet|ft|hour|hours|minute|minutes|min|mph|people|person|dollars?|times|days|years|words|lbs|external|hard|flash|thumb|usb|disk|test|best|correct|right|wrong|easy|easiest|fastest|better|good|simple|there|only|any|no)';
-const LOOSE_STREET = new RegExp(`\\b\\d{3,6} ((?:(?:[NSEW]|north|south|east|west)\\.? )?(?!${NOT_STREET_WORD}\\b)(?:[A-Za-z]+|\\d{1,3}(?:st|nd|rd|th))(?: (?!${NOT_STREET_WORD}\\b)[A-Za-z]+)? (st|street|ave|avenue|rd|road|dr|drive|ln|lane|blvd|boulevard|ct|court|trl|trail|pkwy|parkway|hwy|highway|cir|circle|ter|terrace|pike|way|pl|place|plaza)\\b\\.?)((?:,? (?:apt|unit|suite|ste)\\.? ?#?[a-z0-9]{1,5}| #?\\d{1,4})\\b)?`, 'gi');
+const LOOSE_STREET = new RegExp(`\\b\\d{3,6} ((?:(?:[NS][EW]|[NSEW]|north|south|east|west)\\.? )?(?!${NOT_STREET_WORD}\\b)(?:[A-Za-z]+|\\d{1,3}(?:st|nd|rd|th))(?: (?!${NOT_STREET_WORD}\\b)[A-Za-z]+)? (st|street|ave|avenue|rd|road|dr|drive|ln|lane|blvd|boulevard|ct|court|trl|trail|pkwy|parkway|hwy|highway|cir|circle|ter|terrace|pike|way|pl|place|plaza)\\b\\.?)((?:,? (?:apt|unit|suite|ste)\\.? ?#?[a-z0-9]{1,5}| #?\\d{1,4})\\b)?`, 'gi');
 
 // A calendar is named after its owner's address: "[Jane's calendar]", "Sam's calendar.ics".
 function calendarName(addr) {
