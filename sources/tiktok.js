@@ -1,14 +1,16 @@
 // TikTok (Settings → Account → Download your data, JSON), unzipped into _raw/tiktok/extracted/user_data_tiktok.json.
 // Records: posts, comments, DMs, likes, watch history (TikTok exports about five months), searches, follows and
-// reposts, shares, favorite videos, followers and LIVEs watched. Handles resolve through meta/aliases.json (platform "TikTok"). Timeline lines (no bold label, as they've
-// always been): a line per post and comment, a line per DM thread per day, and daily counts for the rest.
+// reposts, shares, favorite videos, followers and LIVEs watched. Handles resolve through meta/aliases.json (platform "TikTok").
+// The export's times are UTC; records are filed on the owner's clock. Timeline lines: a line per post and comment, a
+// line per DM thread per day ("**TikTok DM: Name** (n messages)"), the day's searches, follows and new followers, and
+// one "**TikTok**" line counting the rest.
 
 const fs = require('fs');
 const path = require('path');
 
 const file = (ctx) => path.join(ctx.RAW, 'tiktok', 'extracted', 'user_data_tiktok.json');
-const day = (s) => (s ? s.slice(0, 10) : null);
-const hhmm = (s) => (s ? s.slice(11, 16) : null);
+const utc = (s) => (s ? Date.parse(`${String(s).trim().replace(' ', 'T')}Z`) : NaN);
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 module.exports = {
   id: 'tiktok',
@@ -16,7 +18,6 @@ module.exports = {
   describe: 'TikTok → Settings → Account → Download your data (JSON); unzip into _raw/tiktok/extracted/',
   folder: 'tiktok/extracted',
   detect: (ctx) => fs.existsSync(file(ctx)),
-  dedupe: 'file',   // the first parse wrote labelled lines, later runs plain ones: a day citing the export has its TikTok lines
   identity: 'content',                 // ids here are positions in the export: a record is the same one by its kind, time and text
   dump: { message: 'thread', comment: 'posts' },
 
@@ -24,10 +25,10 @@ module.exports = {
     const data = JSON.parse(fs.readFileSync(file(ctx), 'utf8'));
     const ref = { file: ctx.rel(file(ctx)) };
     const who = (h) => ctx.aliases.name('TikTok', h || '') || h;
-    const rec = (kind, d, i, extra) => (day(d) ? { id: `${kind}:${i}`, kind, day: day(d), ref, ...extra } : null);
+    const rec = (kind, d, i, extra) => (Number.isFinite(utc(d)) ? { id: `${kind}:${i}`, kind, time: utc(d), ref, ...extra } : null);
     const out = [];
-    for (const [i, p] of (data.Post?.Posts?.VideoList || []).entries()) out.push(rec('post', p.Date, i, { data: { at: hhmm(p.Date) }, links: p.Link ? [p.Link] : [] }));
-    for (const [i, c] of (data.Comment?.Comments?.CommentsList || []).entries()) out.push(rec('comment', c.date, i, { thread: 'TikTok comment', text: c.comment || '', data: { at: hhmm(c.date) } }));
+    for (const [i, p] of (data.Post?.Posts?.VideoList || []).entries()) out.push(rec('post', p.Date, i, { links: p.Link ? [p.Link] : [] }));
+    for (const [i, c] of (data.Comment?.Comments?.CommentsList || []).entries()) out.push(rec('comment', c.date, i, { thread: 'TikTok comment', text: c.comment || '' }));
     for (const [key, msgs] of Object.entries(data['Direct Message']?.['Direct Messages']?.ChatHistory || {})) {
       const m = key.match(/Chat History with (.+?):/i);
       if (!m || !msgs?.length) continue;
@@ -57,25 +58,20 @@ module.exports = {
     const of = (k) => records.filter((r) => r.kind === k);
     const ref = records[0].ref;
     const out = [];
-    for (const r of of('post')) out.push({ text: `${r.data.at} Posted TikTok video`, ref });
-    for (const r of of('comment')) out.push({ text: `${r.data.at} TikTok comment: "${r.text.slice(0, 120)}${r.text.length > 120 ? '…' : ''}"`, ref });
+    for (const r of of('post')) out.push({ label: 'TikTok post', time: r.time, text: 'posted a video', ref });
+    for (const r of of('comment')) out.push({ label: 'TikTok comment', time: r.time, text: `"${r.text.slice(0, 120)}${r.text.length > 120 ? '…' : ''}"`, ref });
     const dms = new Map();
-    for (const r of of('message')) dms.set(r.data.with, (dms.get(r.data.with) || 0) + 1);
-    for (const [w, n] of dms) out.push({ text: `TikTok DM with ${w} (${n} msg${n > 1 ? 's' : ''})`, ref });
-    const count = (k, verb) => { const n = of(k).length; if (n) out.push({ text: `${verb} ${n} TikTok video${n > 1 ? 's' : ''}`, ref }); };
-    count('like', 'Liked');
-    count('watch', 'Watched');
+    for (const r of of('message')) (dms.get(r.data.with) || dms.set(r.data.with, []).get(r.data.with)).push(r);
+    for (const [w, xs] of dms) out.push({ label: `TikTok DM: ${w}`, time: Math.min(...xs.map((r) => r.time)), aside: plural(xs.length, 'message'), ref });
     const terms = of('search').map((r) => r.text);
-    if (terms.length) out.push({ text: `TikTok searches: ${terms.slice(0, 4).map((t) => `"${t}"`).join(', ')}${terms.length > 4 ? ` +${terms.length - 4} more` : ''}`, ref });
+    if (terms.length) out.push({ label: 'TikTok search', text: `${terms.slice(0, 4).map((t) => `"${t}"`).join(', ')}${terms.length > 4 ? ` +${terms.length - 4} more` : ''}`, ref });
     const users = of('follow').map((r) => r.text);
-    if (users.length) out.push({ text: `Followed on TikTok: ${users.slice(0, 8).join(', ')}${users.length > 8 ? ` +${users.length - 8} more` : ''}`, ref });
-    count('repost', 'Reposted');
-    count('share', 'Shared');
-    count('favorite', 'Saved to favorites');
+    if (users.length) out.push({ label: 'TikTok follows', text: `${users.slice(0, 8).join(', ')}${users.length > 8 ? ` +${users.length - 8} more` : ''}`, ref });
     const fans = of('follower').map((r) => r.text);
-    if (fans.length) out.push({ text: `New TikTok followers: ${fans.slice(0, 8).join(', ')}${fans.length > 8 ? ` +${fans.length - 8} more` : ''}`, ref });
-    const lives = of('live').length;
-    if (lives) out.push({ text: `Watched ${lives} TikTok LIVE${lives > 1 ? 's' : ''}`, ref });
+    if (fans.length) out.push({ label: 'TikTok followers', text: `new: ${fans.slice(0, 8).join(', ')}${fans.length > 8 ? ` +${fans.length - 8} more` : ''}`, ref });
+    const counts = [['watch', 'watched', 'video'], ['like', 'liked', 'video'], ['repost', 'reposted', 'video'], ['share', 'shared', 'video'], ['favorite', 'saved to favorites', 'video'], ['live', 'watched', 'LIVE']]
+      .map(([k, verb, what]) => [verb, of(k).length, what]).filter(([, n]) => n).map(([verb, n, what]) => `${verb} ${plural(n, what)}`);
+    if (counts.length) out.push({ label: 'TikTok', text: counts.join(', '), ref });
     return out;
   },
 };
