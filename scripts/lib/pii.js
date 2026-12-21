@@ -117,6 +117,8 @@ function maskPII(text) {
     .replace(/(^|[\s:])\d{4,8}[*#][ \t]*$/gm, '$1[code]')
     // mailing addresses written without a street suffix: "103 W. Main Springfield, OK 73000" -> "Springfield, OK"
     .replace(/\b\d{1,6}\s+(?:[NSEWnsew]\.?\s+)?[A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+)?\s+([A-Z][a-z]+,?\s+[A-Z]{2})\s+\d{5}(?:-\d{4})?\b/g, '$1')
+    // and with a comma before the town: "1234 N Broadway, Chicago, IL 60600" -> "N Broadway, Chicago, IL 60600"
+    .replace(/(?<![\w-])\d{1,6}\s+(?=(?:(?:[NS][EW]|[NSEW])\.?\s+)?[A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+)?,\s*[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?,?\s+[A-Z]{2}\s+\d{5}(?:-\d{4})?\b)/g, '')
     .replace(/\b((?:verification|security|one-time|login|access|confirmation|booking|reservation)(?: code| number| no\.?| id)?(?: is)?\s*[:(#]*\s*#?\s*)([A-Z0-9]*\d[A-Z0-9]{3,11})\b/gi, '$1[code]')
     .replace(/\b(code: ?)[A-Z0-9]*\d[A-Z0-9]{2,9}(?:[ -][A-Z0-9]{3,6}){0,4}\b/gi, '$1[code]')
     // booking references: "Ref: BTJW-JUFW-ZWNJ", "link ref: 3f2a…" (letters-only codes in dashed groups, or long hex)
