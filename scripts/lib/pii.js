@@ -189,6 +189,8 @@ function maskPII(text) {
     .replace(/(?:https?:\/\/)?meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}\b(?:\?[^\s)"'\]>]*)?/gi, '[Meet link]')
     .replace(/(?:https?:\/\/)?(?:discord\.gg|discord(?:app)?\.com\/invite)\/[\w-]+/gi, '[Discord invite]')
     .replace(/(befinch\.com\/share\/)[^\s)"'\]>]+/gi, '$1[invite]')
+    // game room codes carried in a link (Gartic Phone's ?c=…)
+    .replace(/(garticphone\.com\/[^\s?]*\?c=)[^\s&)"'\]>]+/gi, '$1[code]')
     // Art Battle's personal voting and bidding short links (artb.art/a/v/…)
     .replace(/(artb\.art\/)[^\s)"'\]>]+/gi, '$1[link]')
     // a friend code of letters and digits run together: "add my friend code H7GK2ZQ9XB"
