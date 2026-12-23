@@ -24,6 +24,8 @@ Telegram between exports: `fetch-telegram.js` (its header says how to set it up)
 
 Discord between data packages (which hold only your own messages): `snapshot-discord-cache.js` reads what the Discord app cached on this computer, and a bot (`discord_voice_bot.py`, with the Message Content intent) logs the servers it is invited to. Both write `_raw/discord/extra/*.jsonl`, which the Discord readers merge into the full logs. Nothing here uses your own Discord login.
 
+Notifications: `snapshot-notifications.js` saves the notifications Windows holds (its own and, through Phone Link, the phone's) for the apps named in `config.notifications.apps`, every minute when `install-upkeep.ps1 -Notifications` has set its task up. They are the incoming side of conversations, read as threads by `sources/notifications.js`.
+
 Spotify between exports: `fetch-spotify-recent.js` saves the Web API's "recently played" hourly (its header says how to set it up), and `sources/spotify-recent.js` makes day lines for the days no export covers yet.
 
 To see what's due for a fresh export, and to fetch what needs no one: `node <kit>/scripts/upkeep.js` (see the
