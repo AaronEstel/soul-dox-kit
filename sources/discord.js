@@ -5,11 +5,13 @@
 //                                                          both sides, with attachments saved beside them
 // The timeline gets one line per channel per day from the official export. source-dump.js and the viewer prefer
 // the full logs: DMs whole, group channels only around the owner's own messages (30 minutes either side); the
-// official export's messages are shown where no log covers them.
+// official export's messages are shown where no log covers them. Messages the Discord app had cached on this
+// computer and messages a bot logged (_raw/discord/extra/, see lib/discord-full.js) fill in the logs: patchy, both
+// sides, and never taken as covering a day.
 
 const fs = require('fs');
 const path = require('path');
-const { isDm, isSelf, authorName, discordNames } = require('../scripts/lib/discord-full');
+const { isDm, isSelf, authorName, discordNames, addExtras } = require('../scripts/lib/discord-full');
 
 const WINDOW = 30 * 60 * 1000;
 const kindOf = (name) => (/\.(ogg|opus|m4a|mp3|wav)$/i.test(name) ? 'voice' : /\.(mp4|mov|webm)$/i.test(name) ? 'video' : /\.gif$/i.test(name) ? 'gif' : /\.(png|jpe?g|webp|heic)$/i.test(name) ? 'photo' : 'file');
@@ -43,6 +45,9 @@ function logs(RAW) {
       } catch { /* a few exports were cut off mid-write */ }
     }
   }
+  // what the app's cache and the bot's log add: into those logs, and as logs of their own for other channels
+  const plain = new Map([...out].map(([id, v]) => [id, v.log]));
+  for (const id of addExtras(RAW, plain)) out.set(id, { file: path.join(RAW, 'discord', 'extra'), dir: path.join(RAW, 'discord', 'extra'), log: plain.get(id) });
   return out;
 }
 
@@ -85,7 +90,7 @@ module.exports = {
             const type = kindOf(a.fileName || a.url || '');
             return { type, ...(local ? { path: local } : {}), ...(type === 'file' ? { label: '[attachment]' } : type === 'voice' ? { label: '[voice message]' } : {}) };
           }),
-          ref: { file: ctx.rel(file), also: [official(id)], locator: `message ${m.id}` },
+          ref: { file: ctx.rel(m.extraFile || file), also: [official(id)], locator: `message ${m.id}` },
         };
       }
     }
@@ -103,7 +108,9 @@ module.exports = {
       const shown = !raw || raw === 'None' || raw === 'Unknown channel' ? null : handle ? ctx.aliases.name('Discord', handle) || handle : raw;
       const label = dm ? `Discord DM (${shown || 'unknown'})` : `Discord (#${ch.name || 'unknown'} in ${ch.guild ? ch.guild.name : 'unknown server'})`;
       const lg = full.get(id);
-      const coveredUntil = lg ? Date.parse(lg.log.exportedAt || lg.log.messages.at(-1)?.timestamp || 0) : 0;
+      // a full log covers up to its export; cached and bot-logged messages cover only themselves
+      const coveredUntil = lg && !lg.log.extraOnly ? Date.parse(lg.log.exportedAt || lg.log.messages.filter((m) => !m.extra).at(-1)?.timestamp || 0) : 0;
+      const extraIds = lg ? new Set(lg.log.messages.filter((m) => m.extra).map((m) => String(m.id))) : new Set();
       for (const [i, m] of JSON.parse(fs.readFileSync(mf, 'utf8')).entries()) {
         if (!m.Timestamp) continue;
         const ms = Date.parse(`${m.Timestamp.replace(' ', 'T')}Z`);
@@ -112,7 +119,7 @@ module.exports = {
           thread: `Discord: ${raw || (ch.guild ? `#${ch.name} in ${ch.guild.name}` : `DM ${id}`)} (${c})`,
           author: ctx.config.owner.name, text: m.Contents || '',
           attachments: m.Attachments ? [{ type: 'file', label: '[attachment]' }] : [],
-          shadowed: ms <= coveredUntil,   // the full log has it, with both sides
+          shadowed: ms <= coveredUntil || extraIds.has(String(m.ID)),   // the full log has it, with both sides
           data: { label, channel: id },
           ref: { file: ctx.rel(mf), locator: `message ${m.ID || i + 1}` },
         };

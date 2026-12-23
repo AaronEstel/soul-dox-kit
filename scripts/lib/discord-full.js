@@ -28,7 +28,50 @@ function loadDiscordFull(RAW) {
       } catch { /* a few exports were cut off mid-write; skip them */ }
     }
   }
+  addExtras(RAW, out);
   return out;
+}
+
+// Messages that came some other way than a full log, both sides of them: what the Discord app on this computer had
+// cached (scripts/snapshot-discord-cache.js) and what a bot logged in the servers it sits in (discord_voice_bot.py),
+// a JSON line each in _raw/discord/extra/*.jsonl: { via, channel: { id, name?, type? }, guild?: { name }, message },
+// the message shaped as the full logs have one. They are patchy, so they add to the logs and replace nothing:
+// a channel's log gets the messages it lacks (marked m.extra, with the file they came from in m.extraFile), and a
+// channel with no log gets one made of them (log.extraOnly). What kind of channel a cached message is from, the
+// cache doesn't say: that comes from the official export's channel.json, and a channel it doesn't know is taken for
+// a server channel, of which readers keep only what's near the owner's own messages.
+// logs: channel id -> log, added to in place. -> the ids of the channels that got a log made here
+function addExtras(RAW, logs) {
+  const dir = path.join(RAW, 'discord', 'extra'), made = new Set();
+  if (!fs.existsSync(dir)) return made;
+  const byChannel = new Map();
+  for (const f of fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl')).sort()) {
+    for (const line of fs.readFileSync(path.join(dir, f), 'utf8').split('\n')) {
+      if (!line) continue;
+      let r; try { r = JSON.parse(line); } catch { continue; }   // a line cut off while the bot was writing it
+      if (!r.message || !r.message.id || !r.channel || !r.channel.id) continue;
+      const c = byChannel.get(String(r.channel.id)) || byChannel.set(String(r.channel.id), { msgs: new Map(), channel: {}, guild: null }).get(String(r.channel.id));
+      c.msgs.set(String(r.message.id), { ...r.message, extra: r.via || 'extra', extraFile: path.join(dir, f) });   // a later line (an edit) stands
+      if (r.channel.name || r.channel.type) c.channel = { ...c.channel, ...r.channel };
+      if (r.guild) c.guild = r.guild;
+    }
+  }
+  for (const [id, c] of byChannel) {
+    let log = logs.get(id);
+    if (!log) {
+      let ch = {};
+      try { ch = JSON.parse(fs.readFileSync(path.join(RAW, 'discord', 'extracted', 'Messages', `c${id}`, 'channel.json'), 'utf8')); } catch { /* not in the official export */ }
+      const dm = ch.type === 'DM' || ch.type === 'GROUP_DM';
+      log = { extraOnly: true, guild: { name: dm ? 'Direct Messages' : (c.guild && c.guild.name) || (ch.guild && ch.guild.name) || 'a server' },
+        channel: { id, type: dm ? 'DirectTextChat' : c.channel.type || 'GuildTextChat', name: c.channel.name || ch.name || (dm ? '' : `channel ${id.slice(-4)}`) }, messages: [] };
+      logs.set(id, log);
+      made.add(id);
+    }
+    const has = new Set(log.messages.filter((m) => !m.extra).map((m) => String(m.id)));
+    const add = [...c.msgs.values()].filter((m) => !has.has(String(m.id)));
+    if (add.length) log.messages = [...log.messages, ...add].sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+  }
+  return made;
 }
 
 // Discord username (lowercased) -> canonical name, from meta/aliases.json
@@ -88,4 +131,4 @@ function logTitle(log, names) {
   return `#${log.channel?.name || '?'} in ${log.guild?.name || '?'}`;
 }
 
-module.exports = { loadDiscordFull, discordNames, selectMessages, authorName, render, logTitle, isDm, isSelf };
+module.exports = { addExtras, loadDiscordFull, discordNames, selectMessages, authorName, render, logTitle, isDm, isSelf };

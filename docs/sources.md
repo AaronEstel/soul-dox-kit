@@ -22,6 +22,8 @@ Steam and Xbox between browser saves: with their keys in `.env`, upkeep runs `fe
 
 Telegram between exports: `fetch-telegram.js` (its header says how to set it up) adds the messages since the export to `_raw/telegram/api/result.json` in the export's own shape, through Telegram's API.
 
+Discord between data packages (which hold only your own messages): `snapshot-discord-cache.js` reads what the Discord app cached on this computer, and a bot (`discord_voice_bot.py`, with the Message Content intent) logs the servers it is invited to. Both write `_raw/discord/extra/*.jsonl`, which the Discord readers merge into the full logs. Nothing here uses your own Discord login.
+
 Spotify between exports: `fetch-spotify-recent.js` saves the Web API's "recently played" hourly (its header says how to set it up), and `sources/spotify-recent.js` makes day lines for the days no export covers yet.
 
 To see what's due for a fresh export, and to fetch what needs no one: `node <kit>/scripts/upkeep.js` (see the
