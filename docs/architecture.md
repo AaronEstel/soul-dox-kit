@@ -202,7 +202,10 @@ than rewritten. `rollup-status.js --stamp YYYY-MM` refreshes a stamp after the s
 
 `scripts/lib/upkeep.js` lists the *exports* (one Takeout feeds a dozen plugins): how often each is due, who fetches
 it (`request`, `browser`, `device`, or `script` for what the kit fetches itself), and which files under `_raw/`
-show when it was last fetched. An export's state is worked out, not stored: due when its newest file is older
+show when it was last fetched (for a `script` job, also when it last ran well, since a run that finds nothing new
+changes no file). A script job marked `remote` asks someone else's service, and is held to its interval: not run
+sooner even when named with `--only` (that takes `--force`), and after two failures in a row not tried again until
+a full interval has passed. An export's state is worked out, not stored: due when its newest file is older
 than its interval, waiting when the owner marked it requested and nothing newer has arrived. Only what the owner
 decides (requested, snoozed, off, notes, their own reminders) is kept, in `meta/upkeep.json`. `scripts/upkeep.js
 --run` runs the `script` jobs that are due, then `run-source.js --all` and, if the timeline changed (a generated

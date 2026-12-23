@@ -10,6 +10,10 @@
 //             'device'   copied from a phone or another computer
 //             'script'   the kit fetches it: `run` lists the commands, and scripts/upkeep.js --run runs them when due
 //   minutes how long one of its commands may run before it is stopped (30)
+//   remote  true for a script job that asks someone else's service (an API, a site). Such a job is held to its
+//           interval: it never runs sooner than `every` days after it last ran, not even when named with --only
+//           (that takes --force), and one that keeps failing is tried again the next day once, then left until a
+//           full interval has passed. A job that hammers a service every morning gets an account flagged.
 //   watch   files or folders under _raw/ whose newest date says when the export was last fetched
 //   plugins the source plugins that read it; their folders tell which day lines came from it
 // Everything here can be changed per archive in soul-dox.config.js: upkeep.exports.<id> = { every, off, how, … },
@@ -38,17 +42,21 @@ const EXPORTS = [
     how: 'Reads the library from your Immich server. Upload and caption new photos first.' },
   { id: 'browser-history', name: 'Browser history', by: 'script', every: 28, plugins: ['browser-history'], watch: ['browser-history'], run: [['powershell', 'scripts/snapshot-browser-history.ps1'], node('run-source.js', 'browser-history')], windows: true,
     how: 'Copies each browser\'s history database before its ~90 days run out. Close the browsers first for a clean copy.' },
-  { id: 'bluesky', name: 'Bluesky', by: 'script', every: 30, plugins: ['bluesky'], watch: ['bluesky/repo.car'], run: [node('fetch-bluesky.js'), node('parse-bluesky.js')], needsConfig: 'owner.handles.bluesky',
+  { id: 'bluesky', remote: true, name: 'Bluesky', by: 'script', every: 30, plugins: ['bluesky'], watch: ['bluesky/repo.car'], run: [node('fetch-bluesky.js'), node('parse-bluesky.js')], needsConfig: 'owner.handles.bluesky',
     how: 'Downloads the account\'s public repository. Needs your handle in soul-dox.config.js (owner.handles.bluesky).' },
-  { id: 'deviantart', name: 'DeviantArt', by: 'script', every: 7, plugins: ['deviantart'], watch: ['deviantart/api'], log: 'deviantart/sync.log', run: [['powershell', 'scripts/sync-deviantart.ps1']], needs: ['DA_CLIENT_ID', 'DA_CLIENT_SECRET'], windows: true,
+  { id: 'deviantart', remote: true, name: 'DeviantArt', by: 'script', every: 7, plugins: ['deviantart'], watch: ['deviantart/api'], log: 'deviantart/sync.log', run: [['powershell', 'scripts/sync-deviantart.ps1']], needs: ['DA_CLIENT_ID', 'DA_CLIENT_SECRET'], windows: true,
     how: 'New deviations and favorites through the API. When its login needs renewing: node scripts/deviantart-auth.js' },
-  { id: 'steam-api', name: 'Steam friends (Web API)', by: 'script', every: 90, plugins: ['steam'], watch: ['steam/steam-api.json'], run: [node('fetch-steam-api.js'), node('run-source.js', 'steam')], needs: ['STEAM_API_KEY'],
+  { id: 'gmail', remote: true, name: 'Gmail (new mail)', by: 'script', every: 1, plugins: ['gmail'], watch: ['gmail/imap'], run: [node('fetch-gmail.js'), node('run-source.js', 'gmail')], needs: ['GMAIL_USER', 'GMAIL_APP_PASSWORD'],
+    how: 'Reads the mail since the last Google Takeout over IMAP, read-only. Needs the address and an app password (myaccount.google.com/apppasswords) in .env as GMAIL_USER and GMAIL_APP_PASSWORD.' },
+  { id: 'spotify-recent', remote: true, name: 'Spotify (recently played)', by: 'script', every: 1, plugins: ['spotify-recent'], watch: ['Spotify/api/recent.jsonl'], run: [node('fetch-spotify-recent.js'), node('run-source.js', 'spotify-recent')], needs: ['SPOTIFY_CLIENT_ID'],
+    how: 'What Spotify says was played lately, for the days since the last export. Spotify keeps only the last 50 tracks, so an hourly task fetches it too (install-upkeep.ps1 -Spotify); set up as scripts/fetch-spotify-recent.js describes.' },
+  { id: 'steam-api', remote: true, name: 'Steam friends (Web API)', by: 'script', every: 90, plugins: ['steam'], watch: ['steam/steam-api.json'], run: [node('fetch-steam-api.js'), node('run-source.js', 'steam')], needs: ['STEAM_API_KEY'],
     how: 'Friends and friends-since dates. Play history and achievements come from the browser (see Steam).' },
-  { id: 'discord-expressions', name: 'Discord server sounds, emojis and stickers', by: 'script', every: 30, plugins: ['discord-expressions'], watch: ['discord/expressions'], run: [node('fetch-discord-expressions.js')], needs: ['DISCORD_TOKEN'], needsConfig: 'discord.expressionServers',
+  { id: 'discord-expressions', remote: true, name: 'Discord server sounds, emojis and stickers', by: 'script', every: 30, plugins: ['discord-expressions'], watch: ['discord/expressions'], run: [node('fetch-discord-expressions.js')], needs: ['DISCORD_TOKEN'], needsConfig: 'discord.expressionServers',
     how: 'Saves the soundboard, custom emojis and stickers of the servers in discord.expressionServers, dated by when each was added. Discord shows only what a server has now, so fetching often catches what is later removed.' },
-  { id: 'discord-voice-chats', name: 'Discord voice-channel chats', by: 'script', every: 7, plugins: ['discord'], watch: ['discord/media'], run: [node('refresh-discord-voice-chats.js')], needs: ['DISCORD_TOKEN'], needsConfig: 'discord.voiceChatServers', minutes: 60,
+  { id: 'discord-voice-chats', remote: true, name: 'Discord voice-channel chats', by: 'script', every: 7, plugins: ['discord'], watch: ['discord/media'], run: [node('refresh-discord-voice-chats.js')], needs: ['DISCORD_TOKEN'], needsConfig: 'discord.voiceChatServers', minutes: 60,
     how: 'Exports again the side-chats of the voice channels in the servers listed in discord.voiceChatServers, new channels included (needs DiscordChatExporter).' },
-  { id: 'discord-voice-log',name: 'Discord call log (bot)', by: 'script', every: 1, plugins: ['discord-voice-log'], watch: ['discord/voice-log'], run: [node('fetch-discord-voice-log.js')], needsConfig: 'discord.voiceLog',
+  { id: 'discord-voice-log', name: 'Discord call log (bot)', by: 'script', every: 1, plugins: ['discord-voice-log'], watch: ['discord/voice-log'], run: [node('fetch-discord-voice-log.js')], needsConfig: 'discord.voiceLog',
     how: 'Copies the log of who was in voice channels that scripts/discord_voice_bot.py keeps for the servers its bot was invited to.' },
   { id: 'context', name: 'Weather and news around each day', by: 'script', every: 7, plugins: [], watch: ['context/weather', 'context/news'], run: [node('fetch-context.js')], needsConfig: 'context.places', minutes: 30,
     how: 'Fetches the weather where you lived (Open-Meteo, from the towns in context.places) and each day\'s news (Wikipedia\'s Current events portal) for the days not yet saved. They show above each day in the viewer and in what rollups read; they are not a source and make no day lines.' },
@@ -213,12 +221,18 @@ function status({ through = null } = {}) {
   const state = loadState(), runs = loadRuns(), now = today();
   const exports = exportsList().map((e) => {
     const mine = state.exports[e.id] || {};
-    const fetched = fetchedDay(e);
+    const lastRun = runs.jobs[e.id] || null;
+    // A script job was last fetched when it last ran well, whatever its files' dates say: one that finds nothing
+    // new, or writes into a subfolder, leaves the watched dates alone, and would come up due at every run.
+    const ranDay = e.by === 'script' && lastRun && lastRun.ok ? String(lastRun.at).slice(0, 10) : null;
+    const fetched = [fetchedDay(e), ranDay].filter(Boolean).sort().pop() || null;
     const keys = [...keysOf(e)];
     const thru = through ? keys.map((k) => through[k]).filter(Boolean).sort().pop() || null : null;
     const requested = mine.requested && (!fetched || fetched < mine.requested) ? mine.requested : null;
     const dueOn = e.every && fetched ? addDays(fetched, e.every) : null;
-    const lastRun = runs.jobs[e.id] || null;
+    // a remote job that failed: once more the next day, and after a second failure not before a full interval
+    const retryOn = e.by === 'script' && e.remote && lastRun && !lastRun.ok
+      ? addDays(String(lastRun.at).slice(0, 10), (lastRun.fails || 1) < 2 ? 1 : Math.max(1, e.every || 1)) : null;
     const lacks = e.by === 'script' ? missing(e) : null;
     let st;
     if (e.off || mine.off) st = 'off';   // e.off: switched off in the config, which only the config can undo
@@ -232,6 +246,7 @@ function status({ through = null } = {}) {
     else st = dueOn <= now ? 'due' : 'ok';
     return {
       id: e.id, name: e.name, by: e.by, every: e.every || null, status: st, dueOn, fetched, through: thru,
+      remote: Boolean(e.remote), retryOn: st === 'failed' ? retryOn : null,
       requested, waited: requested ? daysBetween(requested, now) : null, arrives: e.arrives ?? null,
       overdue: st === 'due' && dueOn ? daysBetween(dueOn, now) : null,
       snoozed: mine.snoozed && mine.snoozed > now ? mine.snoozed : null, note: mine.note || '', offInConfig: Boolean(e.off),
@@ -291,4 +306,4 @@ function task(action, { id, title, every, due } = {}) {
   return t;
 }
 
-module.exports = { exportsList, status, act, task, throughBySource, loadRuns, saveRuns, missing, today, STATE, RUNS, KIT };
+module.exports = { exportsList, status, act, task, throughBySource, loadRuns, saveRuns, missing, env, today, STATE, RUNS, KIT };

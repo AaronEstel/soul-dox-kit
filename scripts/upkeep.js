@@ -7,6 +7,7 @@
 //        node scripts/upkeep.js --run [--dry]          fetch what the kit can (jobs that are due), read the records
 //                                                      of anything new in _raw/, mask, and refresh the search index
 //        node scripts/upkeep.js --run --only=photos,viewer   just these jobs, due or not (no day lines for the rest)
+//        node scripts/upkeep.js --run --only=bluesky --force   a job that asks a service, before its interval is up
 //        node scripts/upkeep.js --run --full           mask and re-index even when the run added nothing
 //        node scripts/upkeep.js --requested <id>       you've asked the service for this export
 //        node scripts/upkeep.js --arrived <id>         it's unzipped in _raw/ (also noticed when its files change)
@@ -95,6 +96,11 @@ function run() {
     if (only ? !only.has(x.id) : !(x.status === 'due' || x.status === 'failed')) continue;
     if (x.status === 'off') continue;
     if (x.blocked) { log(`skip   ${x.name}: ${x.blocked}`); continue; }
+    // A job that asks someone else's service keeps to its interval, whoever asks (lib/upkeep.js, `remote`)
+    if (x.remote && !has('--force')) {
+      const wait = x.status === 'failed' ? x.retryOn : x.status === 'due' ? null : x.dueOn;
+      if (wait && wait > st.today) { log(`skip   ${x.name}: ${x.status === 'failed' ? 'failed last time' : `last fetched ${x.fetched}`}, not again before ${wait} (--force to fetch anyway)`); continue; }
+    }
     if (dry) { log(`would  ${x.name}: ${defs.get(x.id).run.map((c) => c.slice(1).join(' ')).join(' ; ')}`); continue; }
     let res = { ok: true, summary: '', ms: 0 };
     for (const cmd of defs.get(x.id).run) {
@@ -107,7 +113,7 @@ function run() {
       try { res.summary = fs.readFileSync(path.join(RAW, defs.get(x.id).log), 'utf8').trim().split(/[\r\n]+/).slice(-2).map((l) => l.trim()).join(' ').slice(0, 300); } catch { /* no log */ }
     }
     if (!res.ok && !res.summary) res.summary = 'failed without saying why';
-    runs.jobs[x.id] = { at: new Date().toISOString(), ok: res.ok, summary: res.summary };
+    runs.jobs[x.id] = { at: new Date().toISOString(), ok: res.ok, summary: res.summary, ...(res.ok ? {} : { fails: ((runs.jobs[x.id] || {}).ok === false ? runs.jobs[x.id].fails || 1 : 0) + 1 }) };
     record(x.id, x.name, res);
   }
 
@@ -140,7 +146,7 @@ function list() {
   const order = { failed: 0, blocked: 1, due: 2, waiting: 3, snoozed: 4, ok: 5, never: 6, off: 7 };
   const rows = st.exports.filter((x) => all || !['never', 'off'].includes(x.status)).sort((a, b) => order[a.status] - order[b.status] || (a.dueOn || '9') .localeCompare(b.dueOn || '9'));
   const say = (x) => {
-    if (x.status === 'failed') return `failed ${String(x.lastRun.at).slice(0, 10)}: ${x.lastRun.summary}`;
+    if (x.status === 'failed') return `failed ${String(x.lastRun.at).slice(0, 10)}${x.retryOn && x.retryOn > st.today ? ` (next try ${x.retryOn})` : ''}: ${x.lastRun.summary}`;
     if (x.status === 'blocked') return x.blocked;
     if (x.status === 'due') return x.fetched ? `due ${x.overdue ? `${x.overdue} days ago` : 'today'} (last ${x.fetched})` : 'not fetched yet';
     if (x.status === 'waiting') return `requested ${x.requested}, ${x.waited} days ago${x.arrives != null && x.waited > x.arrives * 2 + 3 ? ' — check on it' : ''}`;

@@ -18,6 +18,8 @@ run again whenever another one arrives. The script named in each row runs that s
 Code, photos) first save a small file from a large or encoded export, so run those by name after each new export;
 `--all` reads what they saved.
 
+Spotify between exports: `fetch-spotify-recent.js` saves the Web API's "recently played" hourly (its header says how to set it up), and `sources/spotify-recent.js` makes day lines for the days no export covers yet.
+
 To see what's due for a fresh export, and to fetch what needs no one: `node <kit>/scripts/upkeep.js` (see the
 README's "Keeping it current"). The viewer's own activity is a source too (`viewer`), with nothing to request.
 
@@ -45,7 +47,7 @@ Request everything at takeout.google.com (choose .zip, 50 GB parts). Unzip all p
 | Product | Script | Notes |
 |---|---|---|
 | My Activity (Search, Maps, YouTube likes, Play, Assistant…) | `parse-google-activity.js` | Choose the HTML format for My Activity. Times are your account's local time (`timezone` in the config). |
-| Mail | `parse-gmail.js` | Subject, sender and date per message from the mbox; spam and trash skipped. |
+| Mail | `parse-gmail.js` | Subject, sender and date per message from the mbox; spam and trash skipped. Mail since the export: `fetch-gmail.js` reads it over IMAP, read-only, with an app password in `.env` (`GMAIL_USER`, `GMAIL_APP_PASSWORD`); upkeep runs it daily. |
 | Calendar | `parse-google-calendar.js` | |
 | Chat / Hangouts | `parse-google-chat.js` | |
 | Keep | `parse-google-keep.js` | Long notes are copied to `memory/keep/`. |
