@@ -20,6 +20,8 @@ Code, photos) first save a small file from a large or encoded export, so run tho
 
 Steam and Xbox between browser saves: with their keys in `.env`, upkeep runs `fetch-steam-api.js` and `fetch-openxbl.js --refresh` daily. Each keeps the games' running totals of play time, so a day's play per game is the difference ("Steam play", "Xbox play" lines), and picks up new achievements (Steam's only when the profile's game details are public).
 
+Telegram between exports: `fetch-telegram.js` (its header says how to set it up) adds the messages since the export to `_raw/telegram/api/result.json` in the export's own shape, through Telegram's API.
+
 Spotify between exports: `fetch-spotify-recent.js` saves the Web API's "recently played" hourly (its header says how to set it up), and `sources/spotify-recent.js` makes day lines for the days no export covers yet.
 
 To see what's due for a fresh export, and to fetch what needs no one: `node <kit>/scripts/upkeep.js` (see the

@@ -7,7 +7,10 @@
 // a snowflake, which holds the moment it was made. Who uploaded one only comes back to members allowed to manage
 // the server's expressions. What leaves a server stays in expressions.json with the date a fetch first missed it.
 //
-// Needs DISCORD_TOKEN in .env (see export-discord-media.js). Safe to re-run: files already saved aren't fetched.
+// It signs in as a bot (DISCORD_BOT_TOKEN in .env: an application's bot from discord.com/developers, invited to the
+// servers), which is what Discord allows a program to do; it reads only the servers that bot is in and says which
+// of the listed ones it isn't. It no longer uses a person's own login (DISCORD_TOKEN): Discord counts a script on
+// a user's token as a self-bot and flags the account. Safe to re-run: files already saved aren't fetched.
 //   node scripts/fetch-discord-expressions.js [--no-read]
 
 const fs = require('fs');
@@ -19,8 +22,9 @@ const config = require('./lib/config');
 let envDir = DATA;
 while (!fs.existsSync(path.join(envDir, '.env')) && path.dirname(envDir) !== envDir) envDir = path.dirname(envDir);
 const envText = fs.existsSync(path.join(envDir, '.env')) ? fs.readFileSync(path.join(envDir, '.env'), 'utf8') : '';
-const TOKEN = (envText.match(/^DISCORD_TOKEN=(.*)$/m) || [])[1]?.trim();
-if (!TOKEN) { console.error('DISCORD_TOKEN not found in .env (see scripts/export-discord-media.js for how to get it)'); process.exit(1); }
+const BOT = (envText.match(/^DISCORD_BOT_TOKEN=(.*)$/m) || [])[1]?.trim();
+if (!BOT) { console.error('DISCORD_BOT_TOKEN not found in .env (a bot invited to the servers; a person\'s own token is not used)'); process.exit(1); }
+const TOKEN = `Bot ${BOT}`;
 
 const SERVERS = ((config.discord || {}).expressionServers || []).map(String);
 if (!SERVERS.length) { console.error('No servers listed: add discord.expressionServers (server ids) to soul-dox.config.js'); process.exit(1); }
@@ -58,7 +62,7 @@ async function save(file, url) {
   const names = new Map(guilds.map((g) => [g.id, g.name]));
 
   for (const gid of SERVERS) {
-    if (!names.has(gid)) { console.log(`${gid}: not a server this account is in, skipped`); continue; }
+    if (!names.has(gid)) { const known = path.join(OUT, gid, 'expressions.json'); console.log(`${fs.existsSync(known) ? JSON.parse(fs.readFileSync(known, 'utf8')).server : gid}: the bot isn't in this server, skipped`); continue; }
     const dir = path.join(OUT, gid);
     const metaFile = path.join(dir, 'expressions.json');
     const before = fs.existsSync(metaFile) ? JSON.parse(fs.readFileSync(metaFile, 'utf8')).items : [];
@@ -104,8 +108,10 @@ async function save(file, url) {
 
     // what earlier fetches had and this one lacks: kept, with the day it was first missed
     const now = new Set(items.map((i) => `${i.kind}:${i.id}`));
+    const failed = new Set([['sound', sounds], ['emoji', emojis], ['sticker', stickers]].filter(([, x]) => x.error).map(([k]) => k));
     for (const old of before) {
-      if (now.has(`${old.kind}:${old.id}`)) {
+      if (failed.has(old.kind)) items.push(old);   // a list Discord wouldn't give says nothing about what's gone
+      else if (now.has(`${old.kind}:${old.id}`)) {
         const cur = items.find((i) => i.kind === old.kind && i.id === old.id);
         if (!cur.user && old.user) cur.user = old.user;   // keep an uploader learned while permissions allowed it
       } else items.push({ ...old, gone: old.gone || today });

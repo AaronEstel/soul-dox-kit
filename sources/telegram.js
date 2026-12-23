@@ -11,6 +11,9 @@ const path = require('path');
 
 const SERVICE = 777000;   // Telegram's own notifications (login codes): not a conversation
 const file = (ctx) => path.join(ctx.RAW, 'telegram', 'result.json');
+// messages since the export, saved in the same shape by scripts/fetch-telegram.js (Telegram's API); the export's
+// copy of a message stands when both have it
+const apiFile = (ctx) => path.join(ctx.RAW, 'telegram', 'api', 'result.json');
 
 const span = (s) => (s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.round((s % 3600) / 60)}m` : s >= 60 ? `${Math.round(s / 60)}m` : `${s}s`);
 
@@ -50,18 +53,27 @@ module.exports = {
   name: 'Telegram',
   describe: 'Telegram Desktop → Settings → Advanced → Export Telegram data (Machine-readable JSON); unzip into _raw/telegram/',
   folder: 'telegram',
-  detect: (ctx) => fs.existsSync(file(ctx)),
+  detect: (ctx) => fs.existsSync(file(ctx)) || fs.existsSync(apiFile(ctx)),
   dedupe: 'label',
   dump: 'thread',
 
   *read(ctx) {
-    const root = path.dirname(file(ctx));
-    const data = JSON.parse(fs.readFileSync(file(ctx), 'utf8'));
+    const seen = new Map();   // chat id -> the messages (by id) an earlier file gave
+    for (const src of [file(ctx), apiFile(ctx)]) if (fs.existsSync(src)) yield* this.readFile(ctx, src, seen);
+  },
+
+  *readFile(ctx, src, seen) {
+    const file = () => src;
+    const root = path.dirname(src);
+    const data = JSON.parse(fs.readFileSync(src, 'utf8'));
     for (const c of data.chats?.list || []) {
       if (c.id === SERVICE) continue;
-      const msgs = (c.messages || []).filter((m) => m.type === 'message' && m.date_unixtime);
-      const calls = (c.messages || []).filter((m) => m.type === 'service' && m.action === 'phone_call' && m.date_unixtime);
-      const byId = new Map(msgs.map((m) => [m.id, m]));
+      const had = seen.get(c.id) || seen.set(c.id, new Map()).get(c.id);
+      const fresh = (c.messages || []).filter((m) => !had.has(m.id));
+      const msgs = fresh.filter((m) => m.type === 'message' && m.date_unixtime);
+      const calls = fresh.filter((m) => m.type === 'service' && m.action === 'phone_call' && m.date_unixtime);
+      for (const m of fresh) had.set(m.id, m);
+      const byId = had;   // replies may quote a message from the earlier file
       const thread = `Telegram: ${c.name && c.name !== 'null' ? c.name : 'deleted account'}`;
       for (const m of msgs) {
         yield {
@@ -85,7 +97,7 @@ module.exports = {
           text: `[reacted ${r.emoji || '(custom emoji)'} to ${m.from === who.from ? 'their own message' : `${m.from || 'a message'}`}: "${said.slice(0, 80)}${said.length > 80 ? '…' : ''}"]`,
           ref: { file: ctx.rel(file(ctx)), locator: `chat ${c.id}, message ${m.id}` } };
       }
-      for (const m of (c.messages || []).filter((m) => m.type === 'service' && m.action === 'joined_telegram' && m.date_unixtime)) {
+      for (const m of fresh.filter((m) => m.type === 'service' && m.action === 'joined_telegram' && m.date_unixtime)) {
         yield { id: `${c.id}:${m.id}`, kind: 'joined', time: Number(m.date_unixtime) * 1000, thread, author: m.actor || c.name || 'someone', text: '[joined Telegram]', ref: { file: ctx.rel(file(ctx)), locator: `chat ${c.id}, message ${m.id}` } };
       }
       for (const m of calls) {

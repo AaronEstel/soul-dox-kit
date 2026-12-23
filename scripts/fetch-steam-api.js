@@ -37,6 +37,52 @@ const api = async (p) => {
 // run daily, that is a day's play per game. The first run counts from the totals the browser saved in
 // steam-community.json, if it's there. For the games played, achievements unlocked since then are saved with their
 // times to _raw/steam/achievements-api.jsonl (a game whose stats Steam won't give is skipped).
+//
+// The Web API only gives achievements when the profile's game details are public. The Steam client on this
+// computer keeps them too, for the games run here: appcache/stats/UserGameStats_<account>_<app>.bin holds the
+// unlock times and UserGameStatsSchema_<app>.bin the names. localAchievements() reads those, so a private profile
+// loses nothing. Steam's folder: config.steam.dir, else the usual places.
+function binaryVdf(b) {
+  let i = 0;
+  const str = () => { const e = b.indexOf(0, i); const s = b.toString('utf8', i, e); i = e + 1; return s; };
+  const obj = () => {
+    const o = {};
+    for (;;) {
+      const t = b[i++];
+      if (t === 8 || t === undefined) return o;
+      const k = str();
+      if (t === 0) o[k] = obj(); else if (t === 1) o[k] = str(); else if (t === 2) { o[k] = b.readInt32LE(i); i += 4; } else if (t === 3) { o[k] = b.readFloatLE(i); i += 4; }
+      else if (t === 7) { o[k] = b.readBigUInt64LE(i).toString(); i += 8; } else throw new Error(`unknown field type ${t}`);
+    }
+  };
+  return obj();
+}
+// -> [{ appid, game, apiname, name, unlocktime }] unlocked after `since` (seconds) in the files changed after `changedSince` (ms)
+function localAchievements(since, changedSince, names) {
+  const os = require('os');
+  const dirs = [(require('./lib/config').steam || {}).dir, 'C:/Program Files (x86)/Steam', 'C:/Program Files/Steam', path.join(os.homedir(), '.steam/steam'), path.join(os.homedir(), 'Library/Application Support/Steam')].filter(Boolean);
+  const stats = dirs.map((d) => path.join(d, 'appcache', 'stats')).find((d) => fs.existsSync(d));
+  if (!stats) return null;
+  const account = (BigInt(ME) - 76561197960265728n).toString(), out = [];
+  for (const f of fs.readdirSync(stats)) {
+    const m = f.match(/^UserGameStats_(\d+)_(\d+)\.bin$/);
+    if (!m || m[1] !== account || fs.statSync(path.join(stats, f)).mtimeMs <= changedSince) continue;
+    try {
+      const cache = Object.values(binaryVdf(fs.readFileSync(path.join(stats, f))))[0] || {};
+      const schema = (binaryVdf(fs.readFileSync(path.join(stats, `UserGameStatsSchema_${m[2]}.bin`)))[m[2]]) || {};
+      for (const [sid, v] of Object.entries(cache)) {
+        for (const [bit, t] of Object.entries((v && v.AchievementTimes) || {})) {
+          if (!(t > since)) continue;
+          const d = (((schema.stats || {})[sid] || {}).bits || {})[bit] || {};
+          const shown = d.display && d.display.name;
+          out.push({ appid: Number(m[2]), game: names.get(Number(m[2])) || schema.gamename || `app ${m[2]}`, apiname: d.name || `${sid}_${bit}`, name: (shown && (shown.english || Object.values(shown).find((x) => typeof x === 'string'))) || d.name || `${sid}_${bit}`, unlocktime: t });
+        }
+      }
+    } catch { /* a file Steam is writing, or a schema that isn't there */ }
+  }
+  return out;
+}
+
 async function playtime() {
   const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(path.join(STEAM, f), 'utf8')); } catch { return d; } };
   const games = ((await api(`/IPlayerService/GetOwnedGames/v1/?steamid=${ME}&include_appinfo=1&include_played_free_games=1`)).response || {}).games;
@@ -62,11 +108,18 @@ async function playtime() {
   const rows = played.map(({ g, minutes }) => ({ at: now, since: state.at, appid: g.appid, name: g.name, minutes, total: g.playtime_forever, last_played: g.rtime_last_played || null }));
 
   const since = Date.parse(state.at) / 1000, unlocked = [];
+  // this computer's Steam first: everything unlocked since the browser's copy of the profile (or ever, without one)
+  // in the files changed since the last look, less what's already saved
+  const saved = new Set((() => { try { return fs.readFileSync(path.join(STEAM, 'achievements-api.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } })().map((u) => `${u.appid}|${u.apiname}`));
+  const community = readJson('steam-community.json', null);
+  const local = localAchievements(community && community.exportedAt ? Date.parse(community.exportedAt) / 1000 : 0, Date.parse(state.localAt || 0), new Map(games.map((g) => [g.appid, g.name])));
+  for (const u of local || []) if (!saved.has(`${u.appid}|${u.apiname}`)) { saved.add(`${u.appid}|${u.apiname}`); unlocked.push(u); }
+  next.localAt = local ? now : state.localAt;
   for (const { g } of played) {
     if (g.has_community_visible_stats === false) continue;
     let a;
     try { a = await api(`/ISteamUserStats/GetPlayerAchievements/v1/?steamid=${ME}&appid=${g.appid}&l=english`); } catch { continue; }   // no achievements, or none Steam will show
-    for (const x of (a.playerstats || {}).achievements || []) if (x.achieved && x.unlocktime > since) unlocked.push({ appid: g.appid, game: g.name, apiname: x.apiname, name: x.name || x.apiname, unlocktime: x.unlocktime });
+    for (const x of (a.playerstats || {}).achievements || []) if (x.achieved && x.unlocktime > since && !saved.has(`${g.appid}|${x.apiname}`)) { saved.add(`${g.appid}|${x.apiname}`); unlocked.push({ appid: g.appid, game: g.name, apiname: x.apiname, name: x.name || x.apiname, unlocktime: x.unlocktime }); }
   }
   const add = (f, xs) => { if (xs.length) fs.appendFileSync(path.join(STEAM, f), xs.map((x) => `${JSON.stringify(x)}\n`).join('')); };
   add('playtime.jsonl', rows);
