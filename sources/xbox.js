@@ -2,7 +2,9 @@
 // page makes (the Microsoft privacy export has no achievements): _raw/xbox/xbox-profile.json, with titles (every
 // game on the account and when it was last played) and achievements (unlock times, UTC). Xbox 360 achievements
 // earned offline carry no real time (year 0001) and are left out. Timeline: a line a day for achievements, and one
-// per game on the day it was last played.
+// per game on the day it was last played. scripts/fetch-openxbl.js --refresh keeps the file current through OpenXBL
+// and saves how many minutes each game was played between one run and the next (_raw/xbox/playtime.jsonl): a line a
+// day for that, on the day the game was last played. Xbox counts the time a game was running, idle included.
 
 const fs = require('fs');
 const path = require('path');
@@ -44,9 +46,17 @@ module.exports = {
       yield { id: `played:${i}`, kind: 'lastplayed', time: ms, text: t.name,
         data: { platform: platform(t.devices), score: a.currentGamerscore ? ` — ${a.currentGamerscore} G${a.totalGamerscore ? ` of ${a.totalGamerscore}` : ''}` : '', minutes: t.minutesPlayed }, ref };
     }
+    const log = path.join(ctx.RAW, 'xbox', 'playtime.jsonl');
+    if (fs.existsSync(log)) for (const [i, p] of fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).entries()) {
+      const from = Date.parse(p.since), to = Date.parse(p.at), last = Date.parse(p.last_played || '');
+      const days = Math.round((to - from) / 864e5);
+      yield { id: `time:${i}`, kind: 'played', time: last > from && last <= to ? last : to - 12 * 3600e3, text: p.name,
+        data: { minutes: p.minutes, total: p.total, span: days > 1 ? [p.since.slice(0, 10), p.at.slice(0, 10)] : null }, ref: { file: ctx.rel(log) } };
+    }
   },
 
   lines(records, ctx) {
+    const hm = (m) => (m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''}` : `${m}m`);
     // on the owner's clock where they lived then, not the zone they live in now
     const clock = { format: (d) => clock12(d.getTime()) };
     const out = [];
@@ -59,6 +69,9 @@ module.exports = {
       const parts = [...games].sort((a, b) => a[1].first - b[1].first).map(([game, g]) => `${game} — ${list(g.names)}${g.gs ? ` (${g.gs} G)` : ''}, from ${clock.format(new Date(g.first))}`);
       out.push({ label: 'Xbox achievements', text: parts.join('; '), ref: records[0].ref });
     }
+    const played = records.filter((r) => r.kind === 'played').sort((a, b) => b.data.minutes - a.data.minutes);
+    // totals taken some days apart can't say which of the days the play was on
+    if (played.length) out.push({ label: 'Xbox play', text: played.map((r) => `${r.text} — ${hm(r.data.minutes)} running${r.data.span ? ` between ${r.data.span[0]} and ${r.data.span[1]}, last played this day` : ''} (${hm(r.data.total - r.data.total % (r.data.total >= 60 ? 60 : 1))} in all)`).join('; '), ref: played[0].ref });
     for (const r of records.filter((r) => r.kind === 'lastplayed')) {
       // minutesPlayed counts time the game was running, idle and Quick Resume included
       const m = r.data.minutes;

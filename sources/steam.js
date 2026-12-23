@@ -3,6 +3,8 @@
 //   _raw/steam/steam-accountdata.json      help.steampowered.com/en/accountdata (all its sub-pages)
 //   _raw/steam/steam-community.json        steamcommunity.com: owned games and playtime, achievements, reviews
 //   _raw/steam/steam-api.json              scripts/fetch-steam-api.js: friends since, account created
+//   _raw/steam/playtime.jsonl              the same script, run daily: how much each game's total playtime grew
+//   _raw/steam/achievements-api.jsonl      and the achievements unlocked in the games played, with their times
 // One record per purchase, install, sign-in, achievement and so on; lines() rolls each kind up per day
 // ("Steam achievements: Game — a, b and c"). Steam names resolve through meta/aliases.json (platform "Steam");
 // unknown ones are written "a Steam friend", so no handle reaches the archive.
@@ -13,7 +15,7 @@ const { clock12 } = require('../scripts/lib/local-time');
 
 const MONTHS = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
 const EXPORT_YEAR = 2026;   // Steam's account pages leave the current year off ("Jan 4 @ 7:48pm")
-const KINDS = ['purchase', 'install', 'remoteplay', 'signin', 'chat', 'discovery', 'recommender', 'reviewvote', 'deck', 'hardware', 'forum', 'achievement', 'lastplayed', 'review', 'account', 'friend'];
+const KINDS = ['purchase', 'install', 'remoteplay', 'signin', 'chat', 'discovery', 'recommender', 'reviewvote', 'deck', 'hardware', 'forum', 'achievement', 'lastplayed', 'played', 'review', 'account', 'friend'];
 
 function clockFor(tz) {
   const fmt = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -119,6 +121,7 @@ module.exports = {
       for (const r of rows('MyForumMetadata', 'Forum Visits')) { const t = local(r['Last Visit']); if (t && !/^AppHub \d+$/.test(r['Forum Location'])) yield rec('forum', t, { location: r['Forum Location'], forum: r['Forum Name'] }, F); }
     }
 
+    const had = new Set();   // achievements the community pages gave, which the API may give again
     // community pages: achievements, last played, reviews
     const comm = path.join(dir, 'steam-community.json');
     if (fs.existsSync(comm)) {
@@ -126,7 +129,7 @@ module.exports = {
       const F = 'steam-community.json';
       const game = new Map((c.ownedGames || []).map((g) => [String(g.appid), g.name]));
       for (const [appid, a] of Object.entries(c.achievements || {})) {
-        for (const u of a.unlocked || []) { const t = local(u.unlock); if (t) yield rec('achievement', t, { game: game.get(appid) || `app ${appid}`, name: u.name }, F); }
+        for (const u of a.unlocked || []) { const t = local(u.unlock); if (t) { had.add(`${appid}|${u.name}`); yield rec('achievement', t, { game: game.get(appid) || `app ${appid}`, name: u.name }, F); } }
       }
       for (const g of c.ownedGames || []) if (g.rtime_last_played && g.playtime_forever) yield rec('lastplayed', g.rtime_last_played * 1000, { game: g.name, minutes: g.playtime_forever }, F);
       for (const r of c.reviews || []) {
@@ -134,6 +137,20 @@ module.exports = {
         const appid = (r.link.match(/app\/(\d+)/) || [])[1];
         if (day) yield rec('review', day, { verdict: r.verdict.toLowerCase(), game: game.get(appid) || 'a game', text: r.text, hours: r.hours }, F);
       }
+    }
+
+    // the Web API's daily totals: what each game was played between one run and the next. The play is put on the
+    // day the game was last played when that falls between the two, else on the day before the later run.
+    const jsonl = (name) => { const p = path.join(dir, name); return fs.existsSync(p) ? fs.readFileSync(p, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []; };
+    for (const p of jsonl('playtime.jsonl')) {
+      const a = Date.parse(p.since), b = Date.parse(p.at), last = (p.last_played || 0) * 1000;
+      const days = Math.round((b - a) / 864e5);
+      yield rec('played', last > a && last <= b ? last : b - 12 * 3600e3, { game: p.name, minutes: p.minutes, total: p.total, span: days > 1 ? [p.since.slice(0, 10), p.at.slice(0, 10)] : null }, 'playtime.jsonl');
+    }
+    for (const u of jsonl('achievements-api.jsonl')) {
+      if (had.has(`${u.appid}|${u.name}`)) continue;
+      had.add(`${u.appid}|${u.name}`);
+      yield rec('achievement', u.unlocktime * 1000, { game: u.game, name: u.name }, 'achievements-api.jsonl');
     }
 
     // the Web API
@@ -185,6 +202,11 @@ module.exports = {
     for (const r of of('hardware')) out.push({ label: 'Steam hardware', text: `registered ${r.data.what}`, ref: r.ref });
     for (const r of of('forum')) out.push({ label: 'Steam forums', text: `last visit to ${r.data.location} (${r.data.forum})`, ref: r.ref });
     if (of('achievement').length) out.push({ label: 'Steam achievements', text: [...groupBy(of('achievement'), (r) => r.data.game)].map(([g, rs]) => `${g} — ${list(rs.map((r) => r.data.name), 6)}`).join('; '), ref: ref(of('achievement')) });
+    if (of('played').length) {
+      const hm = (m) => (m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''}` : `${m}m`);
+      // totals taken some days apart can't say which of the days the play was on
+      out.push({ label: 'Steam play', text: [...of('played')].sort((a, b) => b.data.minutes - a.data.minutes).map((r) => `${r.data.game} — ${hm(r.data.minutes)}${r.data.span ? ` between ${r.data.span[0]} and ${r.data.span[1]}, last played this day` : ''} (${hm(r.data.total - r.data.total % (r.data.total >= 60 ? 60 : 1))} in all)`).join('; '), ref: ref(of('played')) });
+    }
     for (const r of of('lastplayed')) { const h = r.data.minutes / 60; out.push({ label: 'Steam (last played)', text: `${r.data.game} — ${h >= 1 ? `${Math.round(h)} h` : `${r.data.minutes} min`} total`, ref: r.ref }); }
     for (const r of of('review')) out.push({ label: 'Steam review', text: `${r.data.verdict} ${r.data.game} ("${r.data.text}"; ${r.data.hours})`, ref: r.ref });
     for (const r of of('account')) out.push({ label: 'Steam', text: 'created his Steam account', ref: r.ref });

@@ -7,6 +7,10 @@
 //   node scripts/fetch-openxbl.js            fetch everything still missing
 //   node scripts/fetch-openxbl.js --probe    fetch one title and print the response shape only
 //   node scripts/fetch-openxbl.js --minutes  fetch total minutes played for every title
+//   node scripts/fetch-openxbl.js --refresh  bring the profile up to date without the browser: the titles played
+//                                            since it was saved, their achievements, and how many minutes each was
+//                                            played since (_raw/xbox/playtime.jsonl). A handful of requests; made
+//                                            to run daily, when the minutes are a day's play.
 
 const fs = require('fs');
 const path = require('path');
@@ -62,12 +66,62 @@ async function fetchMinutes(profile, xuid) {
   console.log(`Minutes played for ${withTime.length} titles, ${Math.round(withTime.reduce((a, t) => a + t.minutesPlayed, 0) / 60)} hours in all.`);
 }
 
+const unlockedOf = (list) => list
+  .filter(a => a.unlocked || a.progressState === 'Achieved')
+  .map(a => ({ name: a.name, desc: a.description || '', time: a.timeUnlocked || (a.progression && a.progression.timeUnlocked), gs: a.gamerscore ?? (((a.rewards || []).find(x => x.type === 'Gamerscore') || {}).value) }));
+
+// The titles played since the profile was last saved: their entry in the list, their achievements, and the minutes
+// played since (the difference between Xbox's running totals then and now).
+async function refresh(profile, xuid) {
+  const now = new Date().toISOString();
+  const since = profile.refreshedAt || profile.exportedAt;
+  const fresh = ((await api('/player/titleHistory')).body.titles) || [];
+  if (!fresh.length) throw new Error('OpenXBL gave no titles');
+  const old = new Map(profile.titles.map(t => [String(t.titleId), t]));
+  const played = fresh.filter(t => { const o = old.get(String(t.titleId)); return !o || ((t.titleHistory || {}).lastTimePlayed || '') > ((o.titleHistory || {}).lastTimePlayed || ''); });
+  if (!played.length) { console.log(`Xbox: nothing played since ${String(since).slice(0, 10)}`); profile.refreshedAt = now; fs.writeFileSync(PROFILE, JSON.stringify(profile, null, 1)); return; }
+
+  // minutes on record now, for the titles played (Xbox 360 titles have none)
+  const minutes = {};
+  for (let i = 0; i < played.length; i += 40) {
+    const r = await fetch(BASE + '/player/stats', { method: 'POST', headers: { 'X-Authorization': KEY, 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ xuids: [xuid], stats: played.slice(i, i + 40).map(t => ({ name: 'MinutesPlayed', titleId: String(t.titleId) })) }) });
+    if (r.ok) { const j = await r.json(); for (const c of (j.content || j).statlistscollection || []) for (const s of c.stats || []) if (s.value != null) minutes[s.titleid] = Number(s.value); }
+    await sleep(1500);
+  }
+  const rows = [];
+  let achieved = 0;
+  for (const t of played) {
+    const id = String(t.titleId), o = old.get(id), total = minutes[id];
+    // a title's minutes count from its last total; one never measured before has no "since"
+    if (total != null && o && o.minutesPlayed != null && total > o.minutesPlayed) rows.push({ at: now, since, titleId: id, name: t.name, minutes: total - o.minutesPlayed, total, last_played: t.titleHistory.lastTimePlayed });
+    else if (total != null && !o && total > 0) rows.push({ at: now, since, titleId: id, name: t.name, minutes: total, total, last_played: t.titleHistory.lastTimePlayed });
+    const entry = { titleId: id, name: t.name, type: t.type, devices: t.devices, titleHistory: t.titleHistory, achievement: t.achievement, ...(total != null ? { minutesPlayed: total } : o && o.minutesPlayed != null ? { minutesPlayed: o.minutesPlayed } : {}) };
+    if (o) Object.assign(o, entry); else profile.titles.push(entry);
+    if (!(t.achievement && (t.achievement.currentAchievements || t.achievement.currentGamerscore))) continue;
+    const is360 = (t.devices || []).includes('Xbox360');
+    try {
+      const { body } = await api(is360 ? `/achievements/x360/${xuid}/title/${id}` : `/achievements/player/${xuid}/${id}`);
+      const list = body.achievements || (body.content && body.content.achievements) || [];
+      const before = ((profile.achievements[id] || {}).unlocked || []).length;
+      const un = unlockedOf(list);
+      if (un.length >= before) { profile.achievements[id] = { name: t.name, platform: is360 ? 'Xbox360' : (t.devices || []).join('/'), total: list.length, unlocked: un, via: 'openxbl' }; achieved += un.length - before; }
+    } catch (e) { console.log(`${t.name}: ${e.message}`); }
+    await sleep(1500);
+  }
+  if (rows.length) fs.appendFileSync(path.join(XBOX, 'playtime.jsonl'), rows.map(r => `${JSON.stringify(r)}\n`).join(''));
+  profile.refreshedAt = now;
+  fs.writeFileSync(PROFILE, JSON.stringify(profile, null, 1));
+  const hm = (m) => (m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`);
+  console.log(`Xbox since ${String(since).slice(0, 10)}: ${played.length} titles played (${played.slice(0, 5).map(t => t.name).join(', ')}${played.length > 5 ? '…' : ''}); ${achieved} new achievements; minutes: ${rows.length ? rows.map(r => `${r.name} ${hm(r.minutes)}`).join(', ') : 'none measured'}`);
+}
+
 (async () => {
   const profile = JSON.parse(fs.readFileSync(PROFILE, 'utf8'));
   const acct = (await api('/account')).body;
   const xuid = (acct.profileUsers && acct.profileUsers[0] && acct.profileUsers[0].id) || acct.xuid;
   if (!xuid) throw new Error('could not read the account id from /account');
   if (process.argv.includes('--minutes')) return fetchMinutes(profile, xuid);
+  if (process.argv.includes('--refresh')) return refresh(profile, xuid);
 
   const missing = (profile.missingDetail || []).filter(t => !profile.achievements[t.titleId]);
   if (!missing.length) { console.log('Nothing missing.'); return; }
@@ -85,9 +139,7 @@ async function fetchMinutes(profile, xuid) {
         console.log(t.name, '→ keys', Object.keys(body), '| items', list.length, '| item keys', list[0] ? Object.keys(list[0]) : '-', '| rate remaining', remaining);
         return;
       }
-      const un = list
-        .filter(a => a.unlocked || a.progressState === 'Achieved')
-        .map(a => ({ name: a.name, desc: a.description || '', time: a.timeUnlocked || (a.progression && a.progression.timeUnlocked), gs: a.gamerscore ?? (((a.rewards || []).find(x => x.type === 'Gamerscore') || {}).value) }));
+      const un = unlockedOf(list);
       profile.achievements[t.titleId] = { name: t.name, platform: is360 ? 'Xbox360' : (t.devices || []).join('/'), total: list.length, unlocked: un, via: 'openxbl' };
       filled++;
       console.log(`${t.name}: ${un.length} unlocked of ${list.length} (rate remaining ${remaining})`);

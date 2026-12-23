@@ -50,8 +50,10 @@ const EXPORTS = [
     how: 'Reads the mail since the last Google Takeout over IMAP, read-only. Needs the address and an app password (myaccount.google.com/apppasswords) in .env as GMAIL_USER and GMAIL_APP_PASSWORD.' },
   { id: 'spotify-recent', remote: true, name: 'Spotify (recently played)', by: 'script', every: 1, plugins: ['spotify-recent'], watch: ['Spotify/api/recent.jsonl'], run: [node('fetch-spotify-recent.js'), node('run-source.js', 'spotify-recent')], needs: ['SPOTIFY_CLIENT_ID'],
     how: 'What Spotify says was played lately, for the days since the last export. Spotify keeps only the last 50 tracks, so an hourly task fetches it too (install-upkeep.ps1 -Spotify); set up as scripts/fetch-spotify-recent.js describes.' },
-  { id: 'steam-api', remote: true, name: 'Steam friends (Web API)', by: 'script', every: 90, plugins: ['steam'], watch: ['steam/steam-api.json'], run: [node('fetch-steam-api.js'), node('run-source.js', 'steam')], needs: ['STEAM_API_KEY'],
-    how: 'Friends and friends-since dates. Play history and achievements come from the browser (see Steam).' },
+  { id: 'xbox', remote: true, name: 'Xbox (games played, achievements)', by: 'script', every: 1, plugins: ['xbox'], watch: ['xbox/xbox-profile.json'], run: [node('fetch-openxbl.js', '--refresh'), node('run-source.js', 'xbox')], needs: ['OPENXBL_API_KEY'],
+    how: 'Through OpenXBL (xbl.io, a key in .env): the games played since the last run, their achievements, and the minutes each was running, which run daily is a day\'s play. The profile itself (_raw/xbox/xbox-profile.json) is first saved from xbox.com in a signed-in browser.' },
+  { id: 'steam-api', remote: true, name: 'Steam play time and friends (Web API)', by: 'script', every: 1, plugins: ['steam'], watch: ['steam/steam-api.json', 'steam/playtime-state.json'], run: [node('fetch-steam-api.js'), node('run-source.js', 'steam')], needs: ['STEAM_API_KEY'],
+    how: 'Each game\'s total play time, kept daily so that a day\'s play is the difference (three or four requests a run), achievements unlocked in the games played when the profile\'s game details are public, and friends with friends-since dates. Purchases and the account pages come from the browser (see Steam).' },
   { id: 'discord-expressions', remote: true, name: 'Discord server sounds, emojis and stickers', by: 'script', every: 30, plugins: ['discord-expressions'], watch: ['discord/expressions'], run: [node('fetch-discord-expressions.js')], needs: ['DISCORD_TOKEN'], needsConfig: 'discord.expressionServers',
     how: 'Saves the soundboard, custom emojis and stickers of the servers in discord.expressionServers, dated by when each was added. Discord shows only what a server has now, so fetching often catches what is later removed.' },
   { id: 'discord-voice-chats', remote: true, name: 'Discord voice-channel chats', by: 'script', every: 7, plugins: ['discord'], watch: ['discord/media'], run: [node('refresh-discord-voice-chats.js')], needs: ['DISCORD_TOKEN'], needsConfig: 'discord.voiceChatServers', minutes: 60,
@@ -121,8 +123,6 @@ const EXPORTS = [
   // ---- from a signed-in browser ----
   { id: 'steam', name: 'Steam (play history, purchases, achievements)', by: 'browser', every: 90, url: 'https://help.steampowered.com/en/accountdata', plugins: ['steam'], watch: ['steam/steam-community.json', 'steam/steam-accountdata.json'],
     how: 'Steam has no export: its account-data pages, purchase history and community profile are read from a signed-in browser into _raw/steam/.' },
-  { id: 'xbox', name: 'Xbox profile (achievements)', by: 'browser', every: 90, plugins: ['xbox'], watch: ['xbox/xbox-profile.json'], after: [node('fetch-openxbl.js'), node('run-source.js', 'xbox')],
-    how: 'Titles and achievement times are read from xbox.com in a signed-in browser into _raw/xbox/xbox-profile.json.' },
 
   // ---- from a device ----
   { id: 'phone', name: 'Phone: texts and calls', by: 'device', every: 90, plugins: ['texts'], watchConfig: (c) => (c.devices.smsExports || []).slice(0, 1).map((x) => `${x.rel}/sms-ie/messages.ndjson`),
