@@ -54,7 +54,7 @@ try {
       const xml = Buffer.from(n.p).toString('utf8');
       const texts = [...xml.matchAll(/<text\b([^>]*)>([\s\S]*?)<\/text>/g)].map((m) => ({ attribution: /placement\s*=\s*["']attribution/i.test(m[1]), text: unxml(m[2].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')).trim() })).filter((t) => t.text);
       const body = texts.filter((t) => !t.attribution).map((t) => t.text);
-      if (!body.length) continue;
+      if (!body.length || body[0] === 'Soul Dox test') continue;   // the kit's own test notification is not kept
       const when = fileTime(n.at);
       rows.push({ at: when.toISOString(), app: app.name || id, ...(app.phone ? { phone: true } : {}), from: (texts.find((t) => t.attribution) || {}).text || null,
         title: body[0], text: body.slice(1).join('\n'), key: `${id}|${n.at}|${n.tag || ''}|${body.join('|').length}` });
