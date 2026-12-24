@@ -4,8 +4,9 @@
 
 const fs = require('fs');
 const path = require('path');
+const { manyRoots } = require('../scripts/lib/export-roots');
 
-const dir = (ctx) => path.join(ctx.RAW, 'facebook', 'extracted', 'your_facebook_activity', 'comments_and_reactions');
+const dir = (ctx) => path.join(ctx.exportRoot || path.join(ctx.RAW, 'facebook', 'extracted'), 'your_facebook_activity', 'comments_and_reactions');
 const fixFb = (s) => (s && /[\u0080-ÿ]/.test(s) ? Buffer.from(s, 'latin1').toString('utf8') : s || '');
 const always = (s) => (typeof s === 'string' ? Buffer.from(s, 'latin1').toString('utf8') : s);   // what the timeline lines used
 const clip = (s) => (s.length > 200 ? `${s.slice(0, 200)}…` : s);
@@ -17,7 +18,8 @@ function target(title) {
   return m && m[1] !== 'his own' ? m[1] : null;
 }
 
-module.exports = {
+// read from the full download and from each scheduled export beside it (scripts/lib/export-roots.js)
+module.exports = manyRoots({
   id: 'facebook-comments',
   name: 'Facebook comments and reactions',
   describe: 'Facebook → Settings → Download your information (JSON, all time); unzip into _raw/facebook/extracted/',
@@ -63,4 +65,4 @@ module.exports = {
   lines(records) {
     return records.filter((r) => !r.data.placeholder).map((r) => ({ label: r.data.label, aside: r.data.aside, after: r.data.after, text: r.data.text, ref: { file: r.ref.file } }));
   },
-};
+}, 'facebook');

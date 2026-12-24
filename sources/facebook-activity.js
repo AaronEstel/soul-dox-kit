@@ -7,11 +7,13 @@
 
 const fs = require('fs');
 const path = require('path');
+const { manyRoots } = require('../scripts/lib/export-roots');
 
-const root = (ctx) => path.join(ctx.RAW, 'facebook', 'extracted');
+const root = (ctx) => ctx.exportRoot || path.join(ctx.RAW, 'facebook', 'extracted');
 const fix = (s) => (typeof s === 'string' ? Buffer.from(s, 'latin1').toString('utf8') : s);   // as the old parsers did
 
-module.exports = {
+// read from the full download and from each scheduled export beside it (scripts/lib/export-roots.js)
+module.exports = manyRoots({
   id: 'facebook-activity',
   name: 'Facebook profile, friends and events',
   describe: 'Facebook → Settings → Download your information (JSON, all time); unzip into _raw/facebook/extracted/',
@@ -139,4 +141,4 @@ module.exports = {
     }
     return out;
   },
-};
+}, 'facebook');

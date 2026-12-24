@@ -4,8 +4,9 @@
 
 const fs = require('fs');
 const path = require('path');
+const { manyRoots } = require('../scripts/lib/export-roots');
 
-const base = (ctx) => path.join(ctx.RAW, 'Instagram', 'extracted');
+const base = (ctx) => ctx.exportRoot || path.join(ctx.RAW, 'Instagram', 'extracted');
 // Instagram writes UTF-8 bytes as latin1 code points; text with real Unicode in it is left alone
 const fix = (s) => (typeof s === 'string' && /[\u0080-ÿ]/.test(s) && !/[^\u0000-ÿ]/.test(s) ? Buffer.from(s, 'latin1').toString('utf8') : s);
 const lv = (vals, name) => ((vals || []).find((x) => x.label === name) || {}).value || null;
@@ -18,7 +19,8 @@ function owner(vals) {
   return null;
 }
 
-module.exports = {
+// read from the full download and from each scheduled export beside it (scripts/lib/export-roots.js)
+module.exports = manyRoots({
   id: 'instagram',
   name: 'Instagram',
   describe: 'Accounts Center → Your information and permissions → Download your information (JSON); unzip into _raw/Instagram/extracted/',
@@ -124,4 +126,4 @@ module.exports = {
     }
     return out;
   },
-};
+}, 'instagram');

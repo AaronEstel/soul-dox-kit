@@ -28,6 +28,8 @@ Phone Link: when an Android phone is linked to this computer, `snapshot-phone-li
 
 Notifications: `snapshot-notifications.js` saves the notifications Windows holds (its own and, through Phone Link, the phone's) for the apps named in `config.notifications.apps`, every minute when `install-upkeep.ps1 -Notifications` has set its task up. They are the incoming side of conversations, read as threads by `sources/notifications.js`.
 
+Exports delivered to Drive: Google Takeout and Meta's Accounts Center can both export on a schedule to Google Drive. `pull-drive-exports.js` (daily in upkeep, `config.driveExports.remote`: an rclone remote with the `drive.readonly` scope) brings new ones down. A Takeout is unzipped over `_raw/google/extracted/`. Meta's scheduled exports hold only what is new since the last, in files named like the full download's, so they are kept apart in `_raw/meta-drive/` and the Facebook, Messenger and Instagram plugins read every tree (`lib/export-roots.js`). Choose JSON as Meta's format.
+
 Spotify between exports: `fetch-spotify-recent.js` saves the Web API's "recently played" hourly (its header says how to set it up), and `sources/spotify-recent.js` makes day lines for the days no export covers yet.
 
 To see what's due for a fresh export, and to fetch what needs no one: `node <kit>/scripts/upkeep.js` (see the

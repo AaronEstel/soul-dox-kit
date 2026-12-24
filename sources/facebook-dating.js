@@ -5,12 +5,14 @@
 
 const fs = require('fs');
 const path = require('path');
+const { manyRoots } = require('../scripts/lib/export-roots');
 
-const dir = (ctx) => path.join(ctx.RAW, 'facebook', 'extracted', 'your_facebook_activity', 'dating', 'messages');
+const dir = (ctx) => path.join(ctx.exportRoot || path.join(ctx.RAW, 'facebook', 'extracted'), 'your_facebook_activity', 'dating', 'messages');
 const fix = (s) => (s && /[\u0080-ÿ]/.test(s) ? Buffer.from(s, 'latin1').toString('utf8') : s || '');
 const { localStamp } = require('../scripts/lib/local-time');
 
-module.exports = {
+// read from the full download and from each scheduled export beside it (scripts/lib/export-roots.js)
+module.exports = manyRoots({
   id: 'facebook-dating',
   name: 'Facebook Dating',
   describe: 'Facebook → Settings → Download your information (JSON, all time); unzip into _raw/facebook/extracted/',
@@ -39,4 +41,4 @@ module.exports = {
     for (const r of records) (by.get(r.data.match) || by.set(r.data.match, []).get(r.data.match)).push(r);
     return [...by.entries()].map(([match, rs]) => ({ label: `Facebook Dating: ${match}`, aside: `${rs.length} sent; their side isn't in the export`, ref: rs[0].ref, time: Math.min(...rs.map((r) => r.time)) }));
   },
-};
+}, 'facebook');

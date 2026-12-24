@@ -8,10 +8,11 @@
 
 const fs = require('fs');
 const path = require('path');
+const { manyRoots } = require('../scripts/lib/export-roots');
 
 const FOLDERS = ['inbox', 'archived_threads', 'filtered_threads', 'message_requests', 'e2ee_cutover'];
 const ON_TIMELINE = new Set(['inbox', 'e2ee_cutover']);
-const root = (ctx) => path.join(ctx.RAW, 'facebook', 'extracted');
+const root = (ctx) => ctx.exportRoot || path.join(ctx.RAW, 'facebook', 'extracted');
 const msgDir = (ctx) => path.join(root(ctx), 'your_facebook_activity', 'messages');
 
 // Facebook writes UTF-8 bytes as latin1 code points
@@ -27,7 +28,8 @@ function call(m) {
 }
 const span = (s) => (s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.round((s % 3600) / 60)}m` : s >= 60 ? `${Math.round(s / 60)}m` : `${s}s`);
 
-module.exports = {
+// read from the full download and from each scheduled export beside it (scripts/lib/export-roots.js)
+module.exports = manyRoots({
   id: 'messenger',
   name: 'Messenger',
   describe: 'Facebook → Settings → Download your information (JSON, all time); unzip into _raw/facebook/extracted/',
@@ -108,4 +110,4 @@ module.exports = {
     }
     return out;
   },
-};
+}, 'facebook');

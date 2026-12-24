@@ -8,8 +8,9 @@
 
 const fs = require('fs');
 const path = require('path');
+const { manyRoots } = require('../scripts/lib/export-roots');
 
-const root = (ctx) => path.join(ctx.RAW, 'facebook', 'extracted');
+const root = (ctx) => ctx.exportRoot || path.join(ctx.RAW, 'facebook', 'extracted');
 const fb = (ctx) => path.join(root(ctx), 'your_facebook_activity');
 const MAIN = 'your_posts__check_ins__photos_and_videos_1.json';
 // Facebook writes UTF-8 bytes as latin1 code points
@@ -35,7 +36,8 @@ function lineOf(p) {
   return { label: `Facebook ${type}`, text: text ? `${text}${att ? ` [${att}]` : ''}` : '', after: !text && att ? ` — ${att}` : '' };
 }
 
-module.exports = {
+// read from the full download and from each scheduled export beside it (scripts/lib/export-roots.js)
+module.exports = manyRoots({
   id: 'facebook-posts',
   name: 'Facebook posts',
   describe: 'Facebook → Settings → Download your information (JSON, all time); unzip into _raw/facebook/extracted/',
@@ -89,4 +91,4 @@ module.exports = {
   lines(records) {
     return records.filter((r) => r.data).map((r) => ({ ...r.data, ref: { file: r.ref.file } }));
   },
-};
+}, 'facebook');
