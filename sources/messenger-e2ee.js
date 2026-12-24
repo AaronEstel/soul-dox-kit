@@ -29,7 +29,8 @@ module.exports = {
       const j = JSON.parse(fs.readFileSync(path.join(dir(ctx), f), 'utf8'));
       const others = (j.participants || []).filter((p) => p !== self);
       const title = others.join(', ') || (j.threadName || f).replace(/_\d+(\.json)?$/, '');
-      for (const [i, m] of (j.messages || []).entries()) {
+      if (!Array.isArray(j.messages)) continue;   // export_report.json and the like: not a thread
+      for (const [i, m] of j.messages.entries()) {
         const reacts = (m.reactions || []).map((r) => `${r.reaction} ${r.actor === self ? ctx.config.owner.name : r.actor.split(' ')[0]}`);
         yield {
           id: `${f}:${i}`,
