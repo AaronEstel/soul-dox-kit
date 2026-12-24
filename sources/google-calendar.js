@@ -6,11 +6,16 @@
 // its time; an all-day event keeps its calendar date. Cancelled events and ones the owner declined are left out.
 // Other attendees are named on the line. Calendars in config.calendar.quietNames aren't named on their lines. An
 // event that's on two calendars at the same time (one shared into the other) makes one line.
+// scripts/fetch-google-calendar.js keeps today's copy of each calendar in _raw/google/calendar-live/ (over CalDAV);
+// where it has a calendar, that copy is read in place of the Takeout's. Its events still cite the Takeout's file
+// when there is one, so days whose calendar lines were curated against that file stay as they are.
 
 const fs = require('fs');
 const path = require('path');
 
 const dir = (ctx) => path.join(ctx.RAW, 'google', 'extracted', 'Takeout', 'Calendar');
+const live = (ctx) => path.join(ctx.RAW, 'google', 'calendar-live');
+const icsIn = (d) => (fs.existsSync(d) ? fs.readdirSync(d).filter((f) => f.endsWith('.ics')) : []);
 const unescape = (v) => v.replace(/\\n/gi, ' ').replace(/\\([,;\\])/g, '$1').trim();
 const DAY = 864e5;
 const WEEKDAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
@@ -127,8 +132,8 @@ module.exports = {
   id: 'google-calendar',
   name: 'Google Calendar',
   describe: 'Google Takeout → Calendar; unzip into _raw/google/extracted/',
-  folder: 'google/extracted/Takeout/Calendar',
-  detect: (ctx) => fs.existsSync(dir(ctx)),
+  folder: ['google/extracted/Takeout/Calendar', 'google/calendar-live'],
+  detect: (ctx) => fs.existsSync(dir(ctx)) || icsIn(live(ctx)).length > 0,
   dedupe: 'file',   // calendar lines get curated (addresses, booking details taken out): a day citing the file has had its events
   keep: false,                         // the calendar as it stands: an event that was moved or cancelled shouldn't stay on its old day
   dump: false,
@@ -136,10 +141,12 @@ module.exports = {
   *read(ctx) {
     const quiet = (ctx.config.calendar || {}).quietNames || [];
     const mine = new Set((ctx.config.owner.emails || []).map((x) => x.toLowerCase()));
-    for (const f of fs.readdirSync(dir(ctx)).filter((f) => f.endsWith('.ics'))) {
-      const file = path.join(dir(ctx), f), cal = f.replace('.ics', '');
-      const end = fs.statSync(file).mtimeMs;   // the export: a repeating event is followed up to the day it was taken
-      const evs = events(fs.readFileSync(file, 'utf8'));
+    const fresh = new Set(icsIn(live(ctx)));
+    for (const f of [...new Set([...icsIn(dir(ctx)), ...fresh])]) {
+      const from = fresh.has(f) ? path.join(live(ctx), f) : path.join(dir(ctx), f), cal = f.replace('.ics', '');
+      const file = fs.existsSync(path.join(dir(ctx), f)) ? path.join(dir(ctx), f) : from;   // what its lines cite
+      const end = fs.statSync(from).mtimeMs;   // the export: a repeating event is followed up to the day it was taken
+      const evs = events(fs.readFileSync(from, 'utf8'));
       const moved = new Set(evs.filter((e) => e.recurrenceId && e.uid).map((e) => `${e.uid}|${keyOf(e.recurrenceId)}`));
       for (const [i, e] of evs.entries()) {
         if (!e.start || !e.summary || e.status === 'CANCELLED') continue;

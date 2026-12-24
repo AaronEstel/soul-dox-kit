@@ -58,7 +58,7 @@ Request everything at takeout.google.com (choose .zip, 50 GB parts). Unzip all p
 |---|---|---|
 | My Activity (Search, Maps, YouTube likes, Play, Assistant…) | `parse-google-activity.js` | Choose the HTML format for My Activity. Times are your account's local time (`timezone` in the config). |
 | Mail | `parse-gmail.js` | Subject, sender and date per message from the mbox; spam and trash skipped. Mail since the export: `fetch-gmail.js` reads it over IMAP, read-only, with an app password in `.env` (`GMAIL_USER`, `GMAIL_APP_PASSWORD`); upkeep runs it daily. |
-| Calendar | `parse-google-calendar.js` | |
+| Calendar | `parse-google-calendar.js` | Between exports, `fetch-google-calendar.js` reads every calendar daily over CalDAV (read-only, the Gmail app password) into `_raw/google/calendar-live/`, which the plugin reads in place of the Takeout's copy. |
 | Chat / Hangouts | `parse-google-chat.js` | |
 | Keep | `parse-google-keep.js` | Long notes are copied to `memory/keep/`. |
 | Drive | `parse-google-drive.js` | Documents by last-modified date; photos belong in a photo library instead. |
