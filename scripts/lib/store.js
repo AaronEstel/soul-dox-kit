@@ -388,7 +388,9 @@ function settle(plugin, fresh, { mode = null, forget = null, write = true } = {}
   const was = d.prepare('SELECT files FROM plugins WHERE plugin = ?').get(plugin.id);
   const sameExport = was && JSON.parse(was.files).every(([p, s]) => p.startsWith('kept/') || stat(path.join(RAW, p)) === s);
   let lost = [], had = 0;
-  if (was && !(byContent(plugin) && sameExport)) {
+  // (the same export read again by changed code loses nothing; but a refused read leaves the export noted as it
+  // now is, so --keep after a refusal must still look at what the store has)
+  if (was && !(byContent(plugin) && sameExport && mode !== 'keep')) {
     const rows = d.prepare(`SELECT ${byContent(plugin) ? 'id, kind, ms, text, rest, data' : 'id'} FROM records WHERE plugin = ? AND json_extract(rest, '$.keptAt') IS NULL ORDER BY rowid`).all(plugin.id);
     const ids = idents(plugin, rows, ofRow);
     had = rows.length;

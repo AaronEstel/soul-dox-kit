@@ -25,7 +25,13 @@ function easternToUtc(y, m, d, h, min, s, tz) {
 }
 const decode = (s) => s.replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;|&emsp;/g, ' ').replace(/[  ]/g, ' ');
 const clean = (s) => decode(s.replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim();
-const DATE_RE = /^([A-Z][a-z]{2}) (\d{1,2}), (\d{4}), (\d{1,2}):(\d{2}):(\d{2}) ([AP]M)/;
+const DATE_RE = /^([A-Z][a-z]{2}) (\d{1,2}), (\d{4}), (\d{1,2}):(\d{2}):(\d{2}) ([AP]M)(?: ([A-Z]{2,5})\b)?/;
+// Takeout writes every time of an export in the zone and daylight-saving state of the day it was made ("EDT" on a
+// February entry of a May export, "EST" on a July entry of a December one). So the label is a fixed offset, and
+// the same moment reads an hour apart in two exports: the label is what places it. An unknown label (or none)
+// falls back to the account's zone with its own daylight saving.
+const FIXED = { UTC: 0, GMT: 0, EST: -5, EDT: -4, CST: -6, CDT: -5, MST: -7, MDT: -6, PST: -8, PDT: -7, AKST: -9, AKDT: -8, HST: -10, BST: 1, CET: 1, CEST: 2 };
+const stampToUtc = (y, m, d, h, min, s, label, tz) => (label in FIXED ? Date.UTC(y, m, d, h, min, s) - FIXED[label] * 3600e3 : easternToUtc(y, m, d, h, min, s, tz));
 
 function parseFile(file, tz) {
   const html = fs.readFileSync(file, 'utf8');
@@ -38,7 +44,7 @@ function parseFile(file, tz) {
     if (di < 0) continue;
     const t = segs[di].match(DATE_RE);
     let h = +t[4] % 12; if (t[7] === 'PM') h += 12;
-    const ms = easternToUtc(+t[3], MONTHS[t[1]], +t[2], h, +t[5], +t[6], tz);
+    const ms = stampToUtc(+t[3], MONTHS[t[1]], +t[2], h, +t[5], +t[6], t[8] || '', tz);
     const head = segs.slice(0, di);
     const first = head[0] || '';
     const verb = (first.match(/^([A-Z][a-z]+)/) || [])[1] || '';

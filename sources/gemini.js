@@ -11,7 +11,9 @@ const path = require('path');
 const dir = (ctx) => path.join(ctx.RAW, 'google', 'extracted', 'Takeout', 'My Activity', 'Gemini Apps');
 const file = (ctx) => path.join(dir(ctx), 'MyActivity.html');
 const MONTHS = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
-const DATE = /([A-Z][a-z]{2}) (\d{1,2}), (\d{4}), (\d{1,2}):(\d{2}):(\d{2})\s?([AP]M)[^<]*/;
+const DATE = /([A-Z][a-z]{2}) (\d{1,2}), (\d{4}), (\d{1,2}):(\d{2}):(\d{2})\s?([AP]M)(?:\s([A-Z]{2,5})\b)?[^<]*/;
+// the label is the export day's fixed offset, not the entry's own (see sources/google-activity.js)
+const FIXED = { UTC: 0, GMT: 0, EST: -5, EDT: -4, CST: -6, CDT: -5, MST: -7, MDT: -6, PST: -8, PDT: -7, AKST: -9, AKDT: -8, HST: -10, BST: 1, CET: 1, CEST: 2 };
 const decode = (s) => s.replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;|&emsp;/g, ' ').replace(/[  ]/g, ' ');
 // html to plain text, paragraphs and list items on their own lines
 const plain = (h) => decode(h.replace(/<(?:br|\/p|\/li|\/h\d|\/tr|\/div)\s*\/?>/gi, '\n').replace(/<li[^>]*>/gi, '- ').replace(/<[^>]+>/g, '')).replace(/[ \t]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
@@ -49,7 +51,7 @@ module.exports = {
       const at = body.match(DATE);
       if (!at) continue;
       const hour = (+at[4] % 12) + (at[7] === 'PM' ? 12 : 0);
-      const time = utc(+at[3], MONTHS[at[1]], +at[2], hour, +at[5], +at[6], ctx.config.timezone);
+      const time = (at[8] || '') in FIXED ? Date.UTC(+at[3], MONTHS[at[1]], +at[2], hour, +at[5], +at[6]) - FIXED[at[8]] * 3600e3 : utc(+at[3], MONTHS[at[1]], +at[2], hour, +at[5], +at[6], ctx.config.timezone);
       const before = body.slice(0, at.index), after = body.slice(at.index + at[0].length);
       const cut = before.search(/<br>Attached \d+ files?\./);
       const prompt = plain((cut >= 0 ? before.slice(0, cut) : before).replace(/^\s*Prompted\s*/, ''));
