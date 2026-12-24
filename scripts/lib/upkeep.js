@@ -202,7 +202,7 @@ const env = (() => {
   return () => {
     if (cache) return cache;
     cache = { ...process.env };
-    for (const dir of [MAIN, DATA]) { try { for (const l of fs.readFileSync(path.join(dir, '.env'), 'utf8').split(/\r?\n/)) { const m = l.match(/^\s*([A-Z0-9_]+)\s*=\s*(.+?)\s*$/); if (m && !cache[m[1]]) cache[m[1]] = m[2]; } } catch { /* no .env */ } }
+    for (const dir of [MAIN, DATA]) { try { for (const l of fs.readFileSync(path.join(dir, '.env'), 'utf8').split(/\r?\n/)) { const m = l.match(/^\s*([A-Z0-9_]+)\s*=\s*(.+?)\s*$/); if (m && !cache[m[1]]) cache[m[1]] = m[2].replace(/^(["'])(.*)\1$/, '$2'); } } catch { /* no .env */ } }   // a value may be written in quotes
     return cache;
   };
 })();
