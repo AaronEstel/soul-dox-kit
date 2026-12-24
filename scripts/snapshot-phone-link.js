@@ -129,4 +129,5 @@ if (notes.length) {
 console.log(summary);
 if ((rows.length || notes.length) && !process.argv.includes('--no-read')) {
   if (rows.length) spawnSync(process.execPath, [path.join(__dirname, 'run-source.js'), 'texts'], { stdio: 'inherit' });
+  if (notes.length) spawnSync(process.execPath, [path.join(__dirname, 'run-source.js'), 'notifications'], { stdio: 'inherit' });
 }

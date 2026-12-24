@@ -78,3 +78,10 @@ try {
   try { if (db) db.close(); } catch { /* already closed */ }
   fs.rmSync(tmp, { recursive: true, force: true });
 }
+
+// The phone's notifications stay in Phone Link's own database only until they are cleared on the phone, so that is
+// read at the same pace (saved, not yet read into the store: the daily upkeep run does that)
+if (!dry && !process.argv.includes('--apps') && ((config.notifications || {}).phonePackages || []).length) {
+  const r = require('child_process').spawnSync(process.execPath, ['--no-warnings', path.join(__dirname, 'snapshot-phone-link.js'), '--no-read'], { encoding: 'utf8' });
+  if (r.stdout && /[1-9]\d* new/.test(r.stdout)) process.stdout.write(r.stdout);
+}
