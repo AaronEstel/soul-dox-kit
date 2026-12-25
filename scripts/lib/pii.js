@@ -87,6 +87,8 @@ function maskPII(text) {
     .replace(/(\b[Cc]onfirmation\s*(?:[–—-]\s*|for\s+)?)(?=[A-Z0-9]*\d|[A-Z]{6}\b)[A-Z0-9]{6}\b(?=["”\s]|$)/g, '$1[code]')
     .replace(/(\bpayment for )\d{4}-\d{4}-\d{4}\b/gi, '$1[account]')
     .replace(/(\bgog\.com:? ?(?:\/?redeem\/)?)(?=[A-Z0-9]*\d)[A-Z0-9]{12,}\b/g, '$1[code]')
+    // a Drive folder's id in a Drive search ("directparent:1AbC…")
+    .replace(/(\bdirectparent:)[A-Za-z0-9_-]{10,}/g, '$1[folder]')
     // a calendar entry's place given as a street address: "**Dentist** at 123 river st"
     .replace(/(\*\* at )\d{1,6} (?=[^\n*—]{0,30}?(?:st|street|ave|avenue|rd|road|dr|drive|blvd|ln|lane|way|ct|court|hwy|highway)\b)/gi, '$1')
     // the same on a line of its own inside a longer message ("Thanks!\n\n1234")
