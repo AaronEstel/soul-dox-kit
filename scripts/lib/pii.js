@@ -78,7 +78,7 @@ function maskPII(text) {
     // after the words
     .replace(/\b[A-Z2-7]{16}(?:[\s,;]+[A-Z2-7]{16})+\b/g, '[recovery codes]')
     // the same as a key printed in groups of four (six or more groups, with digits among them)
-    .replace(/(?<![A-Za-z0-9])(?=[A-Z#=+ ]*\d)[A-Z0-9#=+]{4}(?: [A-Z0-9#=+]{4}){5,}(?![A-Za-z0-9])/g, '[recovery key]')
+    .replace(/(?<![A-Za-z0-9])(?=[A-Z#=+ ]*\d)(?=[0-9#=+ ]*[A-Z])[A-Z0-9#=+]{4}(?: [A-Z0-9#=+]{4}){5,}(?![A-Za-z0-9])/g, '[recovery key]')
     .replace(/(\b(?:recovery|backup) codes?\b[^\n]{0,40}?)\b(?:[A-Za-z0-9]{4}[ -]?[A-Za-z0-9]{4,6})(?:[\s,;]+[A-Za-z0-9]{4}[ -]?[A-Za-z0-9]{4,6}){2,}\b/gi, '$1[recovery codes]')
     // Android "intent://" links logged by My Activity: directions carry the address typed, the rest a long token
     .replace(/intent:\/\/(?:www\.)?google\.com\/maps\/[^\s;"'<>)\]]*/gi, '[Google Maps link]')
