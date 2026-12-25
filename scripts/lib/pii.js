@@ -74,6 +74,21 @@ function maskPII(text) {
     // Two-factor setup links carry the shared secret (and the account's email): drop the whole URL, before the
     // email in it is masked and the bracket breaks the link up
     .replace(/otpauth:\/\/[^\s"'<>)\]]+/gi, '[2FA setup link]')
+    // An account's backup codes saved in a note: two or more 16-character blocks in a row, or 8 to 10 digit ones
+    // after the words
+    .replace(/\b[A-Z2-7]{16}(?:[\s,;]+[A-Z2-7]{16})+\b/g, '[recovery codes]')
+    .replace(/(\b(?:recovery|backup) codes?\b[^\n]{0,40}?)\b(?:[A-Za-z0-9]{4}[ -]?[A-Za-z0-9]{4,6})(?:[\s,;]+[A-Za-z0-9]{4}[ -]?[A-Za-z0-9]{4,6}){2,}\b/gi, '$1[recovery codes]')
+    // Android "intent://" links logged by My Activity: directions carry the address typed, the rest a long token
+    .replace(/intent:\/\/(?:www\.)?google\.com\/maps\/[^\s;"'<>)\]]*/gi, '[Google Maps link]')
+    .replace(/(intent:\/\/[^\s;"'<>)\]&]*)&[^\s;"'<>)\]]*/gi, '$1')
+    // a support ticket in a subject ("Re: ACCESS-1234567: Regain access"), a booking code after "confirmation",
+    // a payments account number in three groups of four, a game key in a store's redeem page title
+    .replace(/\b([A-Z]{3,10})-\d{6,}\b(?=:)/g, '$1-[number]')
+    .replace(/(\b[Cc]onfirmation\s*(?:[–—-]\s*|for\s+)?)(?=[A-Z0-9]*\d|[A-Z]{6}\b)[A-Z0-9]{6}\b(?=["”\s]|$)/g, '$1[code]')
+    .replace(/(\bpayment for )\d{4}-\d{4}-\d{4}\b/gi, '$1[account]')
+    .replace(/(\bgog\.com:? ?(?:\/?redeem\/)?)(?=[A-Z0-9]*\d)[A-Z0-9]{12,}\b/g, '$1[code]')
+    // a calendar entry's place given as a street address: "**Dentist** at 123 river st"
+    .replace(/(\*\* at )\d{1,6} (?=[^\n*—]{0,30}?(?:st|street|ave|avenue|rd|road|dr|drive|blvd|ln|lane|way|ct|court|hwy|highway)\b)/gi, '$1')
     // the same on a line of its own inside a longer message ("Thanks!\n\n1234")
     .replace(/^[ \t]*(?!(?:19|20)\d{2}[ \t]*$)\d{4,12}[ \t]*$/gm, '[number]')
     .replace(/(\*\*Google Calendar\*\* )\[([^\]\s]+@[^\]\s]+)\]/g, (m, p, addr) => `${p}[${calendarName(addr)}]`)
