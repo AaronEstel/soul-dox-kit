@@ -48,6 +48,14 @@ function table(file) {
 // "5/23/26" -> "2026-05-23"
 const dayOf = (s) => { const [m, d, y] = s.trim().split('/').map(Number); return `${y < 100 ? 2000 + y : y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`; };
 const utc = (s) => Date.parse(`${s.replace(' ', 'T')}Z`);
+// a clock time in a zone -> UTC ms (the old star ratings' "Utc" column is Pacific time: they land 7 or 8 hours before
+// the viewing they follow, where the later thumbs land on it)
+function zoned(s, zone) {
+  const guess = utc(s);
+  if (!Number.isFinite(guess)) return NaN;
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(new Date(guess)).map((x) => [x.type, x.value]));
+  return guess - (Date.UTC(+p.year, p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - guess);
+}
 const secsOf = (s) => { const [h, m, x] = s.split(':').map(Number); return h * 3600 + m * 60 + x; };
 const plain = (t) => t.replace(/\s*\(Episode \d+\)\s*$/, '').trim();
 // the show a title belongs to: what comes before ": Season 2…", else all but the last ": part"
@@ -91,16 +99,24 @@ module.exports = {
 
     if (dir) {
       const F = (name) => ctx.rel(path.join(dir, name));
+      // a title Netflix no longer has comes out empty, as " :  2: Episode 18" or as "Unknown Title": the site's file,
+      // read below, still names those
+      const nameless = (t) => !t.trim() || /^\s*:/.test(t) || /^unknown title/i.test(t.trim());
+      // the Kids profile repeats some of the owner's own early viewing, row for row
+      const own = new Set(views.filter((v) => v['Profile Name'] === owner).map((v) => `${v['Start Time']}|${v.Title}`));
       for (const v of views) {
         const profile = v['Profile Name'], secs = secsOf(v.Duration || '0:0:0');
-        if (skip.has(profile) || secs < 60) continue;
+        if (skip.has(profile) || secs < 60 || nameless(v.Title)) continue;
+        if (profile !== owner && own.has(`${v['Start Time']}|${v.Title}`)) continue;
         const title = plain(v.Title);
         yield { id: `view:${profile}:${v['Start Time']}:${title}`, kind: kind('watch', profile), time: utc(v['Start Time']), text: title, data: { series: series(title), secs, who: who(profile), device: v['Device Type'] || '' }, ref: { file: F('ViewingActivity.csv'), locator: `row ${v.row}` } };
       }
       for (const r of table(path.join(dir, 'Ratings.csv'))) {
-        const profile = r['Profile Name'], time = utc(r['Event Utc Ts']);
+        const profile = r['Profile Name'], star = r['Rating Type'] === 'star';
+        const time = star ? zoned(r['Event Utc Ts'], 'America/Los_Angeles') : utc(r['Event Utc Ts']);
         if (skip.has(profile) || !Number.isFinite(time) || !r['Title Name']) continue;
-        const mark = r['Rating Type'] === 'star' ? `${r['Star Value']}★` : { 1: 'thumbs down', 2: 'thumbs up', 3: 'two thumbs up' }[r['Thumbs Value']] || '';
+        // a star value below 1 came in bulk from the old site's lists: taken as its "Not Interested" button
+        const mark = star ? (+r['Star Value'] >= 1 ? `${r['Star Value']}★` : 'not interested') : { 1: 'thumbs down', 2: 'thumbs up', 3: 'two thumbs up' }[r['Thumbs Value']] || '';
         if (mark) yield { id: `rating:${profile}:${r['Event Utc Ts']}:${r['Title Name']}`, kind: kind('rating', profile), time, text: r['Title Name'], data: { mark, who: who(profile) }, ref: { file: F('Ratings.csv'), locator: `row ${r.row}` } };
       }
       for (const r of table(path.join(dir, 'SearchHistory.csv'))) {
@@ -147,7 +163,11 @@ module.exports = {
         out.push({ ...first(watched), label: label(who, ''), text: `${shows.join(', ')}${secs ? ` (${fmt(secs)})` : ''}`, ref: { file: watched[0].ref.file } });
       }
       const rated = mine.filter((r) => r.kind.endsWith('rating'));
-      if (rated.length) out.push({ ...first(rated), label: label(who, 'rated'), text: `${rated.sort((a, b) => a.time - b.time).slice(0, 12).map((r) => `${r.text} ${r.data.mark}`).join(', ')}${rated.length > 12 ? ` (+${rated.length - 12} more)` : ''}`, ref: { file: rated[0].ref.file } });
+      if (rated.length) {
+        const real = rated.filter((r) => r.data.mark !== 'not interested').sort((a, b) => a.time - b.time), passed = rated.length - real.length;
+        const text = [real.slice(0, 12).map((r) => `${r.text} ${r.data.mark}`).join(', ') + (real.length > 12 ? ` (+${real.length - 12} more)` : ''), passed ? `${passed} marked not interested` : ''].filter(Boolean).join('; ');
+        out.push({ ...first(rated), label: label(who, 'rated'), text, ref: { file: rated[0].ref.file } });
+      }
       const searched = mine.filter((r) => r.kind.endsWith('search'));
       if (searched.length) {
         // what was picked from the results; a search that picked nothing shows as its longest typing
