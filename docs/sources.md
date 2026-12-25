@@ -63,7 +63,7 @@ Request everything at takeout.google.com (choose .zip, 50 GB parts). Unzip all p
 | Calendar | `parse-google-calendar.js` | Between exports, `fetch-google-calendar.js` reads every calendar daily over CalDAV (read-only, the Gmail app password) into `_raw/google/calendar-live/`, which the plugin reads in place of the Takeout's copy. |
 | Chat / Hangouts | `parse-google-chat.js` | |
 | Keep | `parse-google-keep.js` | Long notes are copied to `memory/keep/`. |
-| Drive | `parse-google-drive.js` | Documents by last-modified date; photos belong in a photo library instead. |
+| Drive | `parse-google-drive.js` | Documents by last-modified date; photos belong in a photo library instead. Between exports (or with Drive left out of the Takeout, where it is most of the size), `fetch-google-drive.js` lists Drive daily through a read-only rclone remote (`config.driveDocuments`) and saves each document modified since the Takeout's copy to `_raw/google/drive-live/files/`, with a row in `modified.jsonl` for every day it found one changed; list that folder in `documents` for the text. |
 | Fit | `parse-google-fit.js` | Steps, activity and sleep sessions. |
 | Voice | `parse-google-voice.js` | Calls, named through Google Contacts. |
 | Maps (your places) | `parse-maps.js` | Saved places and reviews. |
