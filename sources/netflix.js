@@ -98,14 +98,19 @@ module.exports = {
 
     const nameless = (t) => !t.trim() || /^\s*:/.test(t) || /^unknown title/i.test(t.trim());
     // the site's own file: the rows the export shows no view of within two days (all of them when there's no export);
-    // beside an export, not its own nameless rows (": Episode 4"), which the export has with times
+    // its own nameless rows (": Episode 4") only where the export has no nameless view of the owner's near that day
     const site = [];
     if (fs.existsSync(oldFile(ctx))) {
+      const blanks = views.filter((v) => nameless(v.Title) && v['Profile Name'] === owner).map((v) => utc(v['Start Time']));
       const seen = new Map();
       for (const v of views) { const k = loose(v.Title); (seen.get(k) || seen.set(k, []).get(k)).push(utc(v['Start Time'])); }
       for (const r of table(oldFile(ctx))) {
-        if (!r.Title || !r.Date || (dir && nameless(r.Title))) continue;
+        if (!r.Title || !r.Date) continue;
         const day = dayOf(r.Date), noon = Date.parse(`${day}T12:00:00Z`);
+        if (nameless(r.Title)) {
+          if (!blanks.some((t) => Math.abs(t - noon) < 48 * 3600e3)) site.push({ ...r, day, noon, blank: true });
+          continue;
+        }
         if (!(seen.get(loose(r.Title)) || []).some((t) => Math.abs(t - noon) < 48 * 3600e3)) site.push({ ...r, day, noon });
       }
     }
@@ -122,7 +127,7 @@ module.exports = {
         if (skip.has(profile) || secs < 60) continue;
         if (profile !== owner && own.has(`${v['Start Time']}|${v.Title}`)) continue;
         const blank = nameless(v.Title), at = utc(v['Start Time']);
-        if (blank && profile === owner && site.some((r) => Math.abs(r.noon - at) < 36 * 3600e3)) continue;
+        if (blank && profile === owner && site.some((r) => !r.blank && Math.abs(r.noon - at) < 36 * 3600e3)) continue;
         const title = blank ? 'an untitled series' : plain(v.Title);
         yield { id: `view:${profile}:${v['Start Time']}:${title}`, kind: kind('watch', profile), time: utc(v['Start Time']), text: title, data: { series: blank ? title : series(title), secs, who: who(profile), device: v['Device Type'] || '' }, ref: { file: F('ViewingActivity.csv'), locator: `row ${v.row}` } };
       }
@@ -148,7 +153,7 @@ module.exports = {
     }
 
     const ref = { file: ctx.rel(oldFile(ctx)) };
-    for (const r of site) yield { id: dir ? `site:${r.day}:${r.Title}` : `view:${r.row - 2}`, kind: 'watch', day: r.day, text: r.Title, data: { series: series(r.Title), who: '' }, ref: { ...ref, locator: `row ${r.row}` } };
+    for (const r of site) yield { id: dir ? `site:${r.day}:${r.Title}` : `view:${r.row - 2}`, kind: 'watch', day: r.day, text: r.blank ? 'an untitled series' : r.Title, data: { series: r.blank ? 'an untitled series' : series(r.Title), who: '' }, ref: { ...ref, locator: `row ${r.row}` } };
   },
 
   lines(records) {
