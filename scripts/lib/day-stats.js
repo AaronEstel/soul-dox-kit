@@ -27,7 +27,7 @@ const PASSIVE = new Set([
   // photos: a camera's clock often carries no zone, and a picture filed at 4 AM would end the night there
   'gmail/received', 'google-calendar', 'alexa', 'linkedin', 'adb-backup/call', 'texts/call', 'google-voice', 'photos', 'facebook-old/like',
   'facebook-activity/tagged', 'discord-voice-log', 'steam/friend', 'nintendo/friend', 'snapchat/friend', 'telegram/joined', 'amazon',
-  'google-tasks', 'google-drive', 'documents', 'phone-downloads', 'phone-apps', 'chrome-bookmarks', 'google-fit', 'beeminder',
+  'netflix/other-watch', 'netflix/other-rating', 'netflix/other-search', 'google-tasks', 'google-drive', 'documents', 'phone-downloads', 'phone-apps', 'chrome-bookmarks', 'google-fit', 'beeminder',
 ]);
 const EXCHANGE = new Set(['texts/text']);
 // how a plugin's records are named as evidence ("first seen: Discord")

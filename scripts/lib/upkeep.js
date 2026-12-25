@@ -106,7 +106,7 @@ const EXPORTS = [
   { id: 'spotify-account', name: 'Spotify account data', by: 'request', every: 180, arrives: 5, url: 'https://www.spotify.com/account/privacy/', plugins: ['spotify-account', 'spotify-library'], watch: ['Spotify/extracted_2'],
     how: 'Tick "Account data" (the last year of plays, sooner than the extended history). Unzip into _raw/Spotify/extracted_2/.' },
   { id: 'netflix', name: 'Netflix', by: 'request', every: 180, arrives: 1, url: 'https://www.netflix.com/account/getmyinfo', plugins: ['netflix'], watch: ['netflix'],
-    how: 'Account → Security → Download your personal information. Unzip into _raw/netflix/.' },
+    how: 'Account → Security → Download your personal information. Unzip into _raw/netflix/extracted/ and move the contents of its one numbered folder up into extracted/.' },
   { id: 'amazon', name: 'Amazon (orders, Alexa, Kindle)', by: 'request', every: 180, arrives: 5, url: 'https://www.amazon.com/hz/privacy-central/data-requests/preview.html', plugins: ['amazon', 'amazon-activity', 'alexa', 'kindle'], watch: ['amazon/extracted'],
     how: 'Request your data → All your data. It comes as several zips: unzip every one into _raw/amazon/extracted/ (Alexa and searches are in the larger ones).' },
   { id: 'nintendo', name: 'Nintendo', by: 'request', every: 365, arrives: 45, url: 'https://www.nintendo.com/privacy-request/', plugins: ['nintendo'], watch: ['nintendo/extracted'],
