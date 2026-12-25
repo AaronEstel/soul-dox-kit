@@ -65,6 +65,7 @@ Request everything at takeout.google.com (choose .zip, 50 GB parts). Unzip all p
 | Keep | `parse-google-keep.js` | Long notes are copied to `memory/keep/`. |
 | Drive | `parse-google-drive.js` | Documents by last-modified date; photos belong in a photo library instead. Between exports (or with Drive left out of the Takeout, where it is most of the size), `fetch-google-drive.js` lists Drive daily through a read-only rclone remote (`config.driveDocuments`) and saves each document modified since the Takeout's copy to `_raw/google/drive-live/files/`, with a row in `modified.jsonl` for every day it found one changed; list that folder in `documents` for the text. |
 | Fit | `parse-google-fit.js` | Steps, activity and sleep sessions. |
+| Maps Timeline | `run-source.js google-timeline` | Not in Takeout: it lives on the phone (Settings → Location → Location services → Timeline → Export Timeline data). Put `Timeline*.json` in `_raw/google/timeline/`, then `fetch-timeline-places.js` names the places visited (OpenStreetMap, home never looked up). One `**Location**` line for a day with places visited and distance by car, on foot and so on. |
 | Voice | `parse-google-voice.js` | Calls, named through Google Contacts. |
 | Maps (your places) | `parse-maps.js` | Saved places and reviews. |
 | Play Store, Play Games, Play Movies | `parse-google-play.js`, `parse-google-games.js` | |

@@ -115,6 +115,8 @@ const EXPORTS = [
     how: 'Settings → Data privacy → Get a copy of your data (the larger archive). Unzip into _raw/LinkedIn/extracted/.' },
   { id: 'snapchat', name: 'Snapchat', by: 'request', every: 365, arrives: 2, url: 'https://accounts.snapchat.com/accounts/downloadmydata', plugins: ['snapchat'], watch: ['snapchat/extracted'],
     how: 'My Data, with JSON files included. Unzip into _raw/snapchat/extracted/.' },
+  { id: 'google-timeline', name: 'Google Maps Timeline (places visited)', by: 'device', every: 30, plugins: ['google-timeline'], watch: ['google/timeline'], after: [node('fetch-timeline-places.js')],
+    how: 'On the phone: Settings → Location → Location services → Timeline → Export Timeline data. It lives only on the phone, so no Takeout has it. Put the file in _raw/google/timeline/ (any name starting with Timeline).' },
   { id: 'signal', name: 'Signal', by: 'device', every: 180, plugins: ['signal'], watch: ['signal'], after: [node('parse-signal.js')],
     how: 'On the phone: Signal → Settings → Backups → On-device backups; copy the SignalBackups folder into _raw/signal/. The recovery key goes in .env as SIGNAL_KEY.' },
   { id: 'microsoft', name: 'Microsoft / Xbox activity', by: 'request', every: 180, arrives: 1, url: 'https://account.microsoft.com/privacy/download-data', plugins: ['microsoft'], watch: ['microsoft/extracted'],
