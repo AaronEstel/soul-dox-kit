@@ -77,6 +77,8 @@ function maskPII(text) {
     // An account's backup codes saved in a note: two or more 16-character blocks in a row, or 8 to 10 digit ones
     // after the words
     .replace(/\b[A-Z2-7]{16}(?:[\s,;]+[A-Z2-7]{16})+\b/g, '[recovery codes]')
+    // the same as a key printed in groups of four (six or more groups, with digits among them)
+    .replace(/(?<![A-Za-z0-9])(?=[A-Z#=+ ]*\d)[A-Z0-9#=+]{4}(?: [A-Z0-9#=+]{4}){5,}(?![A-Za-z0-9])/g, '[recovery key]')
     .replace(/(\b(?:recovery|backup) codes?\b[^\n]{0,40}?)\b(?:[A-Za-z0-9]{4}[ -]?[A-Za-z0-9]{4,6})(?:[\s,;]+[A-Za-z0-9]{4}[ -]?[A-Za-z0-9]{4,6}){2,}\b/gi, '$1[recovery codes]')
     // Android "intent://" links logged by My Activity: directions carry the address typed, the rest a long token
     .replace(/intent:\/\/(?:www\.)?google\.com\/maps\/[^\s;"'<>)\]]*/gi, '[Google Maps link]')
@@ -87,6 +89,8 @@ function maskPII(text) {
     .replace(/(\b[Cc]onfirmation\s*(?:[–—-]\s*|for\s+)?)(?=[A-Z0-9]*\d|[A-Z]{6}\b)[A-Z0-9]{6}\b(?=["”\s]|$)/g, '$1[code]')
     .replace(/(\bpayment for )\d{4}-\d{4}-\d{4}\b/gi, '$1[account]')
     .replace(/(\bgog\.com:? ?(?:\/?redeem\/)?)(?=[A-Z0-9]*\d)[A-Z0-9]{12,}\b/g, '$1[code]')
+    // an invitation link's token (a Spotify family plan, a Discord or Telegram invite stays a link without it)
+    .replace(/(\bspotify\.com\/[^\s"'<>)\]]*?invite[^\s"'<>)\]]*?\/)[A-Za-z0-9_-]{8,}[^\s"'<>)\]]*/gi, '$1[invite]')
     // a Drive folder's id in a Drive search ("directparent:1AbC…")
     .replace(/(\bdirectparent:)[A-Za-z0-9_-]{10,}/g, '$1[folder]')
     // a calendar entry's place given as a street address: "**Dentist** at 123 river st"
