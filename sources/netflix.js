@@ -48,8 +48,7 @@ function table(file) {
 // "5/23/26" -> "2026-05-23"
 const dayOf = (s) => { const [m, d, y] = s.trim().split('/').map(Number); return `${y < 100 ? 2000 + y : y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`; };
 const utc = (s) => Date.parse(`${s.replace(' ', 'T')}Z`);
-// a clock time in a zone -> UTC ms (the old star ratings' "Utc" column is Pacific time: they land 7 or 8 hours before
-// the viewing they follow, where the later thumbs land on it)
+// a clock time in a zone -> UTC ms
 function zoned(s, zone) {
   const guess = utc(s);
   if (!Number.isFinite(guess)) return NaN;
@@ -97,23 +96,40 @@ module.exports = {
     // another profile's records have kinds of their own ("other-watch"), which lib/day-stats.js leaves out of when the owner was up
     const kind = (k, p) => (p === owner ? k : `other-${k}`);
 
+    const nameless = (t) => !t.trim() || /^\s*:/.test(t) || /^unknown title/i.test(t.trim());
+    // the site's own file: the rows the export shows no view of within two days (all of them when there's no export);
+    // beside an export, not its own nameless rows (": Episode 4"), which the export has with times
+    const site = [];
+    if (fs.existsSync(oldFile(ctx))) {
+      const seen = new Map();
+      for (const v of views) { const k = loose(v.Title); (seen.get(k) || seen.set(k, []).get(k)).push(utc(v['Start Time'])); }
+      for (const r of table(oldFile(ctx))) {
+        if (!r.Title || !r.Date || (dir && nameless(r.Title))) continue;
+        const day = dayOf(r.Date), noon = Date.parse(`${day}T12:00:00Z`);
+        if (!(seen.get(loose(r.Title)) || []).some((t) => Math.abs(t - noon) < 48 * 3600e3)) site.push({ ...r, day, noon });
+      }
+    }
+
     if (dir) {
       const F = (name) => ctx.rel(path.join(dir, name));
-      // a title Netflix no longer has comes out empty, as " :  2: Episode 18" or as "Unknown Title": the site's file,
-      // read below, still names those
-      const nameless = (t) => !t.trim() || /^\s*:/.test(t) || /^unknown title/i.test(t.trim());
+      // a title Netflix no longer has comes out empty, as " :  2: Episode 18" or as "Unknown Title". On the owner's
+      // profile the site's file may still name it (its rows for that day stand instead); otherwise it is "an untitled
+      // series", since the watching happened
       // the Kids profile repeats some of the owner's own early viewing, row for row
       const own = new Set(views.filter((v) => v['Profile Name'] === owner).map((v) => `${v['Start Time']}|${v.Title}`));
       for (const v of views) {
         const profile = v['Profile Name'], secs = secsOf(v.Duration || '0:0:0');
-        if (skip.has(profile) || secs < 60 || nameless(v.Title)) continue;
+        if (skip.has(profile) || secs < 60) continue;
         if (profile !== owner && own.has(`${v['Start Time']}|${v.Title}`)) continue;
-        const title = plain(v.Title);
-        yield { id: `view:${profile}:${v['Start Time']}:${title}`, kind: kind('watch', profile), time: utc(v['Start Time']), text: title, data: { series: series(title), secs, who: who(profile), device: v['Device Type'] || '' }, ref: { file: F('ViewingActivity.csv'), locator: `row ${v.row}` } };
+        const blank = nameless(v.Title), at = utc(v['Start Time']);
+        if (blank && profile === owner && site.some((r) => Math.abs(r.noon - at) < 36 * 3600e3)) continue;
+        const title = blank ? 'an untitled series' : plain(v.Title);
+        yield { id: `view:${profile}:${v['Start Time']}:${title}`, kind: kind('watch', profile), time: utc(v['Start Time']), text: title, data: { series: blank ? title : series(title), secs, who: who(profile), device: v['Device Type'] || '' }, ref: { file: F('ViewingActivity.csv'), locator: `row ${v.row}` } };
       }
       for (const r of table(path.join(dir, 'Ratings.csv'))) {
         const profile = r['Profile Name'], star = r['Rating Type'] === 'star';
-        const time = star ? zoned(r['Event Utc Ts'], 'America/Los_Angeles') : utc(r['Event Utc Ts']);
+        // through 2011 the column is Pacific time: those ratings sit 7 or 8 hours before the viewing they follow, later ones on it
+        const time = r['Event Utc Ts'] < '2012' ? zoned(r['Event Utc Ts'], 'America/Los_Angeles') : utc(r['Event Utc Ts']);
         if (skip.has(profile) || !Number.isFinite(time) || !r['Title Name']) continue;
         // a star value below 1 came in bulk from the old site's lists: taken as its "Not Interested" button
         const mark = star ? (+r['Star Value'] >= 1 ? `${r['Star Value']}★` : 'not interested') : { 1: 'thumbs down', 2: 'thumbs up', 3: 'two thumbs up' }[r['Thumbs Value']] || '';
@@ -131,18 +147,8 @@ module.exports = {
       }
     }
 
-    // the site's own file: everything when there's no export, else the rows the export shows no view of
-    if (fs.existsSync(oldFile(ctx))) {
-      const seen = new Map();
-      for (const v of views) { const k = loose(v.Title); (seen.get(k) || seen.set(k, []).get(k)).push(utc(v['Start Time'])); }
-      const ref = { file: ctx.rel(oldFile(ctx)) };
-      for (const r of table(oldFile(ctx))) {
-        if (!r.Title || !r.Date) continue;
-        const day = dayOf(r.Date), noon = Date.parse(`${day}T12:00:00Z`);
-        if ((seen.get(loose(r.Title)) || []).some((t) => Math.abs(t - noon) < 48 * 3600e3)) continue;
-        yield { id: dir ? `site:${day}:${r.Title}` : `view:${r.row - 2}`, kind: 'watch', day, text: r.Title, data: { series: series(r.Title), who: '' }, ref: { ...ref, locator: `row ${r.row}` } };
-      }
-    }
+    const ref = { file: ctx.rel(oldFile(ctx)) };
+    for (const r of site) yield { id: dir ? `site:${r.day}:${r.Title}` : `view:${r.row - 2}`, kind: 'watch', day: r.day, text: r.Title, data: { series: series(r.Title), who: '' }, ref: { ...ref, locator: `row ${r.row}` } };
   },
 
   lines(records) {
