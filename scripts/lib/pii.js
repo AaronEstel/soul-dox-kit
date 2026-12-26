@@ -386,6 +386,13 @@ function maskPII(text) {
     .replace(/\b9[2345]\d{2}(?: \d{4}){4} \d{2,6}\b/g, '[tracking number]')
     .replace(/\b1Z ?[0-9A-Z]{3} ?[0-9A-Z]{3} ?[0-9A-Z]{2} ?[0-9A-Z]{4} ?[0-9A-Z]{4}\b/g, '[tracking number]')
     .replace(/(\btracking (?:number|no\.?|#)\s*:?\s*)(?=[A-Z0-9 ]*\d)[A-Z0-9]{2,6}(?: [A-Z0-9]{2,6}){2,7}\b/gi, '$1[tracking number]')
+    // a payment card read off in full, as a caption transcribes a screenshot of one: 'has the number 1234 5678 9012
+    // 3456, expires on 01/30, and has a CVV of 123' (four groups of four, or Amex's 4-6-5), and its code and expiry
+    // wherever they are named
+    .replace(/(?<!\d[ -])\b(?!(?:(?:19|20)\d\d[ -]?){4}\b)\d{4}([ -])\d{4}\1\d{4}\1\d{4}\b(?![ -]\d)/g, '[card number]')
+    .replace(/\b3[47]\d{2}([ -])\d{6}\1\d{5}\b/g, '[card number]')
+    .replace(/(\b(?:CVV2?|CVC2?|CID|security code)\b(?:\s+(?:of|is|reads|code))*\s*:?\s*)\d{3,4}\b/gi, '$1[code]')
+    .replace(/(\b(?:expir(?:es|ing|ation|y)|exp\.?|valid thru|good thru)\b(?:\s+(?:on|date|is|of))*\s*:?\s*)\d{1,2}\s?\/\s?\d{2,4}\b/gi, '$1[date]')
     .replace(/Account ID: ?\d+/g, 'Account ID omitted')
     // Public server addresses pasted into Claude Code; LAN and loopback addresses stay.
     .replace(/(?<![\d.])(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}(?![\d.])/g, (m, a, b) =>
