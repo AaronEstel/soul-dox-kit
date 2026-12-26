@@ -59,7 +59,8 @@ function readStamp(file) {
 // hold the files its new or grown sources cite. Sources with no dump are read from the day lines.
 let pluginFolders = null;
 function whatToRead(month, reasons) {
-  if (reasons.some((r) => !r.key)) return `source-dump.js ${month} --days`;
+  // newly captioned pictures sit inside conversations already read: the whole month is the thing to read again
+  if (reasons.some((r) => !r.key || r.key === 'captions')) return `source-dump.js ${month} --days`;
   if (!pluginFolders) {
     pluginFolders = [];
     try {

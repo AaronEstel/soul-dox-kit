@@ -40,6 +40,8 @@ const FILE = path.join(INDEX, 'archive.db');
 const sha = (text) => crypto.createHash('sha1').update(text).digest('hex');
 // this checkout's own file: its day files are not another checkout's
 const DAYS_FILE = path.join(INDEX, `days-${sha(process.platform === 'win32' ? DATA.toLowerCase() : DATA).slice(0, 10)}.db`);
+// month -> how many of its chat images have a caption (written by media-list.js; read by tallyByMonth)
+const CAPTIONS_FILE = path.join(INDEX, 'captions-by-month.json');
 const MANY = 20000;   // more cited files than this: watch their folders instead of each file
 const DAY = 864e5;
 
@@ -514,6 +516,12 @@ function tallyByMonth() {
   const d = open(), out = new Map();
   for (const r of d.prepare('SELECT substr(day, 1, 7) AS m, count(*) AS n FROM days WHERE text IS NOT NULL GROUP BY m').all()) out.set(r.m, { days: r.n, sources: {} });
   for (const r of d.prepare('SELECT substr(day, 1, 7) AS m, source, count(*) AS n FROM cites GROUP BY m, source').all()) if (out.has(r.m)) out.get(r.m).sources[r.source] = r.n;
+  // Captions of chat images add no line, but change what a day's conversations say, so they count as a source of
+  // their own ("captions"): a month whose pictures get captioned after its summary was written goes stale.
+  // media-list.js keeps the counts (CAPTIONS_FILE); without that file nothing is added.
+  try {
+    for (const [m, n] of Object.entries(JSON.parse(fs.readFileSync(CAPTIONS_FILE, 'utf8')))) if (n && out.has(m)) out.get(m).sources.captions = n;
+  } catch { /* never counted */ }
   return out;
 }
 // the files a month's lines from one source cite
@@ -535,5 +543,5 @@ function all(sql, ...params) {
 
 module.exports = {
   open, transaction, getMeta, cachedRecords, refresh, settle, readKept, keptNote, refusedNote, current, recheck, asStored, dayRecords, eachDay, lookupsCurrent, loadedBy, stat, hashOf, sha,
-  syncDays, days, dayText, tallyByMonth, citedFiles, lastDayBySource, all, FILE, DAYS_FILE, AFTER_RECORDS,
+  syncDays, days, dayText, tallyByMonth, CAPTIONS_FILE, citedFiles, lastDayBySource, all, FILE, DAYS_FILE, AFTER_RECORDS,
 };

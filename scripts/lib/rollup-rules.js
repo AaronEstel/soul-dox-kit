@@ -3,7 +3,8 @@
 // Each summary ends with a stamp recording what it was built from:
 //   <!-- rollup: {"date":"2026-10-12","days":16,"sources":{"facebook":21,"amazon":5}} -->
 // A summary is stale when its period's days now cite a source the stamp doesn't list, or a listed
-// source's entry count has grown by 25%+ (and 5+).
+// source's entry count has grown by 25%+ (and 5+). Besides the cited sources there is "captions": how many of the
+// period's chat images have a caption (lib/store.js tallyByMonth), since captions add no line of their own.
 
 const config = require('./config');
 
