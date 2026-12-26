@@ -39,5 +39,9 @@ data. The archive itself lives in a separate data repo (see README.md and docs/a
   give records the export's own ids where it has them, say `identity: 'content'` where ids are positions, and
   after changing how a plugin makes ids expect the refusal: `run-source.js <id> --accept`. Test with `SOULDOX_RAW`
   set to a throwaway copy of an export, so nothing is written under the archive's own `_raw/kept/`.
+- **Dossiers are read through `lib/tags.js`** (`dossier(slug)`; `dossier.js` on the command line): the file in
+  `people/` plus the section generated from the person's tags in `meta/tags.jsonl` (docs/tags.md). Only `tag.js`
+  writes tags, by appending a line; nothing rewrites a dossier file for them. After a change there, run
+  `node scripts/check-tags.js` (a made-up archive in the temp folder; no data repo is touched).
 - Agent instructions for archives live in `templates/data-repo/` (copied by `scripts/init-data-repo.js`); keep
   `{{OWNER}}` and `{{KIT}}` placeholders in them.

@@ -15,6 +15,7 @@
 //   node scripts/source-dump.js 2009-07 --flat      # every message line with its date and sender (for scripts)
 //   node scripts/source-dump.js 2009-07 --fresh     # re-read the exports rather than the saved records
 //   node scripts/source-dump.js 2009-07 --days --comments=all   # resolved comments too; --no-comments: none
+//   node scripts/source-dump.js 2009-07 --days --no-tags        # without the period's tags (lib/tags.js)
 //
 // Every source is a plugin (sources/*.js; docs/plugins.md): those with dump: 'thread' print as conversations,
 // those with 'posts' as entries on their days. --only takes plugin ids (or a family, like messenger). Sources whose
@@ -44,6 +45,11 @@
 //   - at the top of a day, for comments on the day as a whole and ones whose line is no longer there;
 //   - at the top of the dump, for comments on the period's monthly or yearly summary.
 // Apply them, then `comments.js --resolve <id> "what changed and where"`. --flat never prints any.
+//
+// With the days come the period's tags (tag.js), each on a line "> tag (who, kind): the comment" in the same
+// places: under the message or post it rests on, under the day line of its conversation when the message isn't
+// printed, at the top of its day when it rests on no record. They show what is already tagged, so a pass over
+// the period doesn't tag it twice.
 
 const P = require('./lib/plugins');
 const { dumpRecords, withPluginFlags } = P;
@@ -56,7 +62,7 @@ const { localStamp, localMidnight } = require('./lib/local-time');
 const args = process.argv.slice(2);
 const period = args[0];
 if (!/^\d{4}(-\d{2}){0,2}$/.test(period || '')) {
-  console.error('Usage: node scripts/source-dump.js YYYY[-MM[-DD]] [--days|--days-only] [--cites=a,b] [--only=a,b] [--all] [--ids] [--flat] [--fresh] [--news] [--no-context] [--comments=all|--no-comments]');
+  console.error('Usage: node scripts/source-dump.js YYYY[-MM[-DD]] [--days|--days-only] [--cites=a,b] [--only=a,b] [--all] [--ids] [--flat] [--fresh] [--news] [--no-context] [--comments=all|--no-comments] [--no-tags]');
   process.exit(1);
 }
 const has = (flag) => args.includes(flag);
@@ -86,26 +92,44 @@ const entry = (line, links) => annotate(line, links).replace(/\n(?=#{2,4} )/g, '
 // ---- the owner's comments on the period ----
 // What was left in the viewer about this period's days and summaries (lib/comments.js), to print beside what it
 // is about. None with --flat (scripts read that line for line) or --no-comments; resolved ones only with
-// --comments=all. With no comment in the period, nothing here adds or changes a line of the output.
+// --comments=all. With no comment and no tag in the period, nothing here adds or changes a line of the output.
+//
+// The period's tags (lib/tags.js: what is already marked as being about a person or a topic) go the same way,
+// with the days only: each as "> tag (who, kind): the comment" under the message or day line it rests on, or at
+// the top of its day when it rests on no record. Here a tag is carried as a comment would be ({ id, page, target }
+// with the tag itself as `tag`), so one placing serves both. --no-tags leaves them out.
 const WITH_DAYS = has('--days') || has('--days-only');
 const notes = (() => {
   const none = { any: false, days: new Map(), summaries: [] };
-  if (flat || has('--no-comments')) return none;
+  if (flat) return none;
   const C = require('./lib/comments');
   const every = args.includes('--comments=all');
   const days = new Map(), summaries = new Map();   // day -> comments; a summary's path -> comments (oldest first)
   // the main checkout's comments, also from a worktree: the viewer writes the owner's there
-  for (const c of C.list(MAIN).reverse()) {
+  for (const c of has('--no-comments') ? [] : C.list(MAIN).reverse()) {
     if (!every && c.status !== 'open') continue;
     const day = (c.page.match(/^d\/(\d{4}-\d{2}-\d{2})$/) || [])[1];
     if (day && day.startsWith(period)) (days.get(day) || days.set(day, []).get(day)).push(c);
     else if (c.page === `m/${period}` || c.page === `y/${period}` || (period.length === 4 && c.page.startsWith(`m/${period}-`))) (summaries.get(c.path) || summaries.set(c.path, []).get(c.path)).push(c);
   }
+  let T = null;
+  if (WITH_DAYS && !has('--no-tags')) {
+    T = require('./lib/tags');
+    for (const tag of T.find(T.load(MAIN), { from: period, to: period })) {
+      // its record as the store has it now (an id that moved with a newer export is followed), and from that the
+      // day line it belongs under: the one labelled with the record's conversation
+      const at = tag.record ? T.locate(tag) : null;
+      const record = at ? { plugin: at.plugin, id: at.r.id, time: Number.isFinite(at.r.time) ? at.r.time : at.r.day, text: C.snippet(C.recordWords(at.r, at.raw)) } : null;
+      const line = at && at.r.thread ? { text: `**${P.scrub(at.r.thread)}**`, origin: at.plugin } : null;
+      (days.get(tag.day) || days.set(tag.day, []).get(tag.day)).push({ id: `tag:${tag.id}`, tag, lost: Boolean(tag.record) && !at, page: `d/${tag.day}`, target: record ? { record, ...(line ? { line } : {}) } : null });
+    }
+  }
   if (!days.size && !summaries.size) return none;
   // the year's own summary before its months'
-  return { any: true, C, every, days, summaries: [...summaries].sort((a, b) => (a[0].includes('/yearly/') ? 0 : 1) - (b[0].includes('/yearly/') ? 0 : 1) || (a[0] < b[0] ? -1 : 1)) };
+  return { any: true, C, T, every, days, summaries: [...summaries].sort((a, b) => (a[0].includes('/yearly/') ? 0 : 1) - (b[0].includes('/yearly/') ? 0 : 1) || (a[0] < b[0] ? -1 : 1)) };
 })();
-const told = (c, about = '') => notes.C.brief(c, about);
+// (a tag printed right under its message needs no word on what it rests on; elsewhere `about` says)
+const told = (c, about = '') => (c.tag ? notes.T.brief(c.tag, about === true ? `${notes.T.aboutText(c.tag)}${c.lost ? ' (not found in the current exports)' : ''}`.trim() : '') : notes.C.brief(c, about));
 
 let dumped = null;
 const dump = () => (dumped ||= dumpRecords(inRange, want, { all: has('--all'), ids: has('--ids'), from: start, to: end, fresh: has('--fresh') }));
@@ -183,6 +207,8 @@ if (WITH_DAYS) {
         lines = rows.filter((l) => l.startsWith('- ')).map((l, n) => ({ text: C.lineOf(l), origin: origin.get(n) || null }));
       }
       const hit = line ? C.resolveLine(line, lines) : null;
+      // a tag says which record it rests on, since it isn't printed under it here
+      if (c.tag) { if (hit) (under.get(hit.index) || under.set(hit.index, []).get(hit.index)).push(`  > ${told(c, true)}`); else top.push(`> ${told(c, true)}`); continue; }
       if (hit) (under.get(hit.index) || under.set(hit.index, []).get(hit.index)).push(`  > ${told(c, about(c))}`);
       else top.push(`> ${told(c, [line ? `on a line that is no longer there, "${line.text}"` : '', about(c)].filter(Boolean).join(', '))}`);
     }

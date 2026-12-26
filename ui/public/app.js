@@ -1288,7 +1288,9 @@ async function viewPerson(slug) {
       tile('Matched as', p.patterns.slice(0, 3).join(', ') || '—', p.patterns.length > 3 ? `+${p.patterns.length - 3} more` : 'name patterns')),
     series.length ? h('div', { class: 'card' }, h('div', { class: 'chart-title' }, 'Mentions per month'), h('div', { class: 'scrollx' }, columns(series, { height: 140, label: 'mentions', tickEvery: 12 }))) : null,
     h('div', { class: 'cols section' },
-      h('div', null, h('div', { class: 'card' }, quotable(`p/${slug}`, renderMd(p.md, { skipTitle: true }))), commentsSection(`p/${slug}`)),
+      // (p.record: the lines generated from the person's tags, each date a link to its day)
+      h('div', null, h('div', { class: 'card' }, quotable(`p/${slug}`, renderMd(p.md, { skipTitle: true }))),
+        p.record ? h('div', { class: 'card' }, quotable(`p/${slug}`, renderMd(p.record))) : null, commentsSection(`p/${slug}`)),
       h('div', { class: 'rail' }, h('div', { class: 'card' }, h('h3', null, `Days mentioning ${p.name.split(' ')[0]}`), list, h('div', { style: 'margin-top:8px' }, more)))));
 }
 

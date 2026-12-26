@@ -85,6 +85,12 @@ Days are the owner's local days, and `[HH:MM]` times are on their clock.
 - **YYYY:** what happened that year
 - **Notes:** [memories, personality, etc.]
 ```
+The file is the hand-written part: who they are, the relationship, what to be careful of. What the sources say
+about a person is recorded as **tags** on the messages that say it (`node {{KIT}}/scripts/tag.js <person>
+YYYY-MM-DD "comment" --kind event --match "words of the message" --quote "exact words"`; the kit's `docs/tags.md`),
+and a dossier reads as its file plus a `## From the record` section generated from them. Read one with
+`node {{KIT}}/scripts/dossier.js <slug>` (or `read_archive`), not from the file alone, and don't copy the generated
+lines into the file.
 
 ## Agent Guidelines
 - When processing a source, add/update entries; do not overwrite existing ones unless correcting an error

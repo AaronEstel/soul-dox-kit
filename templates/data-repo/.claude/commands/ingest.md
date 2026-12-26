@@ -30,6 +30,8 @@ Start with `node {{KIT}}/scripts/source-dump.js YYYY-MM --days > .claude/dump-YY
 
 **{{OWNER}}'s comments** from the viewer are in the dump too, each on a line starting `> comment <id> (who, date)`: indented under the day line or the message it is about, at the top of a day when it is about the whole day, at the top of the file when it is about the month's summary. Apply each one as you go and mark it with `node {{KIT}}/scripts/comments.js --resolve <id> "what changed and where"`.
 
+**The month's tags** are printed the same way, each on a line `> tag (person, kind): …` under the message it rests on, or at the top of its day: what earlier passes already recorded about people from this month. Don't tag those again.
+
 **AI conversations** (Claude, ChatGPT, Grok) are in the dump whole, both sides, each under its title and the day it began. Read every one to the end, whatever its title: conversations often start as one thing and become something entirely different, and the personal turn may come late.
 
 Beyond the dump:
@@ -44,7 +46,7 @@ Before extracting anything, read:
 - `memory/skills-knowledge.md`
 - `memory/relationships-overview.md`
 - `memory/fandoms.md`
-- Any `people/*.md` files for people mentioned in the month's conversations
+- The dossiers of people mentioned in the month's conversations, each with `node {{KIT}}/scripts/dossier.js <slug>`: the hand-written file, then what the person's tags add (the file in `people/` alone lacks that part)
 
 This is essential — do not propose adding facts that are already there.
 
@@ -70,8 +72,17 @@ New tools learned, projects started, technical skills demonstrated, creative wor
 **→ memory/relationships-overview.md**
 Relationship dynamics, community context, mentions of conflicts or closeness
 
+**→ tags** (what the sources say about a person)
+A fact about someone, something that happened with them, their words worth keeping, what they said they want, an in-person meeting: not a sentence written into their dossier, but a tag on the message that says it, written as you read:
+
+```
+node {{KIT}}/scripts/tag.js jane-doe 2019-06-12 "Moved into the house on Elm Street." --kind event --match "got the keys" --quote "we got the keys today"
+```
+
+`--match` is any words of the message (the tag is refused when no message of that day holds them, or several do: give more words, or `--plugin`); `--quote` is checked against that message and refused if it isn't there word for word, with the message's text shown, so correct it rather than leave it out. Kinds: `fact`, `event`, `quote`, `said`, `want`, `met`, `compliment`, and `position` with `--topic` for {{OWNER}}'s own stated views. A month's worth goes in one file and one call (`tag.js --file .claude/tags-YYYY-MM.jsonl`, a `{"person", "day", "kind", "text", "match", "quote"}` object per line; `--dry` to see first). Tag what a dossier should remember, not every mention; `{{KIT}}/docs/tags.md` has the whole of it. The dossier shows the tags under `## From the record` whenever it is read, with the quote and the citation.
+
 **→ people/firstname-lastname.md** (create if missing)
-Any named person who matters this month (always anyone who'll appear in the year's "People of Note"); new facts about existing people. Add a **First record:** line (date + source) when creating one. Add their platform names to `meta/aliases.json`.
+Only the hand-written top of a dossier: who the person is, the relationship, what to be careful of, a **First record:** line (date + source). It is still written by hand, for any named person who matters this month (always anyone who'll appear in the year's "People of Note"), and revised when the person's tags show it has gone out of date. Facts and events go in as tags, not here. Add their platform names to `meta/aliases.json`.
 
 **→ the day's lines** (enrichment + blurb updates)
 Significant personal events worth more than the generated one-liner — moves, health events, major decisions, emotional milestones. Not every conversation needs enrichment. A summary on a generated line goes in with `node {{KIT}}/scripts/annotate.js YYYY-MM-DD "Label" "summary"` (or many at once from a file; see `CLAUDE.md`, "Days"); an event of your own is added to `timeline/daily/YYYY-MM-DD.md` under `## Events`, creating the file with its `# YYYY-MM-DD` and `## Events` headings if the day has none.
@@ -79,7 +90,7 @@ Significant personal events worth more than the generated one-liner — moves, h
 Also give a summary to any entry where the generated text is weak — this happens when the conversation had no summary and the source fell back to the raw first message (e.g. "hi!" or a mid-sentence technical query). Add a one-line description of what the conversation was actually about. Leave alone blurbs that are already clear and accurate.
 
 **→ memory/compliments.md**
-Compliments and genuine positive feedback from real people — not AI responses, not self-assessment. Look for: praise of {{OWNER}}'s art, creative work, personality, or skills; gratitude; expressions of admiration; positive reactions to something {{OWNER}} made or did. Direct quotes preferred over paraphrase. Add a row to the table with date, person, source, and the quote or a close summary. When in doubt about whether something counts, include it.
+Compliments and genuine positive feedback from real people — not AI responses, not self-assessment. Look for: praise of {{OWNER}}'s art, creative work, personality, or skills; gratitude; expressions of admiration; positive reactions to something {{OWNER}} made or did. Direct quotes preferred over paraphrase. Add a row to the table with date, person, source, and the quote or a close summary. When in doubt about whether something counts, include it. Tag it as well (`tag.js <who said it> YYYY-MM-DD "what they praised" --kind compliment --quote "their words"`), which puts it in their dossier and in `tag.js --render compliment`.
 
 **→ memory/fandoms.md**
 Any fandom, game, book, TV show, or film that {{OWNER}} is actively engaging with — fan songs, fan fiction, mods, repeated references. Note the first-seen date and the nature of the engagement. Check the existing table first to avoid duplicates. If the work isn't in the table yet, add a row.
@@ -143,7 +154,7 @@ This is especially valuable for emotionally significant events that happened bef
 
 ### Step 4 — Present for review
 
-When ingest runs as part of `/rollup`, write the changes directly (git keeps them reviewable), then report corrections, uncertain inferences and open questions at the end. Hold back for confirmation only what's speculative or sensitive. When `/ingest` is run on its own, present first. Group all proposed changes by target file. For each:
+When ingest runs as part of `/rollup`, write the changes directly (git keeps them reviewable), then report corrections, uncertain inferences and open questions at the end. Of the tags, report how many were added and only what you could not tag. Hold back for confirmation only what's speculative or sensitive. When `/ingest` is run on its own, present first. Group all proposed changes by target file. For each:
 
 ```
 ### people/jane-doe.md  [NEW FILE]
@@ -151,7 +162,10 @@ Source: "Planning the move" (2026-03-20)
 ---
 # Jane Doe
 - **Relationship:** [unknown — mentioned as helping with the move]
-- **Notes:** Named in March 2026 as lending a truck for the move.
+- **First record:** 2026-03-20 — "Planning the move"
+
+### tags  (as `tag.js --file … --dry` prints them)
+jane-doe  2026-03-20  event  Lent a truck for the move. "Jane says we can have the truck all weekend"
 ```
 
 Show all proposed changes, then ask:
@@ -171,7 +185,7 @@ Append to `meta/sources.md` notes column for the relevant source:
 ## Notes for the agent
 
 - Be conservative. A missed fact can be added later; a wrong fact written confidently is harder to clean up.
-- When a person is mentioned ambiguously (first name only, or a pronoun), don't create a dossier — note it in your review output so the user can clarify.
+- When a person is mentioned ambiguously (first name only, or a pronoun), don't create a dossier or tag a guess — note it in your review output so the user can clarify.
 - The Claude `memories.json` is already synthesized — don't re-extract facts that clearly came from there.
 - Prefer adding to existing sections over creating new ones unless there's a clear structural gap.
 - The days (`source-dump.js … --days`) are the aggregate view. When a line cites `Source: _raw/...`, that's where full content lives. Don't just read the stub — go read the source when the content matters.

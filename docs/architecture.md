@@ -14,8 +14,9 @@
    `store.days()` and `store.dayText(day)` in code. A day file read by itself is not the day.
 3. **Summaries**: the agent reads a month's full sources and writes `timeline/monthly/YYYY-MM.md`, then
    `timeline/yearly/YYYY.md`. Along the way it gives stubs a one-line summary (`annotate.js`, which puts the line
-   into the day file with the summary after its bold label), updates `people/` dossiers and `memory/` documents,
-   and records new aliases.
+   into the day file with the summary after its bold label), tags what the sources say about people (`tag.js`;
+   see "Tags and the dossier as it reads"), keeps the hand-written top of `people/` dossiers and the `memory/`
+   documents current, and records new aliases.
 4. **Viewer** (`ui/`): a small server that renders all of it, cites back into `_raw/` for any line, and takes
    reader comments into `meta/comments.md`.
 
@@ -126,6 +127,25 @@ the generated one; `--file` takes many at once. `slim-days.js` is for a timeline
 every line still exactly as generated out of the day files, checks that each day reads with the same lines as
 before, keeps in the file the few that are needed for that, and deletes files left with nothing but headings.
 
+## Tags and the dossier as it reads
+
+A dossier is read the way a day is: the hand-written file (`people/<slug>.md`), then a section generated from
+the person's **tags** ([tags.md](tags.md)). A tag marks one piece of the archive as being about a person or a
+topic: `{ kind, person or topic, day, record, quote, text }` in `meta/tags.jsonl` (the main checkout's), written
+with `tag.js` when something is worth a line in a dossier or a list, not for every mention. It keeps the store
+record it rests on as a reader comment does (plugin, id, time, how the text starts), so it finds the record again
+after an export is re-read (`tag.js --check` writes the new ids down), and a quote is only accepted when the
+record's text holds it. `lib/tags.js` renders `## From the record`: the tags by year, then wants, compliments and
+meetings under headings of their own, each line with its quote, conversation and citation, masked like any
+generated line. `dossier.js`, the MCP server's `read_archive`, the viewer's person page and the search index all
+read dossiers through it, and `source-dump.js … --days` prints a period's tags beside what they rest on, so a pass
+over the period sees what is already tagged. `tag.js --render <kind>` prints the lists other kinds make
+(compliments by year, wants by person). Tags are not a source: no day line comes from them, no day exists
+because of one, and no summary goes stale over them.
+
+Adding a tag appends one line to the file with a single write, so agents working at the same time don't lose each
+other's; dropping, renaming and re-anchoring rewrite it.
+
 ## Around the day
 
 Some of what shaped a day is in no export: the weather, a holiday, the news, the moon. `lib/context.js` gives it
@@ -177,7 +197,8 @@ than rewritten. `rollup-status.js --stamp YYYY-MM` refreshes a stamp after the s
 
 - **Passages.** `lib/archive-chunks.js` splits the markdown: a day's lines (as it reads, generated lines included) packed into passages of up to
   ~1,100 characters (activity logs such as searches, pages opened, plays and follows packed separately, as
-  `activity`), summaries by section, dossiers by bullet groups, memory and life documents by section. Each
+  `activity`), summaries by section, dossiers by bullet groups (as they read: the file, then the lines their tags
+  make), memory and life documents by section. Each
   passage starts with context it may not state itself ("2016-03-07, Monday", "Dossier: Jane Doe").
   `lib/message-chunks.js` runs `source-dump.js` a year at a time and makes one passage per conversation per day
   (split when long); a day's tweets, posts, notes and documents get a passage each, texts and calls with one
@@ -195,7 +216,7 @@ than rewritten. `rollup-status.js --stamp YYYY-MM` refreshes a stamp after the s
   most two passages per file and kind, and three per conversation, are returned.
 - **Serving.** `search-archive.js` (command line) and `mcp-archive.js` (MCP over stdio: `search_archive`,
   `read_archive` limited to `.md` files under `timeline/`, `people/`, `memory/` and `life/`, a day coming as it
-  reads, generated lines included). The server loads the
+  reads, generated lines included, and a dossier with the section its tags make). The server loads the
   model and index on the first search and reloads the index after a rebuild.
 
 ## Upkeep

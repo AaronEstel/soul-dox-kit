@@ -7,7 +7,8 @@
 //   search_archive  hybrid meaning + keyword search over the timeline, summaries, dossiers and memory docs
 //                   (and messages, when the index was built with --messages)
 //   read_archive    read a file of the archive (timeline/, people/, memory/, life/) by path and line range; a day
-//                   (timeline/daily/YYYY-MM-DD.md) comes as it reads, with its generated lines
+//                   (timeline/daily/YYYY-MM-DD.md) comes as it reads, with its generated lines, and a dossier
+//                   (people/<slug>.md) with the section generated from the person's tags
 //
 // Register it (data repo's .mcp.json; SOULDOX_DATA is only used when the client starts it outside the data repo):
 //   { "mcpServers": { "soul-dox": { "command": "node", "args": ["<kit>/scripts/mcp-archive.js"],
@@ -85,12 +86,15 @@ async function callTool(name, a) {
     // a day is read as it reads (lib/days.js): its file with the lines generated for it, which the file alone
     // doesn't hold. The server stays up for hours, so the days are looked over again now and then.
     const day = (rel.match(/^timeline\/daily\/(\d{4}-\d{2}-\d{2})\.md$/) || [])[1];
+    // a dossier likewise: its file, then the section generated from the person's tags (lib/tags.js)
+    const person = (rel.match(/^people\/([a-z0-9-]+)\.md$/) || [])[1];
     let text = null;
     if (day) {
       const store = require('./lib/store');
       if (Date.now() - daysChecked > 120e3) { store.syncDays({ again: daysChecked > 0 }); daysChecked = Date.now(); }
       text = store.dayText(day);
-    } else if (fs.existsSync(full)) text = fs.readFileSync(full, 'utf8');
+    } else if (person) text = require('./lib/tags').dossier(person);
+    else if (fs.existsSync(full)) text = fs.readFileSync(full, 'utf8');
     if (text == null) throw new Error(`no such file: ${rel}`);
     const all = text.split('\n');
     const start = Math.max(1, +a.offset || 1), count = Math.min(+a.lines || 400, 2000);

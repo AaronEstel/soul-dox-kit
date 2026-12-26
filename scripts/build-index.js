@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Build (or refresh) the archive's search index: every passage of the timeline, summaries, dossiers and memory
-// docs (lib/archive-chunks.js), plus, with --messages, the full text of messages and posts as source-dump.js
+// Build (or refresh) the archive's search index: every passage of the timeline, summaries, dossiers (as they
+// read: the file and what the person's tags add, lib/tags.js) and memory docs (lib/archive-chunks.js), plus, with --messages, the full text of messages and posts as source-dump.js
 // prints them (lib/message-chunks.js), embedded locally (lib/embed.js). Search it with search-archive.js or the
 // MCP server (mcp-archive.js).
 //

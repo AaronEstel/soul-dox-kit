@@ -744,8 +744,12 @@ function personData(S, slug, { offset = 0, limit = 200, reads } = {}) {
     });
   // Dossiers that this one links to, by relative markdown link.
   const links = [...new Set([...p.md.matchAll(/\]\(([a-z0-9-]+)\.md\)/g)].map((m) => m[1]).filter((s) => S.bySlug.has(s) && s !== slug))];
+  // What the person's tags add to the dossier (scripts/lib/tags.js), made when asked for: it stands in no file.
+  // (Not for a further page of mentions; a tags file that can't be read just leaves the section off.)
+  let record = '';
+  if (!offset) { try { record = require('../scripts/lib/tags').dossierSection(slug); } catch { /* the dossier as its file has it */ } }
   return {
-    slug, name: p.name, relationship: p.relationship, md: p.md, patterns: p.patterns, handles: p.handles,
+    slug, name: p.name, relationship: p.relationship, md: p.md, record, patterns: p.patterns, handles: p.handles,
     read: readStatus(reads, `p/${slug}`, p.hash), readAt: readAt(reads, `p/${slug}`),
     total: p.total, days: p.days, first: p.first, last: p.last, byMonth: p.byMonth, byYear: p.byYear,
     mentions: days, mentionOffset: offset, mentionTotal: all.length,

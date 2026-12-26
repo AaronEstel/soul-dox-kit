@@ -1,5 +1,5 @@
 // Splits the archive's markdown into passages for the search index: day files, monthly and yearly summaries,
-// dossiers, memory docs, life/ notes and genetics/ (annotate-genome.js). Each passage keeps its file, first line, date and a short heading, so a
+// dossiers (each with the lines generated from the person's tags), memory docs, life/ notes and genetics/ (annotate-genome.js). Each passage keeps its file, first line, date and a short heading, so a
 // hit can be cited and opened. The text that gets embedded drops what only adds noise for matching (source
 // paths, bold markers, rollup stamps) and starts with context the passage itself may not say ("2014-03-07,
 // Friday", "Dossier: Jane Doe — 2016").
@@ -129,8 +129,12 @@ function archiveChunks(DATA) {
     const t = docTitle(text, y);
     add(rel, sectionChunks(text, { kind: 'year', date: y, title: `${t} (yearly summary)`, prefix: `Yearly summary, ${t}` }));
   }
-  for (const rel of listMd('people')) {
-    const text = read(rel);
+  // dossiers as they read (lib/tags.js): the file, then the section generated from the person's tags, so a tag
+  // is found under its person. Line numbers are that text's, which is what read_archive returns for a dossier.
+  // Someone tagged before their dossier was written is indexed from the tags alone.
+  const tags = require('./tags');
+  for (const rel of [...listMd('people'), ...tags.withoutFile().map(slug => path.join('people', `${slug}.md`))]) {
+    const text = tags.dossier(path.basename(rel, '.md'));
     const name = docTitle(text, path.basename(rel, '.md'));
     // dossiers are one bullet list: pack bullets, each chunk headed with the person's name
     const lines = numbered(text).filter(l => !/^#/.test(l.raw)).map(l => ({ n: l.n, text: clean(l.raw).replace(/^\s*[-*] /, '- ') }));
