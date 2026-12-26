@@ -20,7 +20,9 @@ const COMMON = new Set(('about after again album amazon april august autumn baby
   'walker west white wild wilson wolf young facebook phone unknown mother father none null name names here there video photo photos gemini claude ' +
   'grok chatgpt discord reddit netflix spotify youtube kindle alexa google gmail tiktok instagram telegram bluesky patreon roam audible xbox oculus ' +
   'quest apps jack jean mike sam sean ben eve lana kelsey maria jared carla fred ralph pistol whip saber crow fox bird crash atlas nova iris opal ' +
-  'dawn dusk joy mario jess joe josh kim lee jay bob tom tim dan don ann amy eli carl karl bill phil pat nate america crystal buddha').split(' '));
+  'dawn dusk joy mario jess joe josh kim lee jay bob tom tim dan don ann amy eli carl karl bill phil pat nate america crystal buddha ' +
+  // words the kit uses in their ordinary sense that also turn up as a handle, a folder or a place in someone's archive
+  'south tiff visa trademark john phone-link sd-cards').split(' '));
 
 const words = new Set();
 const add = (v, minLen = 4) => {
