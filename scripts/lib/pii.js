@@ -379,7 +379,10 @@ function maskPII(text) {
     .replace(/(\b(?:police |incident |case )?report\s*(?:number|no\.?|#)\s*(?:is|of|:)?\s*)(?=[A-Z0-9-]*\d)[A-Z0-9][A-Z0-9-]{4,}/gi, '$1[number]')
     // license plates as captions read them: 'an Indiana license plate with the text "AB1234"', 'plate reads "AB 1234"',
     // 'license plate with the number 1234567'
-    .replace(/(\b(?:license )?plate\b[^."\n]{0,60}?\b(?:text|reads?|number|showing|says)\s*:?\s*)(["“]?)[A-Z0-9][A-Z0-9 -]{2,8}[A-Z0-9]\2/gi, '$1[plate]')
+    // (the words before it in any case; the plate itself only as plates are written, in capitals and digits, so that
+    // "a plate showing a foot of bread" keeps its words)
+    .replace(/(\b(?:license )?plate\b[^."\n]{0,60}?\b(?:text|reads?|number|showing|says)\s*:?\s*)(["“]?)([A-Za-z0-9][A-Za-z0-9 -]{2,8}[A-Za-z0-9])\2/gi,
+      (m, lead, q, plate) => (/^[A-Z0-9][A-Z0-9 -]*[A-Z0-9]$/.test(plate) && /\d|^[A-Z]{3,}$/.test(plate) ? `${lead}[plate]` : m))
     // the same printed in groups, as captions transcribe labels: "EJ 070 995 485 US", "9400 1000 0000 0000 0000 00",
     // "1Z 999 AA1 01 2345 6784", and anything after "tracking number" that runs in digit groups
     .replace(/\b[A-Z]{2} ?\d{3} ?\d{3} ?\d{3} ?(?:US|CN|GB|CA|DE)\b/g, '[tracking number]')

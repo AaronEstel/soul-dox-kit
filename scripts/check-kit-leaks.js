@@ -72,6 +72,33 @@ function kitFiles() {
     return out.split('\0').filter(f => f && !BINARY.test(f)).map(f => path.join(KIT, f)).filter(f => fs.existsSync(f));
   } catch { return [...files(KIT)]; }
 }
+// --history: the same search over everything the repository has ever held (each commit's message and the lines
+// it added), since what a later commit removed is still published with the history. Prints each word found with
+// how many commits brought it in, and the first few places.
+if (process.argv.includes('--history')) {
+  const out = require('child_process').execFileSync('git', ['log', '--all', '-p', '--no-color', '--format=\x01%h %s'], { cwd: KIT, encoding: 'utf8', maxBuffer: 1 << 30 });
+  const found = new Map();   // word -> { commits: Set, where: [] }
+  let commit = '', file = '';
+  for (const line of out.split('\n')) {
+    let text = null;
+    if (line[0] === '\x01') { commit = line.slice(1, 8); text = line.slice(9); file = '(message)'; }
+    else if (line.startsWith('+++ ')) file = line.slice(6);
+    else if (line[0] === '+' && !BINARY.test(file)) text = line.slice(1);
+    if (text === null) continue;
+    const m = text.match(re);
+    if (!m) continue;
+    const w = m[0].toLowerCase(), e = found.get(w) || found.set(w, { commits: new Set(), where: [] }).get(w);
+    e.commits.add(commit);
+    if (e.where.length < 3) e.where.push(`${commit} ${file}: ${text.trim().slice(0, 110)}`);
+  }
+  for (const [w, e] of [...found].sort((a, b) => b[1].commits.size - a[1].commits.size)) {
+    console.log(`[${w}] in ${e.commits.size} commit${e.commits.size === 1 ? '' : 's'}`);
+    for (const x of e.where) console.log(`    ${x}`);
+  }
+  console.log(`${found.size} words found in the history (${words.size} looked for)`);
+  process.exit(found.size ? 1 : 0);
+}
+
 let hits = 0;
 const list = process.argv.includes('--list');
 for (const f of kitFiles()) {

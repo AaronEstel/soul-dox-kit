@@ -22,6 +22,7 @@ function mediaById(dir) {
   const m = new Map();
   if (!fs.existsSync(dir)) return m;
   for (const f of fs.readdirSync(dir)) {
+    if (/\.txt$/i.test(f)) continue;                     // a caption or transcript written beside a media file, not media
     const id = f.split('-')[0];
     (m.get(id) || m.set(id, []).get(id)).push(path.join(dir, f));
   }
