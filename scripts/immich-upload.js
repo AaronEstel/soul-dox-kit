@@ -85,13 +85,36 @@ function getTimestamp(filePath, meta) {
   return fs.statSync(filePath).mtime.toISOString();
 }
 
+// The extension a file's first bytes say it should have, for files saved with none or with one that says nothing
+// (pictures a phone's text export writes as "part-1234"): the file keeps its name on disk, and is sent to Immich
+// under its name plus this extension, since Immich goes by the name.
+function sniffExt(filePath) {
+  let b;
+  try { const fd = fs.openSync(filePath, 'r'); b = Buffer.alloc(16); fs.readSync(fd, b, 0, 16, 0); fs.closeSync(fd); } catch { return ''; }
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return '.jpg';
+  if (b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return '.png';
+  if (b.toString('latin1', 0, 4) === 'GIF8') return '.gif';
+  if (b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP') return '.webp';
+  if (b.toString('latin1', 4, 8) === 'ftyp') {
+    const brand = b.toString('latin1', 8, 12);
+    if (/^(heic|heix|mif1|hevc)$/.test(brand)) return '.heic';
+    if (brand === 'avif') return '.avif';
+    if (/^3gp/.test(brand)) return '.3gp';
+    if (/^qt/.test(brand)) return '.mov';
+    return '.mp4';
+  }
+  return '';
+}
+// A file's extension as the lists below know it, else what its bytes say
+const extOf = (filePath) => { const e = path.extname(filePath).toLowerCase(); return IMAGE_EXTS.has(e) || VIDEO_EXTS.has(e) ? e : sniffExt(filePath); };
+
 function walk(dir) {
   const files = [];
   for (const f of fs.readdirSync(dir)) {
     const p = path.join(dir, f);
     if (fs.statSync(p).isDirectory()) { files.push(...walk(p)); continue; }
-    const ext = path.extname(f).toLowerCase();
-    if (IMAGE_EXTS.has(ext) || VIDEO_EXTS.has(ext)) files.push(p);
+    if (/\.txt$/i.test(f)) continue;                     // captions and transcripts written beside media
+    if (extOf(p)) files.push(p);
   }
   return files;
 }
@@ -124,7 +147,8 @@ function apiRequest(endpoint, method, body) {
 function uploadAsset(filePath, deviceAssetId, mimeType, timestamp) {
   return new Promise((resolve, reject) => {
     const fileData = fs.readFileSync(filePath);
-    const filename = path.basename(filePath);
+    const known = path.extname(filePath).toLowerCase();
+    const filename = path.basename(filePath) + (IMAGE_EXTS.has(known) || VIDEO_EXTS.has(known) ? '' : extOf(filePath));
     const boundary = '----SoulDoxBoundary' + Date.now() + Math.random().toString(36).slice(2);
     const field = (name, value) =>
       Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`);
@@ -300,7 +324,7 @@ async function main() {
 
   async function processFile(filePath) {
     const relPath = relOf(filePath);
-    const ext = path.extname(filePath).toLowerCase();
+    const ext = extOf(filePath);
     const mimeType = MIME[ext] || 'application/octet-stream';
     const meta = fileMetadata?.[relPath] || null;
     const timestamp = getTimestamp(filePath, meta);
