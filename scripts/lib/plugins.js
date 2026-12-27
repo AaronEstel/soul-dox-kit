@@ -7,7 +7,7 @@ const { DATA, RAW, KIT } = require('./paths');
 const config = require('./config');
 const { maskPII } = require('./pii');
 const { redactDeadnames } = require('../redact-deadname');
-const { transcript, voiceTag, videoTag, caption } = require('./voice');
+const { transcript, voiceTag, videoTag, caption, isDocument, docText, docTag } = require('./voice');
 const { cachedRecords } = require('./store');
 
 // maskPII until nothing changes: one pass can uncover another identifier ("6120 W 100 N": the road number goes
@@ -269,6 +269,8 @@ const MARK = { photo: '[photo]', image: '[photo]', video: '[video]', video_messa
 function attachmentTag(a) {
   const fallback = a.label || MARK[a.type] || `[${a.type || 'attachment'}]`;
   if (!a.path) return fallback;
+  // a document, whatever its plugin called it (some exports list a PDF among the photos)
+  if (isDocument(a.path)) return docTag(a.path, a.label || '[file]');
   if (/^(voice|audio)$/.test(a.type)) return voiceTag(a.path, fallback);
   if (/^video/.test(a.type)) return videoTag(a.path, fallback);
   if (/^(photo|image)$/.test(a.type)) { const c = caption(a.path); return c ? `[photo: "${c}"]` : fallback; }
@@ -353,6 +355,7 @@ function media(want = () => true) {
           path: a.path, rel: ctx.rel(a.path), type: a.type || 'file', ms: msOf(r), day: dayOf(r), source: p.id,
           thread: r.thread || p.name, author: r.author || null, people: r.people || [], record: r.id,
           transcript: Boolean(transcript(a.path)), tried: fs.existsSync(`${a.path}.txt`), caption: caption(a.path),
+          document: isDocument(a.path), read: isDocument(a.path) && Boolean(docText(a.path)),
         });
       }
     }

@@ -30,4 +30,23 @@ function caption(file) {
   try { return fs.readFileSync(`${file}.caption.txt`, 'utf8').replace(/\s+/g, ' ').trim() || null; } catch { return null; }
 }
 
-module.exports = { transcript, voiceTag, videoTag, caption };
+// A document sent as an attachment (a PDF, a Word file, a text file): media-list.js --documents writes its text to
+// "<file>.doc.txt" beside it, and readers show the start of it where it was sent. A sidecar of the kit's own is
+// never a document.
+const DOCUMENT = /\.(pdf|docx?|rtf|odt|md|txt|text)$/i;
+const SIDECAR = /\.(caption|doc)\.txt$/i;
+const isDocument = (file) => Boolean(file) && DOCUMENT.test(file) && !SIDECAR.test(file);
+const DOC_SHOWN = 1500;
+function docText(file) {
+  try { return fs.readFileSync(`${file}.doc.txt`, 'utf8').replace(/\s+/g, ' ').trim() || null; } catch { return null; }
+}
+// [document "lease.pdf": "the first 1,500 characters … (2,340 words in all)"], or the fallback when it hasn't been read
+function docTag(file, fallback = '[file]') {
+  const t = file && docText(file);
+  if (!t) return fallback;
+  const name = require('path').basename(file).replace(/^[0-9a-f]{8}_(?=.)/i, '');   // Messenger prefixes its files with a hash
+  const words = t.split(' ').length;
+  return t.length <= DOC_SHOWN ? `[document "${name}": "${t}"]` : `[document "${name}": "${t.slice(0, DOC_SHOWN).replace(/\s+\S*$/, '')} …" (${words.toLocaleString('en-US')} words in all)]`;
+}
+
+module.exports = { transcript, voiceTag, videoTag, caption, isDocument, docText, docTag, SIDECAR };

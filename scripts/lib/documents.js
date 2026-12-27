@@ -351,7 +351,7 @@ function findDocuments(dir) {
       if (e.name.startsWith('._') || e.name.startsWith('~$') || e.name === '.DS_Store') continue;
       const p = path.join(d, e.name);
       if (e.isDirectory()) walk(p);
-      else if (READS.test(e.name)) out.push(p);
+      else if (READS.test(e.name) && !/\.(caption|doc)\.txt$/i.test(e.name)) out.push(p);   // not the kit's own captions and document texts
     }
   })(dir);
   return out.sort();

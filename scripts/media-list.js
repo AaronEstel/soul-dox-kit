@@ -8,6 +8,8 @@
 //                                                        transcribe the voice notes and videos that have no transcript
 //        node scripts/media-list.js --immich <file.json> write an --metadata file for immich-upload.js: the record's
 //                                                        time, an album per conversation, tags for source and sender
+//        node scripts/media-list.js --documents          read the documents sent as attachments (PDF, Word, text) and
+//                                                        write each one's text to "<file>.doc.txt" for the readers to show
 //        node scripts/media-list.js --json               print the list, one JSON object per line
 //        node scripts/media-list.js --captions-from-immich
 //                                                        write "<file>.caption.txt" beside each image that has no caption
@@ -35,7 +37,7 @@ const ONLY = onlyArg ? new Set(onlyArg.slice(7).split(',')) : null;
 const SPEECH = /^(voice|audio|video|video_message)$/;   // what transcribe-audio.py reads
 const IMAGE = /^(photo|image)$/;                        // what caption-images.js reads
 
-const items = media((id) => !ONLY || ONLY.has(id)).filter((m) => fs.existsSync(m.path));
+const items = media((id) => !ONLY || ONLY.has(id)).filter((m) => fs.existsSync(m.path)).map((m) => (m.document ? { ...m, type: 'document' } : m));
 
 // How many images in each month's conversations have a caption, kept for the staleness check (lib/store.js
 // tallyByMonth, lib/rollup-rules.js): a summary written before its month's pictures were captioned is stale.
@@ -76,7 +78,22 @@ function senders() {
   };
 }
 
-if (args.includes('--json')) {
+if (args.includes('--documents')) {
+  const { readDocument } = require('./lib/documents');
+  const seen = new Set();
+  let wrote = 0, empty = 0, had = 0;
+  for (const m of items) {
+    if (m.type !== 'document' || seen.has(m.path)) continue;
+    seen.add(m.path);
+    if (m.read) { had++; continue; }
+    let text = '';
+    try { text = (readDocument(m.path).text || '').trim(); } catch { /* unreadable: counted as empty */ }
+    if (!text) { empty++; continue; }                     // a scan with no text layer, or a format not read
+    fs.writeFileSync(`${m.path}.doc.txt`, `${text}\n`);
+    wrote++;
+  }
+  console.log(`${seen.size} documents sent as attachments: ${wrote} read now, ${had} already read, ${empty} with no text to read`);
+} else if (args.includes('--json')) {
   for (const m of items) console.log(JSON.stringify(m));
 } else if (args.includes('--transcribe')) {
   const todo = [...new Set(items.filter((m) => SPEECH.test(m.type) && !m.tried).map((m) => m.path))];
@@ -143,12 +160,12 @@ if (args.includes('--json')) {
   for (const m of items) {
     const k = `${m.source}\t${m.type}`;
     const r = rows.get(k) || rows.set(k, { n: 0, transcribed: 0, captioned: 0 }).get(k);
-    r.n++; if (m.transcript) r.transcribed++; if (m.caption) r.captioned++;
+    r.n++; if (m.transcript) r.transcribed++; if (m.caption) r.captioned++; if (m.read) r.captioned++;
   }
-  console.log('source          type             files  transcribed  captioned');
+  console.log('source          type             files  transcribed  captioned (documents: read)');
   for (const [k, r] of [...rows].sort()) {
     const [source, type] = k.split('\t');
-    const t = SPEECH.test(type) ? String(r.transcribed) : '-', c = IMAGE.test(type) ? String(r.captioned) : '-';
+    const t = SPEECH.test(type) ? String(r.transcribed) : '-', c = IMAGE.test(type) || type === 'document' ? String(r.captioned) : '-';
     console.log(`${source.padEnd(16)}${type.padEnd(17)}${String(r.n).padStart(5)}  ${t.padStart(11)}  ${c.padStart(9)}`);
   }
   if (!items.length) console.log('(no plugin has attachments in _raw/ yet)');
